@@ -1,0 +1,111 @@
+# Galileo Trading – první technická verze
+
+Základ WinForms aplikace v C# / .NET 10 pro ověření přihlášení k cTrader Open API a načtení historických M1 svíček. Tato verze **neumí zadávat ani měnit obchody**.
+
+## Co je v této verzi
+
+- Jedna záložka **Konfigurace**.
+- Zadání Client ID a Client Secret.
+- OAuth přihlášení přes výchozí webový prohlížeč a lokální callback na počítači.
+- Připojení k demo Open API serveru.
+- Výběr prvního dostupného demo obchodního účtu autorizovaného pro aplikaci.
+- Načtení seznamu aktivních instrumentů.
+- Tlačítko pro stažení posledních tří dnů M1 historie pro XAUUSD (případně symbol obsahující GOLD).
+- Uložení OHLC a tick volume do SQLite (`galileotrading.db`).
+- Zobrazení posledních načtených svíček v tabulce.
+- Konfigurace vedle EXE (`galileotrading.json`); Client Secret a refresh token jsou chráněny Windows DPAPI pro aktuálního uživatele Windows.
+- Formulář `MainForm` je rozdělen do `MainForm.cs` a `MainForm.Designer.cs`. Ovládací prvky a události jsou deklarovány standardním způsobem pro WinForms Designer.
+
+## 1. Redirect URI – bez veřejné IP
+
+Pro desktopovou aplikaci není potřeba veřejná IP adresa ani veřejný webový server. Aplikace na počítači krátce otevře lokální port a browser po autorizaci přesměruje zpět na loopback adresu.
+
+V nastavení Open API aplikace přidej přesně toto Redirect URI:
+
+```text
+http://127.0.0.1:43821/
+```
+
+Stejná hodnota musí být v poli Redirect URI v Galileo Trading. Pokud už je v portálu jiné URI, můžeš přidat další; není nutné to původní mazat.
+
+Při kliknutí na **Přihlásit k cTrader** se otevře prohlížeč. Přihlas se cTrader ID a povol přístup. Používá se pouze scope `accounts` – tato verze nemá oprávnění k zadávání obchodů.
+
+Port 43821 musí být volný. Pokud by jej používala jiná aplikace, změň port v Redirect URI v portálu i v aplikaci.
+
+## 2. Předpoklady
+
+- Visual Studio 2026 s workloadem **.NET desktop development**.
+- .NET 10 SDK.
+- Přístup k NuGet.org pro obnovení balíčků.
+- Schválená Open API aplikace (stav v portálu musí umožnit autorizaci).
+- cTrader demo obchodní účet u Pepperstone propojený se stejným cTrader ID a autorizovaný pro tuto Open API aplikaci.
+
+Použité balíčky:
+
+- `cTrader.OpenAPI.Net` 1.4.4
+- `Microsoft.Data.Sqlite` 11.0.1
+- `System.Security.Cryptography.ProtectedData` 11.0.1
+
+## 3. Sestavení ve Visual Studiu
+
+1. Otevři `GalileoTrading.sln`.
+2. Nech obnovit NuGet balíčky.
+3. Zvol konfiguraci Release a platformu x64 (nebo Any CPU; publish RID je nastaven ve `.csproj`).
+4. Sestav projekt.
+
+Pro vytvoření jednoho samostatného EXE spusť v adresáři řešení:
+
+```powershell
+dotnet publish .\GalileoTrading\GalileoTrading.csproj -c Release -r win-x64 --self-contained true
+```
+
+Výstup bude v:
+
+```text
+GalileoTrading\bin\Release\net10.0-windows\win-x64\publish\GalileoTrading.exe
+```
+
+## 4. První spuštění
+
+1. Spusť EXE z uživatelsky zapisovatelné složky, například `C:\Petr\Tools\GalileoTrading\` (ne z `Program Files`).
+2. Vyplň Client ID a Client Secret.
+3. Zkontroluj Redirect URI `http://127.0.0.1:43821/`.
+4. Klikni **Uložit nastavení**.
+5. Klikni **Přihlásit k cTrader** a dokonči autorizaci v prohlížeči.
+6. Po přihlášení klikni **Načíst XAUUSD M1 (3 dny)**.
+
+Pokud se přihlašuješ poprvé, aplikace získá a uloží refresh token. Při dalším spuštění použije refresh token automaticky. Tlačítko **Nová autorizace** vynutí nové přihlášení přes browser.
+
+## 5. Soubory vedle EXE
+
+- `galileotrading.json` – Client ID, Redirect URI a DPAPI zašifrovaný Client Secret/refresh token.
+- `galileotrading.db` – SQLite databáze historických svíček.
+
+DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným účtem Windows na stejném počítači. Při přesunu konfigurace na jiný počítač nebo jiný Windows účet nebude možné tajemství rozšifrovat; bude nutná nová autorizace.
+
+## 6. Omezení a známé vlastnosti první verze
+
+- Záměrně pouze demo server; live server není použit.
+- Záměrně žádné obchodní příkazy ani automatické obchodování.
+- Načítá se pouze M1 historie za poslední 3 dny a pouze pro XAUUSD/GOLD.
+- Svíčky se ukládají do SQLite s časem UTC. V tabulce se zobrazuje posledních 300 načtených svíček.
+- API poskytuje OHLC trend bary, nikoliv skutečný tick-by-tick průběh. Tick volume je počet ticků v dané svíčce, nikoliv burzovní objem.
+- Přesnost zpětné simulace SL/TP z M1 svíček bude omezená: pokud se SL i TP vejdou do rozsahu jedné svíčky, z OHLC samotného nelze určit, která úroveň byla dosažena první.
+- V této verzi ještě není zobrazena bilance/marže/otevřené pozice; přijdou v další etapě.
+
+## Oficiální dokumentace
+
+- https://help.ctrader.com/open-api/
+- https://help.ctrader.com/open-api/account-authentication/
+- https://help.ctrader.com/open-api/symbol-data/
+- https://help.ctrader.com/open-api/net_SDK/net-sdk-index/
+
+
+## Verze rozšířená o hlavní záložky
+
+- Instrumenty: seznam instrumentů z načteného cTrader účtu, příznaky Sledovat/Auto, marže, SL a TP v EUR.
+- Účet: připravená obrazovka; načtení finančních údajů účtu bude doplněno v další etapě.
+- Otevřené obchody: připravená tabulka; napojení na živé pozice bude doplněno v další etapě.
+- Konfigurace: OAuth údaje a načtení historických M1 dat.
+
+Konfigurace se ukládá vedle EXE, pokud je složka zapisovatelná. Při instalaci do chráněné složky (např. Program Files) se automaticky použije `%LOCALAPPDATA%\GalileoTrading`. To funguje i při publikování jako single-file EXE.

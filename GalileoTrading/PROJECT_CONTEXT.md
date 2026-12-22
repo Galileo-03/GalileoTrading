@@ -1,0 +1,384 @@
+# Galileo Trading -- projektový kontext pro GPT / GitHub Copilot
+
+Tento dokument popisuje cíle, současný stav a důležitá technická
+rozhodnutí projektu **Galileo Trading**. Před prováděním změn nejprve
+prozkoumej aktuální zdrojový kód. Tento dokument je kontext, nikoli
+důkaz, že každá popsaná funkce už je v projektu implementována.
+
+## 1. Základní pravidla spolupráce
+
+1.  **Nejdříve analyzuj, potom měň.** Před úpravou projdi související
+    soubory a popiš, jak současné řešení funguje.
+2.  **Nevymýšlej existující stav.** Rozlišuj mezi hotovou funkcí,
+    částečnou implementací, UI prototypem a plánem.
+3.  **Nedělej zbytečně rozsáhlé refaktoringy.** Měň jen to, co je nutné
+    pro zadaný úkol. Zachovávej funkční části.
+4.  **Nevymýšlej pravidla obchodní strategie.** Pokud chybí přesná
+    definice, nejprve polož konkrétní otázky.
+5.  **Po změně sestav projekt.** Oprav chyby a relevantní warningy,
+    pokud je to součást zadání. Uveď přesný výsledek buildu.
+6.  **Neoznačuj neotestovanou funkci za funkční.** U API uveď, co bylo
+    skutečně ověřeno a co zůstává neověřené.
+7.  **Bezpečnost:** nikdy nevypisuj Client Secret, access/refresh tokeny
+    ani jiné přihlašovací údaje do logu, konzole, chatu nebo zdrojového
+    kódu.
+8.  **Obchodní příkazy:** dokud uživatel výslovně neschválí implementaci
+    automatického obchodování, aplikace nesmí odesílat příkazy k
+    otevření, změně ani uzavření pozice. Automatické obchodování musí
+    být standardně vypnuté.
+
+## 2. Technologie a cílové prostředí
+
+-   C# Windows Forms.
+-   .NET 10.
+-   Visual Studio 2026.
+-   cTrader Open API, oficiální .NET SDK `cTrader.OpenAPI.Net`.
+-   SQLite přes `Microsoft.Data.Sqlite` (v projektu byla aktualizována
+    na verzi 11.0.1; ověř aktuální `.csproj`).
+-   DPAPI přes `System.Security.Cryptography.ProtectedData` (v projektu
+    byla aktualizována na verzi 11.0.1; ověř aktuální `.csproj`).
+-   Cílová platforma Windows x64.
+-   Publikování jako self-contained single-file EXE.
+-   Název aplikace: **Galileo Trading**.
+
+### WinForms Designer -- důležitý požadavek
+
+Uživatelské rozhraní musí zůstat standardně editovatelné ve Visual
+Studio WinForms Designeru:
+
+-   oddělené soubory `FormName.cs`, `FormName.Designer.cs` a `.resx`,
+    pokud je pro daný formulář potřeba;
+-   inicializace ovládacích prvků v `InitializeComponent()` v souboru
+    Designeru;
+-   události připojené v `.Designer.cs`;
+-   dvojklik na tlačítko nebo ovládací prvek v Designeru má otevřít
+    odpovídající event handler;
+-   nevytvářej celé formuláře dynamicky v kódu, pokud to není výslovně
+    požadováno.
+
+## 3. cTrader Open API -- ověřený stav
+
+Uživatel má cTrader účet na `https://app.ctrader.com/` a vytvořil
+aplikaci na `https://openapi.ctrader.com/`. Spotware aplikaci schválil.
+
+Registrovaná OAuth Redirect URI:
+
+`http://127.0.0.1:43821/`
+
+Jde o lokální loopback adresu. Veřejná IP adresa není potřeba.
+
+V předchozím testování bylo úspěšně ověřeno:
+
+-   OAuth přihlášení otevřením prohlížeče;
+-   autorizace Open API aplikace;
+-   připojení k demo serveru;
+-   nalezení a autorizace demo obchodního účtu Pepperstone;
+-   načtení 443 aktivních instrumentů;
+-   stažení historických XAUUSD M1 dat;
+-   uložení historických dat do SQLite.
+
+Při jednom úspěšném testu bylo staženo 1 376 M1 svíček za poslední tři
+dny. V logu se objevoval demo login `5983376`, account ID `49801496` a
+symbol ID `41`. **Tyto hodnoty jsou pouze historické výsledky testu.
+Nikdy je nehardcoduj.** Vždy používej hodnoty získané z API.
+
+Načítání otevřených pozic nebylo uživatelem zatím výslovně potvrzeno
+jako funkční. Předpokládej tedy, že je nutné aktuální implementaci
+prozkoumat a ověřit.
+
+### Přihlašovací údaje a OAuth
+
+-   Uživatel má vlastní Client ID a Client Secret.
+-   Nikdy nepožaduj, aby je uživatel vkládal do chatu.
+-   Client Secret a tokeny ukládej bezpečně, přednostně pomocí Windows
+    DPAPI.
+-   Nikdy je neloguj.
+-   Ošetři expiraci tokenu, obnovu tokenu, odvolanou autorizaci a chyby
+    spojení.
+-   Rozlišuj připojení k Open API serveru a autorizaci konkrétního
+    obchodního účtu.
+-   Nehardcoduj account ID, symbol ID ani jiné hodnoty závislé na účtu.
+
+## 4. Umístění konfigurace a single-file EXE
+
+Konfigurace má fungovat i po publikování jako single-file EXE. V minulém
+projektu se ukázalo, že `AppContext.BaseDirectory` může u single-file
+aplikace ukazovat na dočasnou rozbalovací složku. Proto preferuj cestu
+odvozenou od skutečně spuštěného EXE:
+
+``` csharp
+private static readonly string ExeDirectory =
+    Path.GetDirectoryName(Environment.ProcessPath)
+    ?? AppContext.BaseDirectory;
+
+internal static readonly string FilePath =
+    Path.Combine(ExeDirectory, "settings.json");
+```
+
+Před změnou ověř skutečný název a umístění konfiguračního souboru v
+aktuálním projektu. V minulosti se objevily názvy `tradingmanager.json`,
+`galileotrading.json` a `settings.json`; bez kontroly žádný
+nepřejmenovávej.
+
+Pokud adresář EXE není zapisovatelný, lze použít
+`%LOCALAPPDATA%\\GalileoTrading`, ale aplikace musí: - uživateli jasně
+oznámit skutečné umístění konfigurace; - při každém startu načítat
+konfiguraci ze stejného místa; - nepřepínat mezi umístěními bez jasného
+pravidla; - zachovat kompatibilitu při aktualizaci aplikace.
+
+Ověř také skutečnou cestu k SQLite databázi. V jednom testu se jmenovala
+`galileotrading.db`, ale nepředpokládej, že je to stále aktuální
+umístění.
+
+## 5. Historická tržní data a SQLite
+
+Historická data se ukládají do SQLite pro grafy, indikátory, analýzu a
+backtesting.
+
+Požadované časové rámce:
+
+  Označení   Význam
+  ---------- ----------
+  M1         1 minuta
+  M5         5 minut
+  M30        30 minut
+  H2         2 hodiny
+  H12        12 hodin
+  D2         2 dny
+  W1         1 týden
+  MN1        1 měsíc
+
+Pozor na rozdíl mezi `M1` (jedna minuta) a `MN1` (jeden měsíc).
+
+První verze pracuje s M1 OHLC. Ticková data by byla přesnější, ale
+uživatel pro první simulace souhlasí s použitím M1, pokud bude omezení
+jasně uvedeno.
+
+### Pravidla pro data
+
+-   Časové značky ukládej v UTC.
+-   V UI zobrazuj lokální čas Windows.
+-   Ověř přesné typy a podporované timeframe v používané verzi SDK.
+-   Pokud se timeframe agregují z M1, dělej to konzistentně a s ohledem
+    na časové hranice a obchodní seance.
+-   H2 a D2 lze případně agregovat z M1, pokud to bude vhodné a správně
+    definované.
+-   Opakované stahování musí být idempotentní, bez duplicit.
+-   Vhodný je unikátní klíč symbol + timeframe + čas svíčky (podle
+    konkrétního návrhu schématu).
+-   Ošetři dávkování API, limity, výpadky, mezery a částečně staženou
+    historii.
+-   UI má zobrazovat nejstarší a nejnovější dostupnou svíčku, počet
+    svíček a případné mezery.
+-   Nezaměňuj čas serveru, UTC a lokální čas.
+
+### Omezení backtestu s M1
+
+Z M1 OHLC nelze rekonstruovat přesné pořadí pohybů uvnitř jedné minuty.
+Pokud jedna svíčka zasáhne SL i TP, nelze z OHLC určit, co nastalo
+první. Backtest musí mít jasně definované konzervativní pravidlo nebo
+takový případ označit jako nejednoznačný. Nesmí předstírat přesnost
+tickových dat.
+
+## 6. Instrumenty -- katalog, oblíbené a sledování
+
+API vrací velký katalog instrumentů (v testu 443 aktivních). Je nutné
+rozlišovat:
+
+1.  **Všechny instrumenty** -- katalog získaný z API.
+2.  **Oblíbené** -- uživatelem vybraná podmnožina.
+3.  **Sledovat** -- instrumenty, pro které se mají načítat/aktualizovat
+    data.
+4.  **Auto** -- instrumenty, pro které by v budoucnu mohla být povolena
+    automatická strategie.
+
+Požadované chování:
+
+-   Uživatel nejprve vybere instrument jako oblíbený.
+-   Teprve potom lze pro oblíbený instrument povolit Sledovat a Auto.
+-   Odebrání z oblíbených automaticky vypne Sledovat i Auto.
+-   Ostatní nastavení a historická data při odebrání z oblíbených
+    zachovej.
+-   Každý instrument musí používat skutečné symbol ID a metadata z API.
+-   Nehardcoduj seznam instrumentů, jejich ID, obchodní specifikace ani
+    minimální objemy.
+-   Umožni vyhledávání a filtrování katalogu.
+-   Při startu preferuj zobrazení oblíbených instrumentů; pokud žádné
+    nejsou, zobraz všechny nebo nabídni výběr.
+-   Auto má individuální přepínač pro každý instrument.
+-   Existuje také globální vypínač Auto. Jeho vypnutí nesmí přepsat
+    individuální nastavení jednotlivých instrumentů.
+-   Dokud není automatické obchodování implementováno a výslovně
+    povoleno, přepínače Auto jsou pouze konfigurační a nesmějí odesílat
+    obchodní příkazy.
+
+## 7. Objem, marže, SL a TP
+
+Uživatel chce nastavovat **marži v EUR na jeden obchod**, například 100
+EUR. Nejde o nominální hodnotu pozice.
+
+-   UI má zobrazovat a umožnit zadat marži v EUR.
+-   Minimální objem a krok objemu načítej z API metadat instrumentu.
+-   API může používat jednotky odlišné od lotů. Převod musí odpovídat
+    konkrétnímu instrumentu a brokerovi.
+-   Později vypočítej objem pozice z požadované marže, aktuální páky,
+    specifikace instrumentu a podmínek účtu.
+-   Nepředpokládej univerzální páku ani univerzální velikost lotu.
+
+SL a TP se zadávají v peněžní hodnotě EUR, například: - SL = 5 EUR; - TP
+= 10 EUR.
+
+Převod peněžní hodnoty na cenové úrovně musí zohlednit: - BUY/SELL; -
+objem pozice; - specifikaci instrumentu; - měnu účtu a měnové převody; -
+aktuální kurz a případné konverzní poplatky; - pravidla a omezení
+brokera.
+
+Nepoužívej jeden zjednodušený vzorec pro všechny instrumenty. Výpočty
+ověř na demo účtu a jasně odděl výpočetní logiku od UI.
+
+## 8. Obchodní hodiny
+
+Obchodní hodiny by měly být získávány z API schedule/metadata, včetně
+časové zóny a případných výjimek. Než je implementuješ, ověř přesnou
+strukturu a dostupnost v používané verzi SDK.
+
+Neodvozuj obchodní hodiny jen z lokálního času počítače. Ošetři změny
+letního/zimního času, víkendy, svátky a instrument-specifické přestávky,
+pokud je API poskytuje.
+
+## 9. Strategie
+
+Uživatel očekává různé strategie pro různé instrumenty.
+
+Architektura má umožnit: - více typů strategií; - přiřazení vlastní
+strategie každému instrumentu; - individuální parametry pro každý
+instrument; - větší a proměnlivý počet parametrů bez nutnosti přidávat
+pevný sloupec do databáze pro každý nový parametr.
+
+První zamýšlená strategie je reverzní pohyb podobný trailing stopu: -
+otevřít obchod po pohybu jedním směrem o nastavenou hodnotu; - uzavřít
+jej při obratu a pohybu opačným směrem o nastavenou hodnotu.
+
+**Přesná pravidla zatím nejsou definována.** Před implementací je nutné
+vyjasnit: - od jakého bodu se pohyb měří; - jak se určuje a sleduje
+lokální maximum/minimum; - přesný vstupní signál; - zda se obchoduje
+BUY, SELL, nebo oba směry; - jak se po otevření obchodu sleduje obrat; -
+jak se zachází s gapy; - co dělat, pokud M1 svíčka zasáhne více úrovní a
+pořadí nelze určit; - jak se zohledňují obchodní hodiny.
+
+Nevymýšlej chybějící pravidla. Nejprve se zeptej uživatele.
+
+## 10. Hlavní okno -- schválené záložky
+
+Uživatel schválil následující postupné členění hlavního okna:
+
+### 10.1 Instrumenty
+
+-   katalog instrumentů;
+-   oblíbené;
+-   přepínače Sledovat a Auto;
+-   marže v EUR;
+-   SL v EUR;
+-   TP v EUR;
+-   vyhledávání a filtrování.
+
+### 10.2 Účet
+
+Zobrazovat údaje získané z API, například: - balance; - equity; - used
+margin; - free margin; - realized P/L; - unrealized P/L.
+
+Rozlišuj měnu účtu a případné převody do EUR. Nezobrazuj neznámou nebo
+nedostupnou hodnotu jako nulu bez vysvětlení.
+
+### 10.3 Otevřené obchody
+
+Načítat aktuální otevřené pozice z API. Požadovaná pole: - ID pozice; -
+instrument; - BUY/SELL; - objem; - čas otevření; - vstupní cena; -
+SL/TP; - aktuální P/L.
+
+Požadavky: - ruční tlačítko Refresh; - později lze doplnit aktualizaci
+přes API eventy; - rozlišovat pozici od pending orderu; - zobrazit stav
+načítání a chyby; - ověřit správný účet a prostředí (demo/live); - zatím
+pouze read-only, bez odesílání obchodních příkazů.
+
+### 10.4 Konfigurace
+
+-   Client ID;
+-   Client Secret (maskovaný, bezpečně uložený);
+-   OAuth přihlášení;
+-   stav připojení;
+-   stav autorizace účtu;
+-   vybraný účet a prostředí;
+-   nastavení stahování historie.
+
+## 11. Doporučené architektonické zásady
+
+Při práci s existujícím projektem nejprve zjisti, jaké vrstvy už
+existují. Pokud je to vhodné, drž odpovědnosti oddělené:
+
+-   UI / WinForms formuláře;
+-   aplikační služby a orchestrace;
+-   cTrader API klient a mapování zpráv;
+-   perzistence / SQLite;
+-   konfigurace a zabezpečení;
+-   doménové modely a výpočty;
+-   strategie a backtesting.
+
+Nevytvářej zbytečně složitou architekturu ani nové vrstvy jen pro jejich
+vlastní existenci. Důležité je, aby UI neobsahovalo obchodní výpočty a
+aby API/persistence logika nebyla pevně svázána s formulářem.
+
+Asynchronní síťové a databázové operace nesmí blokovat UI thread. Ošetři
+cancellation, timeouty, opakování požadavků a korektní odpojení.
+Neprováděj souběžné požadavky na stejný stav bez jasné synchronizace.
+
+## 12. Testování a bezpečnost
+
+Před změnou zjisti, zda existují testy a jak se projekt sestavuje. U
+kritických výpočtů preferuj jednotkové testy.
+
+Minimálně ověř: - build Debug a/nebo Release podle zadání; - OAuth a
+připojení; - chování při odpojení a obnovení spojení; - expiraci
+tokenu; - výběr a změnu účtu; - práci s prázdnou databází; - opakované
+stažení stejného časového rozsahu; - chybějící data a přerušení
+stahování; - převody objemu, marže, SL a TP na demo datech; -
+publikování jako single-file EXE.
+
+Nikdy netestuj odesílání skutečných obchodních příkazů bez výslovného
+souhlasu uživatele. Nepřepínej automaticky na live účet.
+
+## 13. Doporučený pracovní postup v Copilot Chat
+
+Při zahájení nové práce:
+
+1.  Přečti tento soubor a prozkoumej aktuální projekt.
+2.  V režimu Ask nejprve popiš současný stav relevantní části.
+3.  Uveď konkrétní soubory, třídy a metody, kterých se změna dotkne.
+4.  Odděl zjištěná fakta od předpokladů a otevřených otázek.
+5.  Pokud zadání obsahuje nejasné obchodní pravidlo nebo nejednoznačné
+    chování, nejprve se zeptej.
+6.  Po odsouhlasení implementuj změnu po menších krocích.
+7.  Zachovej WinForms Designer kompatibilitu.
+8.  Sestav projekt a uveď výsledek, případně přesný seznam chyb a
+    warningů.
+9.  Shrň změněné soubory a způsob ověření.
+
+### Doporučený první prompt pro analýzu projektu
+
+> Přečti `PROJECT_CONTEXT.md` a prozkoumej celý aktuální projekt Galileo
+> Trading. Zatím nic neměň. Zmapuj strukturu projektu, připojení k
+> cTrader Open API, OAuth autorizaci, načítání účtu a instrumentů,
+> historická data a SQLite, konfiguraci a publikování single-file EXE.
+> Zvlášť ověř, zda je skutečně implementováno načítání otevřených pozic,
+> nebo zda jde jen o UI. U každé oblasti uveď konkrétní soubory a
+> metody, co je hotové a ověřitelné, co je částečné a co chybí.
+> Zkontroluj také, zda jsou formuláře editovatelné ve WinForms Designeru
+> a zda jsou event handlery připojené v `.Designer.cs`. Na závěr navrhni
+> prioritizovaný seznam dalších kroků. Nic neupravuj a nic neodhaduj.
+
+------------------------------------------------------------------------
+
+**Poznámka k aktuálnosti:** Tento dokument zachycuje známý kontext
+projektu k 22. 12. 2026. Aktuální zdrojový kód a konfigurace mají vždy
+přednost. Pokud se dokument a implementace rozcházejí, nejprve na rozpor
+upozorni a neprováděj automatickou migraci ani mazání dat.

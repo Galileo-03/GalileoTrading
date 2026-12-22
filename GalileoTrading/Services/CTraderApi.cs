@@ -1,0 +1,241 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Reactive.Linq;
+using System.Reactive.Threading.Tasks;
+using System.Text;
+using System.Text.Json;
+using OpenAPI.Net;
+using GalileoTrading.Models;
+
+namespace GalileoTrading.Services;
+
+public sealed class CTraderApi : IDisposable
+{
+    private const string DemoHost = "demo.ctraderapi.com";
+    private const int ApiPort = 5035;
+    private readonly HttpClient _http = new();
+    private OpenClient? _client;
+    private long _accountId;
+    private string _accessToken = "";
+
+    public long AccountId => _accountId;
+    public string AccountDescription { get; private set; } = "";
+    public IReadOnlyList<(long Id, string Name)> Symbols { get; private set; } = [];
+
+    public async Task ConnectAsync(string clientId, string clientSecret, string redirectUri, string? refreshToken, Action<string> log, bool forceOAuth = false)
+    {
+        if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret))
+            throw new InvalidOperationException("Vyplň Client ID a Client Secret.");
+
+        TokenResponse token;
+        if (!forceOAuth && !string.IsNullOrWhiteSpace(refreshToken))
+        {
+            log("Obnovuji přístupový token...");
+            token = await RefreshTokenAsync(clientId, clientSecret, refreshToken);
+        }
+        else
+        {
+            log("Otevírám přihlášení cTrader ID v prohlížeči...");
+            string code = await GetAuthorizationCodeAsync(clientId, redirectUri);
+            log("Autorizace potvrzena, získávám token...");
+            token = await ExchangeCodeAsync(clientId, clientSecret, redirectUri, code);
+        }
+
+        _accessToken = token.AccessToken;
+        if (string.IsNullOrWhiteSpace(token.RefreshToken))
+            throw new InvalidOperationException("cTrader nevrátil refresh token.");
+
+        _client?.Dispose();
+        _client = new OpenClient(DemoHost, ApiPort, TimeSpan.FromSeconds(10), 40);
+        log("Připojuji se k demo serveru cTrader...");
+        await _client.Connect();
+
+        var appAuthTask = _client.OfType<ProtoOAApplicationAuthRes>().FirstAsync().ToTask();
+        await _client.SendMessage(new ProtoOAApplicationAuthReq
+        {
+            ClientId = clientId,
+            ClientSecret = clientSecret
+        }, ProtoOAPayloadType.ProtoOaApplicationAuthReq);
+        await appAuthTask.WaitAsync(TimeSpan.FromSeconds(20));
+        log("Open API aplikace autorizována.");
+
+        var accountsTask = _client.OfType<ProtoOAGetAccountListByAccessTokenRes>().FirstAsync().ToTask();
+        await _client.SendMessage(new ProtoOAGetAccountListByAccessTokenReq { AccessToken = _accessToken },
+            ProtoOAPayloadType.ProtoOaGetAccountsByAccessTokenReq);
+        var accounts = await accountsTask.WaitAsync(TimeSpan.FromSeconds(20));
+        var demoAccount = accounts.CtidTraderAccount.FirstOrDefault(a => !a.IsLive);
+        if (demoAccount is null)
+            throw new InvalidOperationException("Pro toto cTrader ID nebyl nalezen žádný autorizovaný demo obchodní účet. Zkontroluj, zda máš demo účet u Pepperstone a zda jsi jej autorizoval.");
+
+        _accountId = (long)demoAccount.CtidTraderAccountId;
+        AccountDescription = $"DEMO | login {demoAccount.TraderLogin} | account ID {_accountId}";
+        log($"Nalezen demo účet: {AccountDescription}");
+
+        var accountAuthTask = _client.OfType<ProtoOAAccountAuthRes>()
+            .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+        await _client.SendMessage(new ProtoOAAccountAuthReq
+        {
+            CtidTraderAccountId = _accountId,
+            AccessToken = _accessToken
+        }, ProtoOAPayloadType.ProtoOaAccountAuthReq);
+        await accountAuthTask.WaitAsync(TimeSpan.FromSeconds(20));
+        log("Demo obchodní účet autorizován.");
+
+        var symbolsTask = _client.OfType<ProtoOASymbolsListRes>()
+            .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+        await _client.SendMessage(new ProtoOASymbolsListReq
+        {
+            CtidTraderAccountId = _accountId,
+            IncludeArchivedSymbols = false
+        }, ProtoOAPayloadType.ProtoOaSymbolsListReq);
+        var symbolsResponse = await symbolsTask.WaitAsync(TimeSpan.FromSeconds(30));
+        Symbols = symbolsResponse.Symbol
+            .Where(s => s.Enabled)
+            .Select(s => ((long)s.SymbolId, s.SymbolName))
+            .OrderBy(s => s.SymbolName)
+            .ToArray();
+        log($"Načteno {Symbols.Count} aktivních instrumentů.");
+    }
+
+    public string GetRefreshTokenFromLastConnection() => _lastRefreshToken;
+    private string _lastRefreshToken = "";
+
+    public async Task<IReadOnlyList<CandleRow>> LoadM1Async(long symbolId, DateTimeOffset from, DateTimeOffset to, Action<string> log)
+    {
+        if (_client is null || _accountId == 0) throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
+        var result = new List<CandleRow>();
+        var cursor = from;
+        while (cursor < to)
+        {
+            var chunkEnd = cursor.AddDays(1);
+            if (chunkEnd > to) chunkEnd = to;
+            var responseTask = _client.OfType<ProtoOAGetTrendbarsRes>()
+                .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+            await _client.SendMessage(new ProtoOAGetTrendbarsReq
+            {
+                CtidTraderAccountId = _accountId,
+                SymbolId = symbolId,
+                Period = ProtoOATrendbarPeriod.M1,
+                FromTimestamp = cursor.ToUnixTimeMilliseconds(),
+                ToTimestamp = chunkEnd.ToUnixTimeMilliseconds()
+            }, ProtoOAPayloadType.ProtoOaGetTrendbarsReq);
+            var response = await responseTask.WaitAsync(TimeSpan.FromSeconds(30));
+            foreach (var bar in response.Trendbar)
+            {
+                decimal low = (decimal)bar.Low / 100000m;
+                result.Add(new CandleRow
+                {
+                    TimeUtc = DateTimeOffset.FromUnixTimeSeconds(bar.UtcTimestampInMinutes * 60).UtcDateTime,
+                    Low = low,
+                    High = low + (decimal)bar.DeltaHigh / 100000m,
+                    Open = low + (decimal)bar.DeltaOpen / 100000m,
+                    Close = low + (decimal)bar.DeltaClose / 100000m,
+                    TickVolume = (long)bar.Volume
+                });
+            }
+            log($"Historie: {result.Count:N0} svíček načteno...");
+            cursor = chunkEnd;
+            await Task.Delay(250); // Rezerva vůči limitu historických požadavků.
+        }
+        return result.OrderBy(c => c.TimeUtc).ToArray();
+    }
+
+    private async Task<string> GetAuthorizationCodeAsync(string clientId, string redirectUri)
+    {
+        var uri = new Uri(redirectUri);
+        if (uri.Host is not ("127.0.0.1" or "localhost") || uri.Scheme != "http")
+            throw new InvalidOperationException("Pro tuto desktopovou verzi použij lokální HTTP Redirect URI, např. http://127.0.0.1:43821/.");
+
+        var port = uri.Port;
+        using var listener = new TcpListener(IPAddress.Loopback, port);
+        listener.Start();
+        var callbackTask = ReceiveCallbackAsync(listener);
+        var authUrl = "https://connect.spotware.com/apps/auth?" +
+            "client_id=" + Uri.EscapeDataString(clientId) +
+            "&redirect_uri=" + Uri.EscapeDataString(redirectUri) +
+            "&scope=accounts";
+        Process.Start(new ProcessStartInfo(authUrl) { UseShellExecute = true });
+        try
+        {
+            return await callbackTask.WaitAsync(TimeSpan.FromMinutes(3));
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    private static async Task<string> ReceiveCallbackAsync(TcpListener listener)
+    {
+        using var tcp = await listener.AcceptTcpClientAsync();
+        await using var stream = tcp.GetStream();
+        using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
+        string? requestLine = await reader.ReadLineAsync();
+        while (!string.IsNullOrEmpty(await reader.ReadLineAsync())) { }
+        string html = "<html><body><h2>cTrader autorizace přijata.</h2><p>Můžeš zavřít toto okno a vrátit se do Trading Manageru.</p></body></html>";
+        byte[] body = Encoding.UTF8.GetBytes(html);
+        string header = $"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
+        byte[] headerBytes = Encoding.ASCII.GetBytes(header);
+        await stream.WriteAsync(headerBytes);
+        await stream.WriteAsync(body);
+        await stream.FlushAsync();
+
+        if (string.IsNullOrWhiteSpace(requestLine)) throw new InvalidOperationException("Lokální OAuth callback neobsahuje HTTP požadavek.");
+        string[] parts = requestLine.Split(' ');
+        if (parts.Length < 2) throw new InvalidOperationException("Neplatná OAuth callback URL.");
+        var callbackUri = new Uri("http://localhost" + parts[1]);
+        var query = System.Web.HttpUtility.ParseQueryString(callbackUri.Query);
+        string? error = query["error"];
+        if (!string.IsNullOrEmpty(error)) throw new InvalidOperationException("cTrader OAuth chyba: " + error + " " + query["error_description"]);
+        return query["code"] ?? throw new InvalidOperationException("V OAuth callbacku chybí autorizační kód.");
+    }
+
+    private async Task<TokenResponse> ExchangeCodeAsync(string clientId, string secret, string redirectUri, string code)
+    {
+        string url = "https://openapi.ctrader.com/apps/token?" +
+            "grant_type=authorization_code&code=" + Uri.EscapeDataString(code) +
+            "&redirect_uri=" + Uri.EscapeDataString(redirectUri) +
+            "&client_id=" + Uri.EscapeDataString(clientId) +
+            "&client_secret=" + Uri.EscapeDataString(secret);
+        using var response = await _http.GetAsync(url);
+        string json = await response.Content.ReadAsStringAsync();
+        response.EnsureSuccessStatusCode();
+        var token = JsonSerializer.Deserialize<TokenResponse>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+            ?? throw new InvalidOperationException("Neplatná odpověď token endpointu.");
+        if (!string.IsNullOrEmpty(token.ErrorCode)) throw new InvalidOperationException($"Token endpoint: {token.ErrorCode} {token.Description}");
+        _lastRefreshToken = token.RefreshToken;
+        return token;
+    }
+
+    private async Task<TokenResponse> RefreshTokenAsync(string clientId, string secret, string refreshToken)
+    {
+        string url = "https://openapi.ctrader.com/apps/token?" +
+            "grant_type=refresh_token&refresh_token=" + Uri.EscapeDataString(refreshToken) +
+            "&client_id=" + Uri.EscapeDataString(clientId) +
+            "&client_secret=" + Uri.EscapeDataString(secret);
+        using var response = await _http.PostAsync(url, content: null);
+        string json = await response.Content.ReadAsStringAsync();
+        response.EnsureSuccessStatusCode();
+        var token = JsonSerializer.Deserialize<TokenResponse>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+            ?? throw new InvalidOperationException("Neplatná odpověď při obnově tokenu.");
+        if (!string.IsNullOrEmpty(token.ErrorCode)) throw new InvalidOperationException($"Token endpoint: {token.ErrorCode} {token.Description}");
+        _lastRefreshToken = token.RefreshToken;
+        return token;
+    }
+
+    public void Dispose()
+    {
+        _client?.Dispose();
+        _http.Dispose();
+    }
+
+    private sealed class TokenResponse
+    {
+        public string AccessToken { get; set; } = "";
+        public string RefreshToken { get; set; } = "";
+        public int ExpiresIn { get; set; }
+        public string? ErrorCode { get; set; }
+        public string? Description { get; set; }
+    }
+}

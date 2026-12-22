@@ -1,0 +1,418 @@
+namespace GalileoTrading;
+
+partial class MainForm
+{
+    private System.ComponentModel.IContainer? components = null;
+    private TabControl tabMain = null!;
+    private TabPage tabConfiguration = null!;
+    private TabPage tabInstruments = null!;
+    private TabPage tabAccount = null!;
+    private TabPage tabPositions = null!;
+    private DataGridView gridInstruments = null!;
+    private CheckBox chkGlobalAutoTrading = null!;
+    private Button btnRefreshInstruments = null!;
+    private Label lblAccountSummary = null!;
+    private DataGridView gridPositions = null!;
+    private TableLayoutPanel layoutMain = null!;
+    private TableLayoutPanel layoutCredentials = null!;
+    private Label lblClientId = null!;
+    private Label lblClientSecret = null!;
+    private Label lblRedirectUri = null!;
+    private TextBox txtClientId = null!;
+    private TextBox txtClientSecret = null!;
+    private TextBox txtRedirectUri = null!;
+    private FlowLayoutPanel panelButtons = null!;
+    private Button btnConnect = null!;
+    private Button btnReauthorize = null!;
+    private Button btnSave = null!;
+    private Button btnLoadHistory = null!;
+    private Panel panelStatus = null!;
+    private Label lblStatus = null!;
+    private GroupBox groupHistory = null!;
+    private DataGridView gridCandles = null!;
+    private GroupBox groupLog = null!;
+    private TextBox txtLog = null!;
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && (components is not null))
+            components.Dispose();
+        base.Dispose(disposing);
+    }
+
+    private void InitializeComponent()
+    {
+        components = new System.ComponentModel.Container();
+        tabMain = new TabControl();
+        tabConfiguration = new TabPage();
+        layoutMain = new TableLayoutPanel();
+        layoutCredentials = new TableLayoutPanel();
+        lblClientId = new Label();
+        lblClientSecret = new Label();
+        lblRedirectUri = new Label();
+        txtClientId = new TextBox();
+        txtClientSecret = new TextBox();
+        txtRedirectUri = new TextBox();
+        panelButtons = new FlowLayoutPanel();
+        btnConnect = new Button();
+        btnReauthorize = new Button();
+        btnSave = new Button();
+        btnLoadHistory = new Button();
+        panelStatus = new Panel();
+        lblStatus = new Label();
+        groupHistory = new GroupBox();
+        gridCandles = new DataGridView();
+        groupLog = new GroupBox();
+        txtLog = new TextBox();
+        tabMain.SuspendLayout();
+        tabConfiguration.SuspendLayout();
+        layoutMain.SuspendLayout();
+        layoutCredentials.SuspendLayout();
+        panelButtons.SuspendLayout();
+        panelStatus.SuspendLayout();
+        groupHistory.SuspendLayout();
+        ((System.ComponentModel.ISupportInitialize)gridCandles).BeginInit();
+        groupLog.SuspendLayout();
+        SuspendLayout();
+        // 
+        // tabMain
+        // 
+        tabMain.Dock = DockStyle.Fill;
+        tabMain.Location = new Point(0, 0);
+        tabMain.Name = "tabMain";
+        tabMain.SelectedIndex = 0;
+        tabMain.Size = new Size(1034, 721);
+        tabMain.TabIndex = 0;
+        // 
+        // tabConfiguration
+        // 
+        tabConfiguration.Controls.Add(layoutMain);
+        tabConfiguration.Location = new Point(4, 24);
+        tabConfiguration.Name = "tabConfiguration";
+        tabConfiguration.Padding = new Padding(12);
+        tabConfiguration.Size = new Size(1026, 693);
+        tabConfiguration.TabIndex = 0;
+        tabConfiguration.Text = "Konfigurace";
+        tabConfiguration.UseVisualStyleBackColor = true;
+        // 
+        // layoutMain
+        // 
+        layoutMain.ColumnCount = 1;
+        layoutMain.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        layoutMain.Controls.Add(layoutCredentials, 0, 0);
+        layoutMain.Controls.Add(panelButtons, 0, 1);
+        layoutMain.Controls.Add(panelStatus, 0, 2);
+        layoutMain.Controls.Add(groupHistory, 0, 3);
+        layoutMain.Controls.Add(groupLog, 0, 4);
+        layoutMain.Dock = DockStyle.Fill;
+        layoutMain.Location = new Point(12, 12);
+        layoutMain.Name = "layoutMain";
+        layoutMain.RowCount = 5;
+        layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 112F));
+        layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 48F));
+        layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
+        layoutMain.RowStyles.Add(new RowStyle(SizeType.Percent, 58F));
+        layoutMain.RowStyles.Add(new RowStyle(SizeType.Percent, 42F));
+        layoutMain.Size = new Size(1002, 669);
+        layoutMain.TabIndex = 0;
+        // 
+        // layoutCredentials
+        // 
+        layoutCredentials.ColumnCount = 2;
+        layoutCredentials.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145F));
+        layoutCredentials.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+        layoutCredentials.Controls.Add(lblClientId, 0, 0);
+        layoutCredentials.Controls.Add(txtClientId, 1, 0);
+        layoutCredentials.Controls.Add(lblClientSecret, 0, 1);
+        layoutCredentials.Controls.Add(txtClientSecret, 1, 1);
+        layoutCredentials.Controls.Add(lblRedirectUri, 0, 2);
+        layoutCredentials.Controls.Add(txtRedirectUri, 1, 2);
+        layoutCredentials.Dock = DockStyle.Fill;
+        layoutCredentials.Location = new Point(3, 3);
+        layoutCredentials.Name = "layoutCredentials";
+        layoutCredentials.RowCount = 3;
+        layoutCredentials.RowStyles.Add(new RowStyle(SizeType.Percent, 33.3333F));
+        layoutCredentials.RowStyles.Add(new RowStyle(SizeType.Percent, 33.3333F));
+        layoutCredentials.RowStyles.Add(new RowStyle(SizeType.Percent, 33.3333F));
+        layoutCredentials.Size = new Size(996, 106);
+        layoutCredentials.TabIndex = 0;
+        // 
+        // lblClientId
+        // 
+        lblClientId.Anchor = AnchorStyles.Left;
+        lblClientId.AutoSize = true;
+        lblClientId.Location = new Point(3, 11);
+        lblClientId.Name = "lblClientId";
+        lblClientId.Size = new Size(53, 15);
+        lblClientId.TabIndex = 0;
+        lblClientId.Text = "Client ID";
+        // 
+        // txtClientId
+        // 
+        txtClientId.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        txtClientId.Location = new Point(148, 8);
+        txtClientId.Name = "txtClientId";
+        txtClientId.Size = new Size(845, 23);
+        txtClientId.TabIndex = 1;
+        // 
+        // lblClientSecret
+        // 
+        lblClientSecret.Anchor = AnchorStyles.Left;
+        lblClientSecret.AutoSize = true;
+        lblClientSecret.Location = new Point(3, 46);
+        lblClientSecret.Name = "lblClientSecret";
+        lblClientSecret.Size = new Size(73, 15);
+        lblClientSecret.TabIndex = 2;
+        lblClientSecret.Text = "Client Secret";
+        // 
+        // txtClientSecret
+        // 
+        txtClientSecret.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        txtClientSecret.Location = new Point(148, 43);
+        txtClientSecret.Name = "txtClientSecret";
+        txtClientSecret.Size = new Size(845, 23);
+        txtClientSecret.TabIndex = 3;
+        txtClientSecret.UseSystemPasswordChar = true;
+        // 
+        // lblRedirectUri
+        // 
+        lblRedirectUri.Anchor = AnchorStyles.Left;
+        lblRedirectUri.AutoSize = true;
+        lblRedirectUri.Location = new Point(3, 82);
+        lblRedirectUri.Name = "lblRedirectUri";
+        lblRedirectUri.Size = new Size(71, 15);
+        lblRedirectUri.TabIndex = 4;
+        lblRedirectUri.Text = "Redirect URI";
+        // 
+        // txtRedirectUri
+        // 
+        txtRedirectUri.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        txtRedirectUri.Location = new Point(148, 78);
+        txtRedirectUri.Name = "txtRedirectUri";
+        txtRedirectUri.Size = new Size(845, 23);
+        txtRedirectUri.TabIndex = 5;
+        // 
+        // panelButtons
+        // 
+        panelButtons.Controls.Add(btnConnect);
+        panelButtons.Controls.Add(btnReauthorize);
+        panelButtons.Controls.Add(btnSave);
+        panelButtons.Controls.Add(btnLoadHistory);
+        panelButtons.Dock = DockStyle.Fill;
+        panelButtons.Location = new Point(3, 115);
+        panelButtons.Name = "panelButtons";
+        panelButtons.Padding = new Padding(0, 4, 0, 0);
+        panelButtons.Size = new Size(996, 42);
+        panelButtons.TabIndex = 1;
+        panelButtons.WrapContents = false;
+        // 
+        // btnConnect
+        // 
+        btnConnect.Location = new Point(3, 7);
+        btnConnect.Margin = new Padding(3, 3, 8, 3);
+        btnConnect.Name = "btnConnect";
+        btnConnect.Size = new Size(165, 32);
+        btnConnect.TabIndex = 0;
+        btnConnect.Text = "Přihlásit k cTrader";
+        btnConnect.UseVisualStyleBackColor = true;
+        btnConnect.Click += btnConnect_Click;
+        // 
+        // btnReauthorize
+        // 
+        btnReauthorize.Location = new Point(179, 7);
+        btnReauthorize.Margin = new Padding(3, 3, 8, 3);
+        btnReauthorize.Name = "btnReauthorize";
+        btnReauthorize.Size = new Size(145, 32);
+        btnReauthorize.TabIndex = 1;
+        btnReauthorize.Text = "Nová autorizace";
+        btnReauthorize.UseVisualStyleBackColor = true;
+        btnReauthorize.Click += btnReauthorize_Click;
+        // 
+        // btnSave
+        // 
+        btnSave.Location = new Point(335, 7);
+        btnSave.Margin = new Padding(3, 3, 8, 3);
+        btnSave.Name = "btnSave";
+        btnSave.Size = new Size(145, 32);
+        btnSave.TabIndex = 2;
+        btnSave.Text = "Uložit nastavení";
+        btnSave.UseVisualStyleBackColor = true;
+        btnSave.Click += btnSave_Click;
+        // 
+        // btnLoadHistory
+        // 
+        btnLoadHistory.Enabled = false;
+        btnLoadHistory.Location = new Point(491, 7);
+        btnLoadHistory.Margin = new Padding(3, 3, 8, 3);
+        btnLoadHistory.Name = "btnLoadHistory";
+        btnLoadHistory.Size = new Size(220, 32);
+        btnLoadHistory.TabIndex = 3;
+        btnLoadHistory.Text = "Načíst XAUUSD M1 (3 dny)";
+        btnLoadHistory.UseVisualStyleBackColor = true;
+        btnLoadHistory.Click += btnLoadHistory_Click;
+        // 
+        // panelStatus
+        // 
+        panelStatus.Controls.Add(lblStatus);
+        panelStatus.Dock = DockStyle.Fill;
+        panelStatus.Location = new Point(3, 163);
+        panelStatus.Name = "panelStatus";
+        panelStatus.Padding = new Padding(0, 5, 0, 0);
+        panelStatus.Size = new Size(996, 32);
+        panelStatus.TabIndex = 2;
+        // 
+        // lblStatus
+        // 
+        lblStatus.AutoSize = true;
+        lblStatus.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+        lblStatus.ForeColor = Color.Firebrick;
+        lblStatus.Location = new Point(3, 5);
+        lblStatus.Name = "lblStatus";
+        lblStatus.Size = new Size(78, 15);
+        lblStatus.TabIndex = 0;
+        lblStatus.Text = "Nepřipojeno";
+        // 
+        // groupHistory
+        // 
+        groupHistory.Controls.Add(gridCandles);
+        groupHistory.Dock = DockStyle.Fill;
+        groupHistory.Location = new Point(3, 201);
+        groupHistory.Name = "groupHistory";
+        groupHistory.Padding = new Padding(8);
+        groupHistory.Size = new Size(996, 266);
+        groupHistory.TabIndex = 3;
+        groupHistory.TabStop = false;
+        groupHistory.Text = "Načtená historická data – XAUUSD / M1";
+        // 
+        // gridCandles
+        // 
+        gridCandles.AllowUserToAddRows = false;
+        gridCandles.AllowUserToDeleteRows = false;
+        gridCandles.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        gridCandles.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+        gridCandles.Dock = DockStyle.Fill;
+        gridCandles.Location = new Point(8, 24);
+        gridCandles.Name = "gridCandles";
+        gridCandles.ReadOnly = true;
+        gridCandles.RowHeadersWidth = 51;
+        gridCandles.Size = new Size(980, 234);
+        gridCandles.TabIndex = 0;
+        // 
+        // groupLog
+        // 
+        groupLog.Controls.Add(txtLog);
+        groupLog.Dock = DockStyle.Fill;
+        groupLog.Location = new Point(3, 473);
+        groupLog.Name = "groupLog";
+        groupLog.Padding = new Padding(8);
+        groupLog.Size = new Size(996, 193);
+        groupLog.TabIndex = 4;
+        groupLog.TabStop = false;
+        groupLog.Text = "Průběh a diagnostika";
+        // 
+        // txtLog
+        // 
+        txtLog.Dock = DockStyle.Fill;
+        txtLog.Font = new Font("Consolas", 9F);
+        txtLog.Location = new Point(8, 24);
+        txtLog.Multiline = true;
+        txtLog.Name = "txtLog";
+        txtLog.ReadOnly = true;
+        txtLog.ScrollBars = ScrollBars.Vertical;
+        txtLog.Size = new Size(980, 161);
+        txtLog.TabIndex = 0;
+        // Additional application tabs
+        tabInstruments = new TabPage("Instrumenty");
+        tabAccount = new TabPage("Účet");
+        tabPositions = new TabPage("Otevřené obchody");
+
+        chkGlobalAutoTrading = new CheckBox();
+        chkGlobalAutoTrading.AutoSize = true;
+        chkGlobalAutoTrading.Text = "Globální povolení automatického obchodování";
+        chkGlobalAutoTrading.Location = new Point(16, 16);
+        chkGlobalAutoTrading.Name = "chkGlobalAutoTrading";
+        chkGlobalAutoTrading.CheckedChanged += chkGlobalAutoTrading_CheckedChanged;
+
+        btnRefreshInstruments = new Button();
+        btnRefreshInstruments.Text = "Načíst instrumenty z cTraderu";
+        btnRefreshInstruments.Location = new Point(16, 48);
+        btnRefreshInstruments.Size = new Size(220, 32);
+        btnRefreshInstruments.Name = "btnRefreshInstruments";
+        btnRefreshInstruments.Click += btnRefreshInstruments_Click;
+
+        gridInstruments = new DataGridView();
+        gridInstruments.Name = "gridInstruments";
+        gridInstruments.Location = new Point(16, 92);
+        gridInstruments.Size = new Size(970, 550);
+        gridInstruments.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        gridInstruments.AllowUserToAddRows = false;
+        gridInstruments.AutoGenerateColumns = false;
+        gridInstruments.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "Symbol", HeaderText = "Instrument", DataPropertyName = "Name", ReadOnly = true });
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "SymbolId", HeaderText = "Symbol ID", DataPropertyName = "Id", ReadOnly = true });
+        gridInstruments.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Watch", HeaderText = "Sledovat", DataPropertyName = "Watch" });
+        gridInstruments.Columns.Add(new DataGridViewCheckBoxColumn { Name = "AutoTrading", HeaderText = "Auto", DataPropertyName = "AutoTrading" });
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "MarginEur", HeaderText = "Marže EUR", DataPropertyName = "MarginEur" });
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "StopLossEur", HeaderText = "SL EUR", DataPropertyName = "StopLossEur" });
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "TakeProfitEur", HeaderText = "TP EUR", DataPropertyName = "TakeProfitEur" });
+        tabInstruments.Controls.Add(chkGlobalAutoTrading);
+        tabInstruments.Controls.Add(btnRefreshInstruments);
+        tabInstruments.Controls.Add(gridInstruments);
+
+        lblAccountSummary = new Label();
+        lblAccountSummary.AutoSize = false;
+        lblAccountSummary.Dock = DockStyle.Fill;
+        lblAccountSummary.Padding = new Padding(20);
+        lblAccountSummary.Text = "Účet zatím není připojen.\r\n\r\nPo připojení doplníme z API zůstatek, vlastní kapitál, použitou a volnou marži a celkový nerealizovaný zisk/ztrátu.";
+        tabAccount.Controls.Add(lblAccountSummary);
+
+        gridPositions = new DataGridView();
+        gridPositions.Name = "gridPositions";
+        gridPositions.Dock = DockStyle.Fill;
+        gridPositions.ReadOnly = true;
+        gridPositions.AllowUserToAddRows = false;
+        gridPositions.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        gridPositions.Columns.Add("Instrument", "Instrument");
+        gridPositions.Columns.Add("Direction", "Směr");
+        gridPositions.Columns.Add("Volume", "Objem");
+        gridPositions.Columns.Add("EntryPrice", "Vstupní cena");
+        gridPositions.Columns.Add("CurrentPrice", "Aktuální cena");
+        gridPositions.Columns.Add("NetProfit", "Zisk / ztráta");
+        gridPositions.Columns.Add("StopLoss", "SL");
+        gridPositions.Columns.Add("TakeProfit", "TP");
+        tabPositions.Controls.Add(gridPositions);
+        tabMain.Controls.Add(tabInstruments);
+        tabMain.Controls.Add(tabAccount);
+        tabMain.Controls.Add(tabPositions);
+        tabMain.Controls.Add(tabConfiguration);
+
+        // 
+        // MainForm
+        // 
+        AutoScaleDimensions = new SizeF(7F, 15F);
+        AutoScaleMode = AutoScaleMode.Font;
+        ClientSize = new Size(1034, 721);
+        Controls.Add(tabMain);
+        MinimumSize = new Size(850, 600);
+        Name = "MainForm";
+        StartPosition = FormStartPosition.CenterScreen;
+        Text = "Galileo Trading – cTrader API test";
+        FormClosing += MainForm_FormClosing;
+        tabMain.ResumeLayout(false);
+        tabConfiguration.ResumeLayout(false);
+        tabInstruments.ResumeLayout(false);
+        tabAccount.ResumeLayout(false);
+        tabPositions.ResumeLayout(false);
+        layoutMain.ResumeLayout(false);
+        layoutCredentials.ResumeLayout(false);
+        layoutCredentials.PerformLayout();
+        panelButtons.ResumeLayout(false);
+        panelStatus.ResumeLayout(false);
+        panelStatus.PerformLayout();
+        groupHistory.ResumeLayout(false);
+        ((System.ComponentModel.ISupportInitialize)gridCandles).EndInit();
+        groupLog.ResumeLayout(false);
+        groupLog.PerformLayout();
+        ResumeLayout(false);
+    }
+}
