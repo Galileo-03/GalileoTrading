@@ -12,6 +12,7 @@ partial class MainForm
     private CheckBox chkGlobalAutoTrading = null!;
     private Button btnRefreshInstruments = null!;
     private Label lblAccountSummary = null!;
+    private Button btnRefreshAccount = null!;
     private DataGridView gridPositions = null!;
     private TableLayoutPanel layoutMain = null!;
     private TableLayoutPanel layoutCredentials = null!;
@@ -359,11 +360,22 @@ partial class MainForm
         tabInstruments.Controls.Add(btnRefreshInstruments);
         tabInstruments.Controls.Add(gridInstruments);
 
+        btnRefreshAccount = new Button();
+        btnRefreshAccount.Name = "btnRefreshAccount";
+        btnRefreshAccount.Text = "Načíst údaje účtu";
+        btnRefreshAccount.Location = new Point(16, 16);
+        btnRefreshAccount.Size = new Size(180, 32);
+        btnRefreshAccount.Enabled = false;
+        btnRefreshAccount.Click += btnRefreshAccount_Click;
+
         lblAccountSummary = new Label();
         lblAccountSummary.AutoSize = false;
-        lblAccountSummary.Dock = DockStyle.Fill;
-        lblAccountSummary.Padding = new Padding(20);
-        lblAccountSummary.Text = "Účet zatím není připojen.\r\n\r\nPo připojení doplníme z API zůstatek, vlastní kapitál, použitou a volnou marži a celkový nerealizovaný zisk/ztrátu.";
+        lblAccountSummary.Location = new Point(16, 56);
+        lblAccountSummary.Size = new Size(970, 580);
+        lblAccountSummary.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        lblAccountSummary.Padding = new Padding(12);
+        lblAccountSummary.Text = "Účet zatím není načten.";
+        tabAccount.Controls.Add(btnRefreshAccount);
         tabAccount.Controls.Add(lblAccountSummary);
 
         gridPositions = new DataGridView();

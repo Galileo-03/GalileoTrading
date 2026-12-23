@@ -30,3 +30,25 @@ public sealed class InstrumentConfig
     public decimal StopLossEur { get; set; } = 5m;
     public decimal TakeProfitEur { get; set; } = 10m;
 }
+
+public sealed class AccountSummary
+{
+    public long AccountId { get; set; }
+    public long TraderLogin { get; set; }
+    public string Environment { get; set; } = "";
+    public string BrokerName { get; set; } = "";
+    public string DepositCurrency { get; set; } = "";
+    public string AccountType { get; set; } = "";
+    public decimal Balance { get; set; }
+    public decimal? Equity { get; set; }
+    public decimal UsedMargin { get; set; }
+    public decimal? FreeMargin { get; set; }
+    public decimal? MarginLevelPercent { get; set; }
+    public decimal? GrossUnrealizedPnl { get; set; }
+    public decimal? NetUnrealizedPnl { get; set; }
+    public decimal ManagerBonus { get; set; }
+    public decimal IbBonus { get; set; }
+    public decimal NonWithdrawableBonus { get; set; }
+    public decimal Leverage { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+}

@@ -91,7 +91,8 @@ DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným �
 - Svíčky se ukládají do SQLite s časem UTC. V tabulce se zobrazuje posledních 300 načtených svíček.
 - API poskytuje OHLC trend bary, nikoliv skutečný tick-by-tick průběh. Tick volume je počet ticků v dané svíčce, nikoliv burzovní objem.
 - Přesnost zpětné simulace SL/TP z M1 svíček bude omezená: pokud se SL i TP vejdou do rozsahu jedné svíčky, z OHLC samotného nelze určit, která úroveň byla dosažena první.
-- V této verzi ještě není zobrazena bilance/marže/otevřené pozice; přijdou v další etapě.
+- Záložka Účet načítá balance, použitou marži, měnu účtu, bonusy, páku a další základní údaje. Equity, volná marže, úroveň marže a unrealizovaný P/L budou doplněny po ověření dostupných SDK zpráv pro účty.
+- Záložka Otevřené obchody zatím načítání živých pozic neprovádí.
 
 ## Oficiální dokumentace
 
@@ -104,7 +105,7 @@ DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným �
 ## Verze rozšířená o hlavní záložky
 
 - Instrumenty: seznam instrumentů z načteného cTrader účtu, příznaky Sledovat/Auto, marže, SL a TP v EUR.
-- Účet: připravená obrazovka; načtení finančních údajů účtu bude doplněno v další etapě.
+- Účet: načtení základních finančních údajů z `ProtoOATraderRes`, `ProtoOAReconcileRes` a `ProtoOAAssetListRes`; ruční tlačítko Refresh.
 - Otevřené obchody: připravená tabulka; napojení na živé pozice bude doplněno v další etapě.
 - Konfigurace: OAuth údaje a načtení historických M1 dat.
 

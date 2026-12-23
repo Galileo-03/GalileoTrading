@@ -287,8 +287,11 @@ Uživatel schválil následující postupné členění hlavního okna:
 Zobrazovat údaje získané z API, například: - balance; - equity; - used
 margin; - free margin; - realized P/L; - unrealized P/L.
 
-Rozlišuj měnu účtu a případné převody do EUR. Nezobrazuj neznámou nebo
-nedostupnou hodnotu jako nulu bez vysvětlení.
+Aktuální implementace načítá základní údaje přes `ProtoOATraderRes`,
+`ProtoOAReconcileRes` a `ProtoOAAssetListRes`. U hodnot, které konkrétní
+verze SDK 1.4.4 neposkytuje nebo které vyžadují další ověření, musí UI
+jasně uvedeno, že nejsou dostupné. Nezobrazuj neznámou hodnotu jako nulu.
+Rozlišuj měnu účtu a případné převody do EUR.
 
 ### 10.3 Otevřené obchody
 

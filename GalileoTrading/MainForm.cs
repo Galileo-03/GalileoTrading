@@ -81,6 +81,7 @@ public partial class MainForm : Form
             SaveConfig();
             SetConnected(true);
             RefreshInstrumentGrid();
+            await RefreshAccountAsync();
             Log("Přihlášení dokončeno. Automatické obchodování zatím není implementováno.");
         }
         catch (Exception ex)
@@ -153,6 +154,57 @@ public partial class MainForm : Form
         Log($"V seznamu instrumentů zobrazeno {rows.Count:N0} položek.");
     }
 
+    private async void btnRefreshAccount_Click(object? sender, EventArgs e)
+    {
+        await RefreshAccountAsync();
+    }
+
+    private async Task RefreshAccountAsync()
+    {
+        try
+        {
+            SetBusy(true);
+            var summary = await _api.LoadAccountSummaryAsync(Log);
+            string marginLevel = summary.MarginLevelPercent.HasValue
+                ? $"{summary.MarginLevelPercent.Value:N2} %"
+                : "Není k dispozici (použitá marže je 0)";
+            string currency = string.IsNullOrWhiteSpace(summary.DepositCurrency)
+                ? "měna účtu nebyla vrácena API"
+                : summary.DepositCurrency;
+
+            lblAccountSummary.Text =
+                $"Obchodní účet\n" +
+                $"Account ID: {summary.AccountId}\n" +
+                $"Login: {summary.TraderLogin}\n" +
+                $"Prostředí: {summary.Environment}\n" +
+                $"Broker: {(string.IsNullOrWhiteSpace(summary.BrokerName) ? "Nepodáno" : summary.BrokerName)}\n" +
+                $"Typ účtu: {(string.IsNullOrWhiteSpace(summary.AccountType) ? "Nepodáno" : summary.AccountType)}\n" +
+                $"Měna účtu: {currency}\n" +
+                $"Pákový poměr: {(summary.Leverage > 0m ? $"1:{summary.Leverage:N0}" : "Nepodáno")}\n\n" +
+                $"Aktuální stav (balance): {summary.Balance:N2} {currency}\n" +
+                $"Vlastní kapitál (equity): {(summary.Equity.HasValue ? $"{summary.Equity.Value:N2} {currency}" : "Není dostupný v této verzi SDK")}\n" +
+                $"Použitá marže: {summary.UsedMargin:N2} {currency}\n" +
+                $"Volná marže: {(summary.FreeMargin.HasValue ? $"{summary.FreeMargin.Value:N2} {currency}" : "Není dostupná v této verzi SDK")}\n" +
+                $"Úroveň marže: {marginLevel}\n\n" +
+                $"Hrubý nerealizovaný P/L: {(summary.GrossUnrealizedPnl.HasValue ? $"{summary.GrossUnrealizedPnl.Value:N2} {currency}" : "Není dostupný v této verzi SDK")}\n" +
+                $"Čistý nerealizovaný P/L: {(summary.NetUnrealizedPnl.HasValue ? $"{summary.NetUnrealizedPnl.Value:N2} {currency}" : "Není dostupný v této verzi SDK")}\n" +
+                $"Bonus brokera: {summary.ManagerBonus:N2} {currency}\n" +
+                $"IB bonus: {summary.IbBonus:N2} {currency}\n" +
+                $"Nevyplatitelný bonus: {summary.NonWithdrawableBonus:N2} {currency}\n\n" +
+                $"Načteno: {summary.UpdatedAtUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}";
+        }
+        catch (Exception ex)
+        {
+            lblAccountSummary.Text = "Údaje účtu se nepodařilo načíst.";
+            Log("CHYBA ÚČTU: " + ex.Message);
+            ShowError("Načtení informací o účtu se nezdařilo", ex);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private void chkGlobalAutoTrading_CheckedChanged(object? sender, EventArgs e)
     {
         _config.GlobalAutoTradingEnabled = chkGlobalAutoTrading.Checked;
@@ -194,6 +246,7 @@ public partial class MainForm : Form
         lblStatus.Text = connected ? "Připojeno: " + _api.AccountDescription : "Nepřipojeno";
         lblStatus.ForeColor = connected ? Color.DarkGreen : Color.Firebrick;
         btnLoadHistory.Enabled = connected;
+        btnRefreshAccount.Enabled = connected;
     }
 
     private void SetBusy(bool busy)
@@ -202,6 +255,7 @@ public partial class MainForm : Form
         btnReauthorize.Enabled = !busy;
         btnSave.Enabled = !busy;
         btnLoadHistory.Enabled = !busy && _api.AccountId != 0;
+        btnRefreshAccount.Enabled = !busy && _api.AccountId != 0;
         UseWaitCursor = busy;
     }
 

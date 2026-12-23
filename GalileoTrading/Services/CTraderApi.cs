@@ -98,6 +98,88 @@ public sealed class CTraderApi : IDisposable
         log($"Načteno {Symbols.Count} aktivních instrumentů.");
     }
 
+    public async Task<AccountSummary> LoadAccountSummaryAsync(Action<string> log)
+    {
+        if (_client is null || _accountId == 0)
+            throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
+
+        var traderTask = _client.OfType<ProtoOATraderRes>()
+            .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+        await _client.SendMessage(new ProtoOATraderReq
+        {
+            CtidTraderAccountId = _accountId
+        }, ProtoOAPayloadType.ProtoOaTraderReq);
+        var traderResponse = await traderTask.WaitAsync(TimeSpan.FromSeconds(20));
+
+        var reconcileTask = _client.OfType<ProtoOAReconcileRes>()
+            .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+        await _client.SendMessage(new ProtoOAReconcileReq
+        {
+            CtidTraderAccountId = _accountId
+        }, ProtoOAPayloadType.ProtoOaReconcileReq);
+        var reconcileResponse = await reconcileTask.WaitAsync(TimeSpan.FromSeconds(20));
+
+        var assetsTask = _client.OfType<ProtoOAAssetListRes>()
+            .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+        await _client.SendMessage(new ProtoOAAssetListReq
+        {
+            CtidTraderAccountId = _accountId
+        }, ProtoOAPayloadType.ProtoOaAssetListReq);
+        var assetsResponse = await assetsTask.WaitAsync(TimeSpan.FromSeconds(20));
+
+        var trader = traderResponse.Trader;
+        decimal traderScale = Scale(trader.MoneyDigits);
+        decimal balance = trader.Balance * traderScale;
+        decimal managerBonus = trader.ManagerBonus * traderScale;
+        decimal ibBonus = trader.IbBonus * traderScale;
+        decimal nonWithdrawableBonus = trader.NonWithdrawableBonus * traderScale;
+
+        decimal usedMargin = 0m;
+        foreach (var position in reconcileResponse.Position)
+        {
+            decimal positionScale = Scale(position.MoneyDigits);
+            usedMargin += (decimal)position.UsedMargin * positionScale;
+        }
+
+        var depositAsset = assetsResponse.Asset.FirstOrDefault(a => a.AssetId == trader.DepositAssetId);
+        string depositCurrency = !string.IsNullOrWhiteSpace(depositAsset?.DisplayName)
+            ? depositAsset.DisplayName
+            : !string.IsNullOrWhiteSpace(depositAsset?.Name)
+                ? depositAsset.Name
+                : "";
+
+        log("Aktuální údaje obchodního účtu načteny.");
+        return new AccountSummary
+        {
+            AccountId = _accountId,
+            TraderLogin = trader.TraderLogin,
+            Environment = "DEMO",
+            BrokerName = "",
+            DepositCurrency = depositCurrency,
+            AccountType = trader.AccountType.ToString(),
+            Balance = balance,
+            Equity = null,
+            UsedMargin = usedMargin,
+            FreeMargin = null,
+            MarginLevelPercent = null,
+            GrossUnrealizedPnl = null,
+            NetUnrealizedPnl = null,
+            ManagerBonus = managerBonus,
+            IbBonus = ibBonus,
+            NonWithdrawableBonus = nonWithdrawableBonus,
+            Leverage = trader.LeverageInCents / 100m,
+            UpdatedAtUtc = DateTimeOffset.UtcNow
+        };
+    }
+
+    private static decimal Scale(uint moneyDigits)
+    {
+        if (moneyDigits == 0) return 1m;
+        decimal scale = 1m;
+        for (uint i = 0; i < moneyDigits; i++) scale /= 10m;
+        return scale;
+    }
+
     public string GetRefreshTokenFromLastConnection() => _lastRefreshToken;
     private string _lastRefreshToken = "";
 
