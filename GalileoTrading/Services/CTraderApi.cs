@@ -21,7 +21,7 @@ public sealed class CTraderApi : IDisposable
 
     public long AccountId => _accountId;
     public string AccountDescription { get; private set; } = "";
-    public IReadOnlyList<(long Id, string Name)> Symbols { get; private set; } = [];
+    public IReadOnlyList<InstrumentCatalogItem> Symbols { get; private set; } = [];
 
     public async Task ConnectAsync(string clientId, string clientSecret, string redirectUri, string? refreshToken, Action<string> log, bool forceOAuth = false)
     {
@@ -91,9 +91,14 @@ public sealed class CTraderApi : IDisposable
         }, ProtoOAPayloadType.ProtoOaSymbolsListReq);
         var symbolsResponse = await symbolsTask.WaitAsync(TimeSpan.FromSeconds(30));
         Symbols = symbolsResponse.Symbol
-            .Where(s => s.Enabled)
-            .Select(s => ((long)s.SymbolId, s.SymbolName))
-            .OrderBy(s => s.SymbolName)
+            .Select(s => new InstrumentCatalogItem
+            {
+                Id = s.SymbolId,
+                Code = s.SymbolName,
+                Name = s.SymbolName,
+                Description = s.Description
+            })
+            .OrderBy(s => s.Code, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         log($"Načteno {Symbols.Count} aktivních instrumentů.");
     }
@@ -154,7 +159,7 @@ public sealed class CTraderApi : IDisposable
             AccountId = _accountId,
             TraderLogin = trader.TraderLogin,
             Environment = "DEMO",
-            BrokerName = "",
+            BrokerName = trader.BrokerName,
             DepositCurrency = depositCurrency,
             AccountType = trader.AccountType.ToString(),
             Balance = balance,

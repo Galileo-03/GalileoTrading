@@ -272,28 +272,44 @@ Nevymýšlej chybějící pravidla. Nejprve se zeptej uživatele.
 
 Uživatel schválil následující postupné členění hlavního okna:
 
+1. Otevřené obchody
+2. Oblíbené
+3. Instrumenty
+4. Účet
+5. Konfigurace
+
+Po startu se aplikace pokusí použít uložený refresh token a načíst informace z cTraderu. Bez uloženého tokenu zůstane přihlášení ruční.
+
 ### 10.1 Instrumenty
 
 -   katalog instrumentů;
--   oblíbené;
+-   ID a kód/název instrumentu;
+-   rychlé filtrování;
+-   přidání do oblíbených.
+
+### 10.2 Oblíbené
+
+-   seznam pouze oblíbených instrumentů;
 -   přepínače Sledovat a Auto;
 -   marže v EUR;
 -   SL v EUR;
 -   TP v EUR;
--   vyhledávání a filtrování.
+-   pojmenování strategie a parametrů bez obchodních příkazů;
+-   odebrání z oblíbených při zachování historických nastavení.
 
-### 10.2 Účet
+### 10.3 Účet
 
 Zobrazovat údaje získané z API, například: - balance; - equity; - used
 margin; - free margin; - realized P/L; - unrealized P/L.
 
 Aktuální implementace načítá základní údaje přes `ProtoOATraderRes`,
-`ProtoOAReconcileRes` a `ProtoOAAssetListRes`. U hodnot, které konkrétní
-verze SDK 1.4.4 neposkytuje nebo které vyžadují další ověření, musí UI
-jasně uvedeno, že nejsou dostupné. Nezobrazuj neznámou hodnotu jako nulu.
-Rozlišuj měnu účtu a případné převody do EUR.
+`ProtoOAReconcileRes` a `ProtoOAAssetListRes`. SDK 1.4.4 neexponuje
+`ProtoOAGetPositionUnrealizedPnLReq/Res` ani přímá pole equity, free margin,
+margin level a gross/net unrealized P/L. Tyto hodnoty proto UI jasně označuje
+jako nedostupné a nikdy je nezobrazuje jako nulu. Rozlišuj měnu účtu a
+případné převody do EUR.
 
-### 10.3 Otevřené obchody
+### 10.4 Otevřené obchody
 
 Načítat aktuální otevřené pozice z API. Požadovaná pole: - ID pozice; -
 instrument; - BUY/SELL; - objem; - čas otevření; - vstupní cena; -
@@ -304,7 +320,7 @@ přes API eventy; - rozlišovat pozici od pending orderu; - zobrazit stav
 načítání a chyby; - ověřit správný účet a prostředí (demo/live); - zatím
 pouze read-only, bez odesílání obchodních příkazů.
 
-### 10.4 Konfigurace
+### 10.5 Konfigurace
 
 -   Client ID;
 -   Client Secret (maskovaný, bezpečně uložený);

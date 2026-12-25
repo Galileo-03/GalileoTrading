@@ -23,12 +23,29 @@ public sealed class CandleRow
 public sealed class InstrumentConfig
 {
     public long Id { get; set; }
+    public string Code { get; set; } = "";
     public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public bool Favorite { get; set; }
     public bool Watch { get; set; }
     public bool AutoTrading { get; set; }
     public decimal MarginEur { get; set; } = 100m;
     public decimal StopLossEur { get; set; } = 5m;
     public decimal TakeProfitEur { get; set; } = 10m;
+    public string StrategyName { get; set; } = "";
+    public Dictionary<string, string> StrategyParameters { get; set; } = new();
+}
+
+public sealed class InstrumentCatalogItem
+{
+    public long Id { get; set; }
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public int Digits { get; set; }
+    public long MinVolume { get; set; }
+    public long StepVolume { get; set; }
+    public long LotSize { get; set; }
 }
 
 public sealed class AccountSummary

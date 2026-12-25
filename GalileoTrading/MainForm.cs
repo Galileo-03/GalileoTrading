@@ -10,6 +10,7 @@ public partial class MainForm : Form
     private readonly HistoryDatabase _database = new();
     private readonly CTraderApi _api = new();
     private AppConfig _config;
+    private IReadOnlyList<InstrumentCatalogItem> _catalogItems = [];
 
     public MainForm()
     {
@@ -23,8 +24,28 @@ public partial class MainForm : Form
             : _config.RedirectUri;
 
         chkGlobalAutoTrading.Checked = _config.GlobalAutoTradingEnabled;
-        gridInstruments.DataSource = new BindingList<InstrumentConfig>(_config.Instruments);
+        gridInstruments.DataSource = new BindingList<InstrumentCatalogItem>([]);
+        RefreshFavoritesGrid();
+        ConfigureGrid(gridCandles);
+        ConfigureGrid(gridInstruments);
+        ConfigureGrid(gridFavorites);
+        ConfigureGrid(gridPositions);
         SetConnected(false);
+        Load += MainForm_Load;
+    }
+
+    private async void MainForm_Load(object? sender, EventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_config.ClientId) &&
+            !string.IsNullOrWhiteSpace(_config.ProtectedClientSecret) &&
+            !string.IsNullOrWhiteSpace(_config.ProtectedRefreshToken))
+        {
+            await ConnectAsync(forceOAuth: false);
+        }
+        else
+        {
+            Log("Po startu čekám na ruční přihlášení k cTraderu.");
+        }
     }
 
     private async void btnConnect_Click(object? sender, EventArgs e)
@@ -102,24 +123,24 @@ public partial class MainForm : Form
         {
             SetBusy(true);
             var symbol = _api.Symbols.FirstOrDefault(s =>
-                string.Equals(s.Name, "XAUUSD", StringComparison.OrdinalIgnoreCase));
-            if (string.IsNullOrEmpty(symbol.Name))
+                string.Equals(s.Code, "XAUUSD", StringComparison.OrdinalIgnoreCase));
+            if (symbol is null)
                 symbol = _api.Symbols.FirstOrDefault(s =>
-                    s.Name.Contains("XAUUSD", StringComparison.OrdinalIgnoreCase));
-            if (string.IsNullOrEmpty(symbol.Name))
+                    s.Code.Contains("XAUUSD", StringComparison.OrdinalIgnoreCase));
+            if (symbol is null)
                 symbol = _api.Symbols.FirstOrDefault(s =>
-                    s.Name.Contains("GOLD", StringComparison.OrdinalIgnoreCase));
+                    s.Code.Contains("GOLD", StringComparison.OrdinalIgnoreCase));
 
-            if (string.IsNullOrEmpty(symbol.Name))
+            if (symbol is null)
                 throw new InvalidOperationException(
                     "V seznamu instrumentů demo účtu nebyl nalezen XAUUSD ani GOLD. " +
                     "Zkontroluj, zda Pepperstone tento instrument nabízí pod jiným názvem.");
 
-            Log($"Stahuji {symbol.Name} (symbol ID {symbol.Id}), M1, poslední 3 dny...");
+            Log($"Stahuji {symbol.Code} (symbol ID {symbol.Id}), M1, poslední 3 dny...");
             var to = DateTimeOffset.UtcNow;
             var from = to.AddDays(-3);
             var candles = await _api.LoadM1Async(symbol.Id, from, to, Log);
-            await _database.SaveCandlesAsync(_api.AccountId, symbol.Id, symbol.Name, candles);
+            await _database.SaveCandlesAsync(_api.AccountId, symbol.Id, symbol.Code, candles);
             var gridRows = candles.OrderByDescending(c => c.TimeUtc).Take(300)
                 .OrderBy(c => c.TimeUtc).ToList();
             gridCandles.DataSource = new BindingList<CandleRow>(gridRows);
@@ -140,18 +161,120 @@ public partial class MainForm : Form
     private void RefreshInstrumentGrid()
     {
         var existing = _config.Instruments.ToDictionary(x => x.Id);
-        var rows = _api.Symbols.Select(symbol =>
+        foreach (var instrument in _api.Symbols)
         {
-            if (existing.TryGetValue(symbol.Id, out var saved))
+            if (!existing.TryGetValue(instrument.Id, out var saved))
+                continue;
+            saved.Code = instrument.Code;
+            saved.Name = instrument.Name;
+            saved.Description = instrument.Description;
+        }
+
+        _catalogItems = _api.Symbols.ToArray();
+        ApplyInstrumentFilter();
+        RefreshFavoritesGrid();
+        Log($"V seznamu instrumentů zobrazeno {_catalogItems.Count:N0} položek.");
+    }
+
+    private void ApplyInstrumentFilter()
+    {
+        string filter = txtInstrumentFilter.Text.Trim();
+        IEnumerable<InstrumentCatalogItem> items = _catalogItems;
+        if (!string.IsNullOrWhiteSpace(filter))
+        {
+            items = items.Where(i =>
+                i.Code.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                i.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
+                i.Description.Contains(filter, StringComparison.OrdinalIgnoreCase));
+        }
+        gridInstruments.DataSource = new BindingList<InstrumentCatalogItem>(items.ToList());
+    }
+
+    private void txtInstrumentFilter_TextChanged(object? sender, EventArgs e)
+    {
+        ApplyInstrumentFilter();
+    }
+
+    private void gridInstruments_CellContentClick(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.RowIndex < 0 || gridInstruments.Columns[e.ColumnIndex].Name != "FavoriteAction")
+            return;
+
+        if (gridInstruments.Rows[e.RowIndex].DataBoundItem is not InstrumentCatalogItem item)
+            return;
+
+        var existing = _config.Instruments.FirstOrDefault(i => i.Id == item.Id);
+        if (existing is null)
+        {
+            existing = new InstrumentConfig
             {
-                saved.Name = symbol.Name;
-                return saved;
+                Id = item.Id,
+                Code = item.Code,
+                Name = item.Name,
+                Description = item.Description,
+                Favorite = true
+            };
+            _config.Instruments.Add(existing);
+        }
+        else
+        {
+            existing.Favorite = true;
+            existing.Code = item.Code;
+            existing.Name = item.Name;
+            existing.Description = item.Description;
+        }
+
+        SaveConfig();
+        RefreshFavoritesGrid();
+        Log($"Instrument {item.Code} přidán do oblíbených.");
+    }
+
+    private void RefreshFavoritesGrid()
+    {
+        var favorites = _config.Instruments.Where(i => i.Favorite).ToList();
+        gridFavorites.DataSource = new BindingList<InstrumentConfig>(favorites);
+        gridFavorites.Refresh();
+    }
+
+    private void gridFavorites_CellContentClick(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.RowIndex < 0 || gridFavorites.Rows[e.RowIndex].DataBoundItem is not InstrumentConfig item)
+            return;
+
+        string columnName = gridFavorites.Columns[e.ColumnIndex].Name;
+        if (columnName == "RemoveFavorite")
+        {
+            item.Favorite = false;
+            item.Watch = false;
+            item.AutoTrading = false;
+            SaveConfig();
+            RefreshFavoritesGrid();
+            Log($"Instrument {item.Code} odebrán z oblíbených; historická nastavení byla zachována.");
+        }
+        else if (columnName == "StrategyAction")
+        {
+            using var dialog = new StrategyDialog(item.Code, item.StrategyName, item.StrategyParameters);
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+            {
+                item.StrategyName = dialog.StrategyNameValue;
+                item.StrategyParameters = dialog.Parameters;
+                SaveConfig();
+                RefreshFavoritesGrid();
+                Log($"Strategie '{item.StrategyName}' nastavena pro {item.Code}. Automatické obchodování není implementované.");
             }
-            return new InstrumentConfig { Id = symbol.Id, Name = symbol.Name, Watch = false, AutoTrading = false };
-        }).ToList();
-        _config.Instruments = rows;
-        gridInstruments.DataSource = new BindingList<InstrumentConfig>(rows);
-        Log($"V seznamu instrumentů zobrazeno {rows.Count:N0} položek.");
+        }
+    }
+
+    private void gridFavorites_CurrentCellDirtyStateChanged(object? sender, EventArgs e)
+    {
+        if (gridFavorites.IsCurrentCellDirty)
+            gridFavorites.CommitEdit(DataGridViewDataErrorContexts.Commit);
+    }
+
+    private void gridFavorites_CellValueChanged(object? sender, DataGridViewCellEventArgs e)
+    {
+        if (e.RowIndex >= 0)
+            SaveConfig();
     }
 
     private async void btnRefreshAccount_Click(object? sender, EventArgs e)
@@ -167,7 +290,7 @@ public partial class MainForm : Form
             var summary = await _api.LoadAccountSummaryAsync(Log);
             string marginLevel = summary.MarginLevelPercent.HasValue
                 ? $"{summary.MarginLevelPercent.Value:N2} %"
-                : "Není k dispozici (použitá marže je 0)";
+                : "Není přímo dostupná v této verzi SDK";
             string currency = string.IsNullOrWhiteSpace(summary.DepositCurrency)
                 ? "měna účtu nebyla vrácena API"
                 : summary.DepositCurrency;
@@ -239,6 +362,21 @@ public partial class MainForm : Form
     {
         try { return ConfigStore.Unprotect(value); }
         catch { return ""; }
+    }
+
+    private static void ConfigureGrid(DataGridView grid)
+    {
+        grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
+        grid.ScrollBars = ScrollBars.Both;
+        grid.ColumnHeadersVisible = true;
+        grid.EnableHeadersVisualStyles = false;
+        grid.ColumnHeadersDefaultCellStyle.BackColor = Color.Gainsboro;
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.Black;
+        grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.Gainsboro;
+        grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Color.Black;
+        grid.ColumnHeadersDefaultCellStyle.Font = new Font(grid.Font, FontStyle.Bold);
+        grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.EnableResizing;
+        grid.ColumnHeadersHeight = 24;
     }
 
     private void SetConnected(bool connected)

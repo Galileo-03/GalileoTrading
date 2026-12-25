@@ -6,9 +6,13 @@ partial class MainForm
     private TabControl tabMain = null!;
     private TabPage tabConfiguration = null!;
     private TabPage tabInstruments = null!;
+    private TabPage tabFavorites = null!;
     private TabPage tabAccount = null!;
     private TabPage tabPositions = null!;
     private DataGridView gridInstruments = null!;
+    private TextBox txtInstrumentFilter = null!;
+    private Label lblInstrumentFilter = null!;
+    private DataGridView gridFavorites = null!;
     private CheckBox chkGlobalAutoTrading = null!;
     private Button btnRefreshInstruments = null!;
     private Label lblAccountSummary = null!;
@@ -324,8 +328,47 @@ partial class MainForm
         txtLog.TabIndex = 0;
         // Additional application tabs
         tabInstruments = new TabPage("Instrumenty");
+        tabFavorites = new TabPage("Oblíbené");
         tabAccount = new TabPage("Účet");
         tabPositions = new TabPage("Otevřené obchody");
+
+        btnRefreshInstruments = new Button();
+        btnRefreshInstruments.Text = "Načíst instrumenty z cTraderu";
+        btnRefreshInstruments.Location = new Point(16, 16);
+        btnRefreshInstruments.Size = new Size(220, 32);
+        btnRefreshInstruments.Name = "btnRefreshInstruments";
+        btnRefreshInstruments.Click += btnRefreshInstruments_Click;
+
+        lblInstrumentFilter = new Label();
+        lblInstrumentFilter.Text = "Filtrovat:";
+        lblInstrumentFilter.Location = new Point(250, 25);
+        lblInstrumentFilter.AutoSize = true;
+
+        txtInstrumentFilter = new TextBox();
+        txtInstrumentFilter.Name = "txtInstrumentFilter";
+        txtInstrumentFilter.Location = new Point(310, 21);
+        txtInstrumentFilter.Size = new Size(300, 23);
+        txtInstrumentFilter.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        txtInstrumentFilter.TextChanged += txtInstrumentFilter_TextChanged;
+
+        gridInstruments = new DataGridView();
+        gridInstruments.Name = "gridInstruments";
+        gridInstruments.Location = new Point(16, 56);
+        gridInstruments.Size = new Size(970, 586);
+        gridInstruments.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        gridInstruments.AllowUserToAddRows = false;
+        gridInstruments.AutoGenerateColumns = false;
+        gridInstruments.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "SymbolId", HeaderText = "Symbol ID", DataPropertyName = "Id", ReadOnly = true, Width = 80 });
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "SymbolCode", HeaderText = "Kód instrumentu", DataPropertyName = "Code", ReadOnly = true, Width = 125 });
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "SymbolName", HeaderText = "Název", DataPropertyName = "Name", ReadOnly = true, Width = 170 });
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "Description", HeaderText = "Metadata", DataPropertyName = "Description", ReadOnly = true, Width = 290 });
+        gridInstruments.Columns.Add(new DataGridViewButtonColumn { Name = "FavoriteAction", HeaderText = "Oblíbené", Text = "Přidat", UseColumnTextForButtonValue = true, Width = 90 });
+        gridInstruments.CellContentClick += gridInstruments_CellContentClick;
+        tabInstruments.Controls.Add(btnRefreshInstruments);
+        tabInstruments.Controls.Add(lblInstrumentFilter);
+        tabInstruments.Controls.Add(txtInstrumentFilter);
+        tabInstruments.Controls.Add(gridInstruments);
 
         chkGlobalAutoTrading = new CheckBox();
         chkGlobalAutoTrading.AutoSize = true;
@@ -334,31 +377,29 @@ partial class MainForm
         chkGlobalAutoTrading.Name = "chkGlobalAutoTrading";
         chkGlobalAutoTrading.CheckedChanged += chkGlobalAutoTrading_CheckedChanged;
 
-        btnRefreshInstruments = new Button();
-        btnRefreshInstruments.Text = "Načíst instrumenty z cTraderu";
-        btnRefreshInstruments.Location = new Point(16, 48);
-        btnRefreshInstruments.Size = new Size(220, 32);
-        btnRefreshInstruments.Name = "btnRefreshInstruments";
-        btnRefreshInstruments.Click += btnRefreshInstruments_Click;
-
-        gridInstruments = new DataGridView();
-        gridInstruments.Name = "gridInstruments";
-        gridInstruments.Location = new Point(16, 92);
-        gridInstruments.Size = new Size(970, 550);
-        gridInstruments.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-        gridInstruments.AllowUserToAddRows = false;
-        gridInstruments.AutoGenerateColumns = false;
-        gridInstruments.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "Symbol", HeaderText = "Instrument", DataPropertyName = "Name", ReadOnly = true });
-        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "SymbolId", HeaderText = "Symbol ID", DataPropertyName = "Id", ReadOnly = true });
-        gridInstruments.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Watch", HeaderText = "Sledovat", DataPropertyName = "Watch" });
-        gridInstruments.Columns.Add(new DataGridViewCheckBoxColumn { Name = "AutoTrading", HeaderText = "Auto", DataPropertyName = "AutoTrading" });
-        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "MarginEur", HeaderText = "Marže EUR", DataPropertyName = "MarginEur" });
-        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "StopLossEur", HeaderText = "SL EUR", DataPropertyName = "StopLossEur" });
-        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "TakeProfitEur", HeaderText = "TP EUR", DataPropertyName = "TakeProfitEur" });
-        tabInstruments.Controls.Add(chkGlobalAutoTrading);
-        tabInstruments.Controls.Add(btnRefreshInstruments);
-        tabInstruments.Controls.Add(gridInstruments);
+        gridFavorites = new DataGridView();
+        gridFavorites.Name = "gridFavorites";
+        gridFavorites.Location = new Point(16, 56);
+        gridFavorites.Size = new Size(970, 586);
+        gridFavorites.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        gridFavorites.AllowUserToAddRows = false;
+        gridFavorites.AutoGenerateColumns = false;
+        gridFavorites.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteCode", HeaderText = "Kód", DataPropertyName = "Code", ReadOnly = true, Width = 85 });
+        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteName", HeaderText = "Název", DataPropertyName = "Name", ReadOnly = true, Width = 120 });
+        gridFavorites.Columns.Add(new DataGridViewCheckBoxColumn { Name = "FavoriteWatch", HeaderText = "Sledovat", DataPropertyName = "Watch", Width = 70 });
+        gridFavorites.Columns.Add(new DataGridViewCheckBoxColumn { Name = "FavoriteAuto", HeaderText = "Auto", DataPropertyName = "AutoTrading", Width = 60 });
+        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteMargin", HeaderText = "Marže EUR", DataPropertyName = "MarginEur", Width = 80 });
+        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteSl", HeaderText = "SL EUR", DataPropertyName = "StopLossEur", Width = 65 });
+        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteTp", HeaderText = "TP EUR", DataPropertyName = "TakeProfitEur", Width = 65 });
+        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteStrategy", HeaderText = "Strategie", DataPropertyName = "StrategyName", ReadOnly = true, Width = 105 });
+        gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "StrategyAction", HeaderText = "Nastavení", Text = "Strategie", UseColumnTextForButtonValue = true, Width = 85 });
+        gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "RemoveFavorite", HeaderText = "Oblíbené", Text = "Odebrat", UseColumnTextForButtonValue = true, Width = 90 });
+        gridFavorites.CellContentClick += gridFavorites_CellContentClick;
+        gridFavorites.CellValueChanged += gridFavorites_CellValueChanged;
+        gridFavorites.CurrentCellDirtyStateChanged += gridFavorites_CurrentCellDirtyStateChanged;
+        tabFavorites.Controls.Add(chkGlobalAutoTrading);
+        tabFavorites.Controls.Add(gridFavorites);
 
         btnRefreshAccount = new Button();
         btnRefreshAccount.Name = "btnRefreshAccount";
@@ -393,9 +434,10 @@ partial class MainForm
         gridPositions.Columns.Add("StopLoss", "SL");
         gridPositions.Columns.Add("TakeProfit", "TP");
         tabPositions.Controls.Add(gridPositions);
+        tabMain.Controls.Add(tabPositions);
+        tabMain.Controls.Add(tabFavorites);
         tabMain.Controls.Add(tabInstruments);
         tabMain.Controls.Add(tabAccount);
-        tabMain.Controls.Add(tabPositions);
         tabMain.Controls.Add(tabConfiguration);
 
         // 
@@ -413,6 +455,7 @@ partial class MainForm
         tabMain.ResumeLayout(false);
         tabConfiguration.ResumeLayout(false);
         tabInstruments.ResumeLayout(false);
+        tabFavorites.ResumeLayout(false);
         tabAccount.ResumeLayout(false);
         tabPositions.ResumeLayout(false);
         layoutMain.ResumeLayout(false);
