@@ -10,6 +10,7 @@ public partial class MainForm : Form
     private readonly HistoryDatabase _database = new();
     private readonly CTraderApi _api = new();
     private AppConfig _config;
+    private AccountSummary? _accountSummary;
     private IReadOnlyList<InstrumentCatalogItem> _catalogItems = [];
 
     public MainForm()
@@ -22,6 +23,7 @@ public partial class MainForm : Form
         txtRedirectUri.Text = string.IsNullOrWhiteSpace(_config.RedirectUri)
             ? "http://127.0.0.1:43821/"
             : _config.RedirectUri;
+        dtpHistoryFrom.Value = _config.HistoryFromUtc.ToLocalTime();
 
         chkGlobalAutoTrading.Checked = _config.GlobalAutoTradingEnabled;
         gridInstruments.DataSource = new BindingList<InstrumentCatalogItem>([]);
@@ -103,6 +105,7 @@ public partial class MainForm : Form
             SetConnected(true);
             RefreshInstrumentGrid();
             await RefreshAccountAsync();
+            await BackfillWatchedHistoryAsync();
             Log("Přihlášení dokončeno. Automatické obchodování zatím není implementováno.");
         }
         catch (Exception ex)
@@ -122,30 +125,7 @@ public partial class MainForm : Form
         try
         {
             SetBusy(true);
-            var symbol = _api.Symbols.FirstOrDefault(s =>
-                string.Equals(s.Code, "XAUUSD", StringComparison.OrdinalIgnoreCase));
-            if (symbol is null)
-                symbol = _api.Symbols.FirstOrDefault(s =>
-                    s.Code.Contains("XAUUSD", StringComparison.OrdinalIgnoreCase));
-            if (symbol is null)
-                symbol = _api.Symbols.FirstOrDefault(s =>
-                    s.Code.Contains("GOLD", StringComparison.OrdinalIgnoreCase));
-
-            if (symbol is null)
-                throw new InvalidOperationException(
-                    "V seznamu instrumentů demo účtu nebyl nalezen XAUUSD ani GOLD. " +
-                    "Zkontroluj, zda Pepperstone tento instrument nabízí pod jiným názvem.");
-
-            Log($"Stahuji {symbol.Code} (symbol ID {symbol.Id}), M1, poslední 3 dny...");
-            var to = DateTimeOffset.UtcNow;
-            var from = to.AddDays(-3);
-            var candles = await _api.LoadM1Async(symbol.Id, from, to, Log);
-            await _database.SaveCandlesAsync(_api.AccountId, symbol.Id, symbol.Code, candles);
-            var gridRows = candles.OrderByDescending(c => c.TimeUtc).Take(300)
-                .OrderBy(c => c.TimeUtc).ToList();
-            gridCandles.DataSource = new BindingList<CandleRow>(gridRows);
-            Log($"Hotovo: {candles.Count:N0} svíček uloženo do galileotrading.db. " +
-                $"Zobrazeno posledních {gridRows.Count:N0}.");
+            await BackfillWatchedHistoryAsync();
         }
         catch (Exception ex)
         {
@@ -168,8 +148,19 @@ public partial class MainForm : Form
             saved.Code = instrument.Code;
             saved.Name = instrument.Name;
             saved.Description = instrument.Description;
+            saved.Digits = instrument.Digits;
+            saved.PipPosition = instrument.PipPosition;
+            saved.LotSizeUnits = instrument.LotSizeUnits;
+            saved.SwapLong = instrument.SwapLong;
+            saved.SwapShort = instrument.SwapShort;
+            saved.SwapCalculationType = instrument.SwapCalculationType;
+            saved.SwapRollover3Days = instrument.SwapRollover3Days;
+            saved.SwapPeriodHours = instrument.SwapPeriodHours;
+            saved.SwapTimeMinutes = instrument.SwapTimeMinutes;
+            saved.ChargeSwapAtWeekends = instrument.ChargeSwapAtWeekends;
         }
 
+        SaveConfig();
         _catalogItems = _api.Symbols.ToArray();
         ApplyInstrumentFilter();
         RefreshFavoritesGrid();
@@ -212,6 +203,16 @@ public partial class MainForm : Form
                 Code = item.Code,
                 Name = item.Name,
                 Description = item.Description,
+                Digits = item.Digits,
+                PipPosition = item.PipPosition,
+                LotSizeUnits = item.LotSizeUnits,
+                SwapLong = item.SwapLong,
+                SwapShort = item.SwapShort,
+                SwapCalculationType = item.SwapCalculationType,
+                SwapRollover3Days = item.SwapRollover3Days,
+                SwapPeriodHours = item.SwapPeriodHours,
+                SwapTimeMinutes = item.SwapTimeMinutes,
+                ChargeSwapAtWeekends = item.ChargeSwapAtWeekends,
                 Favorite = true
             };
             _config.Instruments.Add(existing);
@@ -222,6 +223,16 @@ public partial class MainForm : Form
             existing.Code = item.Code;
             existing.Name = item.Name;
             existing.Description = item.Description;
+            existing.Digits = item.Digits;
+            existing.PipPosition = item.PipPosition;
+            existing.LotSizeUnits = item.LotSizeUnits;
+            existing.SwapLong = item.SwapLong;
+            existing.SwapShort = item.SwapShort;
+            existing.SwapCalculationType = item.SwapCalculationType;
+            existing.SwapRollover3Days = item.SwapRollover3Days;
+            existing.SwapPeriodHours = item.SwapPeriodHours;
+            existing.SwapTimeMinutes = item.SwapTimeMinutes;
+            existing.ChargeSwapAtWeekends = item.ChargeSwapAtWeekends;
         }
 
         SaveConfig();
@@ -250,6 +261,21 @@ public partial class MainForm : Form
             SaveConfig();
             RefreshFavoritesGrid();
             Log($"Instrument {item.Code} odebrán z oblíbených; historická nastavení byla zachována.");
+        }
+        else if (columnName == "BacktestAction")
+        {
+            if (_api.AccountId == 0)
+            {
+                MessageBox.Show(this, "Nejprve se přihlas k cTraderu.", "Simulace", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            decimal startingFreeMargin = _accountSummary?.FreeMargin ?? _accountSummary?.Balance ?? 10000m;
+            decimal accountLeverage = _accountSummary?.Leverage ?? 0m;
+            bool swapFree = _accountSummary?.SwapFree ?? false;
+            using var dialog = new BacktestForm(_database, _api, _api.AccountId, item, startingFreeMargin, accountLeverage, swapFree);
+            dialog.ShowDialog(this);
+            SaveConfig();
         }
         else if (columnName == "StrategyAction")
         {
@@ -282,12 +308,50 @@ public partial class MainForm : Form
         await RefreshAccountAsync();
     }
 
+    private async Task BackfillWatchedHistoryAsync()
+    {
+        var watched = _config.Instruments.Where(i => i.Favorite && i.Watch).ToList();
+        if (watched.Count == 0)
+        {
+            Log("Žádný oblíbený sledovaný instrument není nastaven; historické data nebyla stahována.");
+            return;
+        }
+
+        var to = DateTimeOffset.UtcNow;
+        var configuredFrom = _config.HistoryFromUtc;
+        foreach (var instrument in watched)
+        {
+            try
+            {
+                var latest = await _database.GetLatestCandleUtcAsync(_api.AccountId, instrument.Id, "M1");
+                var from = latest.HasValue
+                    ? new DateTimeOffset(latest.Value.AddMinutes(1), TimeSpan.Zero)
+                    : new DateTimeOffset(configuredFrom.Kind == DateTimeKind.Utc ? configuredFrom : configuredFrom.ToUniversalTime(), TimeSpan.Zero);
+
+                if (from >= to)
+                {
+                    Log($"Historie {instrument.Code}: lokální databáze je aktuální.");
+                    continue;
+                }
+
+                var candles = await _api.LoadM1Async(instrument.Id, from, to, Log);
+                await _database.SaveCandlesAsync(_api.AccountId, instrument.Id, instrument.Code, candles);
+                Log($"Historie {instrument.Code}: doplněno {candles.Count:N0} M1 svíček.");
+            }
+            catch (Exception ex)
+            {
+                Log($"CHYBA HISTORIE {instrument.Code}: {ex.Message}");
+            }
+        }
+    }
+
     private async Task RefreshAccountAsync()
     {
         try
         {
             SetBusy(true);
             var summary = await _api.LoadAccountSummaryAsync(Log);
+            _accountSummary = summary;
             string marginLevel = summary.MarginLevelPercent.HasValue
                 ? $"{summary.MarginLevelPercent.Value:N2} %"
                 : "Není přímo dostupná v této verzi SDK";
@@ -352,6 +416,7 @@ public partial class MainForm : Form
         _config.ClientId = txtClientId.Text.Trim();
         _config.ProtectedClientSecret = ConfigStore.Protect(txtClientSecret.Text.Trim());
         _config.RedirectUri = txtRedirectUri.Text.Trim();
+        _config.HistoryFromUtc = dtpHistoryFrom.Value.ToUniversalTime();
         _config.GlobalAutoTradingEnabled = chkGlobalAutoTrading.Checked;
         if (gridInstruments.DataSource is BindingList<InstrumentConfig> rows)
             _config.Instruments = rows.ToList();

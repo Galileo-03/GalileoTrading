@@ -17,6 +17,8 @@ public sealed class CTraderApi : IDisposable
     private readonly HttpClient _http = new();
     private OpenClient? _client;
     private long _accountId;
+    private decimal _accountLeverage;
+    private readonly Dictionary<long, ProtoOASymbol> _symbolDetailsById = new();
     private string _accessToken = "";
 
     public long AccountId => _accountId;
@@ -90,17 +92,74 @@ public sealed class CTraderApi : IDisposable
             IncludeArchivedSymbols = false
         }, ProtoOAPayloadType.ProtoOaSymbolsListReq);
         var symbolsResponse = await symbolsTask.WaitAsync(TimeSpan.FromSeconds(30));
+        _symbolDetailsById.Clear();
+        foreach (var symbolIds in symbolsResponse.Symbol.Select(symbol => symbol.SymbolId).Chunk(100))
+        {
+            var detailsTask = _client.OfType<ProtoOASymbolByIdRes>()
+                .Where(response => response.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+            var detailsRequest = new ProtoOASymbolByIdReq { CtidTraderAccountId = _accountId };
+            detailsRequest.SymbolId.AddRange(symbolIds);
+            await _client.SendMessage(detailsRequest, ProtoOAPayloadType.ProtoOaSymbolByIdReq);
+            var details = await detailsTask.WaitAsync(TimeSpan.FromSeconds(20));
+            foreach (var detail in details.Symbol)
+                _symbolDetailsById[detail.SymbolId] = detail;
+        }
+
         Symbols = symbolsResponse.Symbol
-            .Select(s => new InstrumentCatalogItem
+            .Select(symbol =>
             {
-                Id = s.SymbolId,
-                Code = s.SymbolName,
-                Name = s.SymbolName,
-                Description = s.Description
+                _symbolDetailsById.TryGetValue(symbol.SymbolId, out var metadata);
+                return new InstrumentCatalogItem
+                {
+                    Id = symbol.SymbolId,
+                    Code = symbol.SymbolName,
+                    Name = symbol.SymbolName,
+                    Description = symbol.Description,
+                    Digits = metadata?.Digits ?? 0,
+                    PipPosition = metadata?.HasPipPosition == true ? metadata.PipPosition : null,
+                    LotSizeUnits = metadata?.HasLotSize == true ? (decimal)metadata.LotSize / 100m : 0m,
+                    SwapLong = metadata?.HasSwapLong == true ? (decimal)metadata.SwapLong : null,
+                    SwapShort = metadata?.HasSwapShort == true ? (decimal)metadata.SwapShort : null,
+                    SwapCalculationType = metadata?.HasSwapCalculationType == true ? metadata.SwapCalculationType.ToString() : "",
+                    SwapRollover3Days = metadata?.HasSwapRollover3Days == true && metadata.SwapRollover3Days != ProtoOADayOfWeek.None
+                        ? (int)metadata.SwapRollover3Days : null,
+                    SwapPeriodHours = metadata?.HasSwapPeriod == true ? metadata.SwapPeriod : null,
+                    SwapTimeMinutes = metadata?.HasSwapTime == true ? metadata.SwapTime : null,
+                    ChargeSwapAtWeekends = metadata?.HasChargeSwapAtWeekends == true ? metadata.ChargeSwapAtWeekends : null,
+                    MinVolume = metadata?.MinVolume ?? 0,
+                    StepVolume = metadata?.StepVolume ?? 0,
+                    LotSize = metadata?.LotSize ?? 0
+                };
             })
-            .OrderBy(s => s.Code, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(symbol => symbol.Code, StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        log($"Načteno {Symbols.Count} aktivních instrumentů.");
+        log($"Načteno {Symbols.Count} aktivních instrumentů včetně pipových metadat.");
+    }
+
+    public async Task<decimal> GetEffectiveLeverageAsync(long symbolId)
+    {
+        if (_client is null || _accountId == 0)
+            throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
+        if (_accountLeverage <= 0m)
+            throw new InvalidOperationException("cTrader neposkytl platnou páku účtu.");
+        if (!_symbolDetailsById.TryGetValue(symbolId, out var symbol))
+            throw new InvalidOperationException($"cTrader neposkytl metadata instrumentu ID {symbolId}.");
+        if (!symbol.HasLeverageId || symbol.LeverageId <= 0)
+            return _accountLeverage;
+
+        var leverageTask = _client.OfType<ProtoOAGetDynamicLeverageByIDRes>()
+            .Where(response => response.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+        await _client.SendMessage(new ProtoOAGetDynamicLeverageByIDReq
+        {
+            CtidTraderAccountId = _accountId,
+            LeverageId = symbol.LeverageId
+        }, ProtoOAPayloadType.ProtoOaGetDynamicLeverageReq);
+        var response = await leverageTask.WaitAsync(TimeSpan.FromSeconds(20));
+        var initialTier = response.Leverage.Tiers.OrderBy(tier => tier.Volume).FirstOrDefault();
+        if (initialTier is null || initialTier.Leverage <= 0)
+            throw new InvalidOperationException($"cTrader vrátil neplatný dynamický leverage profil pro {symbolId}.");
+
+        return Math.Min(_accountLeverage, initialTier.Leverage);
     }
 
     public async Task<AccountSummary> LoadAccountSummaryAsync(Action<string> log)
@@ -133,6 +192,7 @@ public sealed class CTraderApi : IDisposable
         var assetsResponse = await assetsTask.WaitAsync(TimeSpan.FromSeconds(20));
 
         var trader = traderResponse.Trader;
+        _accountLeverage = trader.LeverageInCents / 100m;
         decimal traderScale = Scale(trader.MoneyDigits);
         decimal balance = trader.Balance * traderScale;
         decimal managerBonus = trader.ManagerBonus * traderScale;
@@ -172,7 +232,8 @@ public sealed class CTraderApi : IDisposable
             ManagerBonus = managerBonus,
             IbBonus = ibBonus,
             NonWithdrawableBonus = nonWithdrawableBonus,
-            Leverage = trader.LeverageInCents / 100m,
+            Leverage = _accountLeverage,
+            SwapFree = trader.SwapFree,
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
     }

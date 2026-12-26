@@ -7,6 +7,7 @@ public sealed class AppConfig
     public string RedirectUri { get; set; } = "http://127.0.0.1:43821/";
     public string ProtectedRefreshToken { get; set; } = "";
     public bool GlobalAutoTradingEnabled { get; set; }
+    public DateTime HistoryFromUtc { get; set; } = DateTime.UtcNow.AddYears(-1);
     public List<InstrumentConfig> Instruments { get; set; } = new();
 }
 
@@ -26,6 +27,16 @@ public sealed class InstrumentConfig
     public string Code { get; set; } = "";
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
+    public int Digits { get; set; }
+    public int? PipPosition { get; set; }
+    public decimal LotSizeUnits { get; set; }
+    public decimal? SwapLong { get; set; }
+    public decimal? SwapShort { get; set; }
+    public string SwapCalculationType { get; set; } = "";
+    public int? SwapRollover3Days { get; set; }
+    public int? SwapPeriodHours { get; set; }
+    public int? SwapTimeMinutes { get; set; }
+    public bool? ChargeSwapAtWeekends { get; set; }
     public bool Favorite { get; set; }
     public bool Watch { get; set; }
     public bool AutoTrading { get; set; }
@@ -43,6 +54,15 @@ public sealed class InstrumentCatalogItem
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
     public int Digits { get; set; }
+    public int? PipPosition { get; set; }
+    public decimal LotSizeUnits { get; set; }
+    public decimal? SwapLong { get; set; }
+    public decimal? SwapShort { get; set; }
+    public string SwapCalculationType { get; set; } = "";
+    public int? SwapRollover3Days { get; set; }
+    public int? SwapPeriodHours { get; set; }
+    public int? SwapTimeMinutes { get; set; }
+    public bool? ChargeSwapAtWeekends { get; set; }
     public long MinVolume { get; set; }
     public long StepVolume { get; set; }
     public long LotSize { get; set; }
@@ -67,5 +87,6 @@ public sealed class AccountSummary
     public decimal IbBonus { get; set; }
     public decimal NonWithdrawableBonus { get; set; }
     public decimal Leverage { get; set; }
+    public bool SwapFree { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }
 }

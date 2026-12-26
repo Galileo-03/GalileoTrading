@@ -10,6 +10,69 @@ public sealed class HistoryDatabase
         DataSource = Path.Combine(AppContext.BaseDirectory, "galileotrading.db")
     }.ToString();
 
+    public async Task<DateTime?> GetLatestCandleUtcAsync(long accountId, long symbolId, string timeframe)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT MAX(TimeUtc)
+            FROM Candles
+            WHERE AccountId = $account
+              AND SymbolId = $symbol
+              AND Timeframe = $timeframe;
+            """;
+        command.Parameters.AddWithValue("$account", accountId);
+        command.Parameters.AddWithValue("$symbol", symbolId);
+        command.Parameters.AddWithValue("$timeframe", timeframe);
+        var value = await command.ExecuteScalarAsync();
+        if (value is null || value is DBNull) return null;
+        return DateTime.Parse((string)value, null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime();
+    }
+
+    public async Task<IReadOnlyList<CandleRow>> LoadCandlesAsync(
+        long accountId,
+        long symbolId,
+        string timeframe,
+        DateTime fromUtc,
+        DateTime toUtc)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT TimeUtc, Open, High, Low, Close, TickVolume
+            FROM Candles
+            WHERE AccountId = $account
+              AND SymbolId = $symbol
+              AND Timeframe = $timeframe
+              AND TimeUtc >= $from
+              AND TimeUtc <= $to
+            ORDER BY TimeUtc;
+            """;
+        command.Parameters.AddWithValue("$account", accountId);
+        command.Parameters.AddWithValue("$symbol", symbolId);
+        command.Parameters.AddWithValue("$timeframe", timeframe);
+        command.Parameters.AddWithValue("$from", fromUtc.ToString("O"));
+        command.Parameters.AddWithValue("$to", toUtc.ToString("O"));
+
+        var result = new List<CandleRow>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            result.Add(new CandleRow
+            {
+                TimeUtc = DateTime.Parse(reader.GetString(0), null, System.Globalization.DateTimeStyles.RoundtripKind),
+                Open = (decimal)reader.GetDouble(1),
+                High = (decimal)reader.GetDouble(2),
+                Low = (decimal)reader.GetDouble(3),
+                Close = (decimal)reader.GetDouble(4),
+                TickVolume = reader.GetInt64(5)
+            });
+        }
+        return result;
+    }
+
     public async Task SaveCandlesAsync(long accountId, long symbolId, string symbolName, IEnumerable<CandleRow> candles)
     {
         await using var connection = new SqliteConnection(_connectionString);

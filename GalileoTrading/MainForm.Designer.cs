@@ -1,3 +1,5 @@
+#nullable enable
+
 namespace GalileoTrading;
 
 partial class MainForm
@@ -23,6 +25,8 @@ partial class MainForm
     private Label lblClientId = null!;
     private Label lblClientSecret = null!;
     private Label lblRedirectUri = null!;
+    private Label lblHistoryFrom = null!;
+    private DateTimePicker dtpHistoryFrom = null!;
     private TextBox txtClientId = null!;
     private TextBox txtClientSecret = null!;
     private TextBox txtRedirectUri = null!;
@@ -58,6 +62,8 @@ partial class MainForm
         txtClientId = new TextBox();
         txtClientSecret = new TextBox();
         txtRedirectUri = new TextBox();
+        lblHistoryFrom = new Label();
+        dtpHistoryFrom = new DateTimePicker();
         panelButtons = new FlowLayoutPanel();
         btnConnect = new Button();
         btnReauthorize = new Button();
@@ -203,6 +209,8 @@ partial class MainForm
         panelButtons.Controls.Add(btnReauthorize);
         panelButtons.Controls.Add(btnSave);
         panelButtons.Controls.Add(btnLoadHistory);
+        panelButtons.Controls.Add(lblHistoryFrom);
+        panelButtons.Controls.Add(dtpHistoryFrom);
         panelButtons.Dock = DockStyle.Fill;
         panelButtons.Location = new Point(3, 115);
         panelButtons.Name = "panelButtons";
@@ -252,9 +260,20 @@ partial class MainForm
         btnLoadHistory.Name = "btnLoadHistory";
         btnLoadHistory.Size = new Size(220, 32);
         btnLoadHistory.TabIndex = 3;
-        btnLoadHistory.Text = "Načíst XAUUSD M1 (3 dny)";
+        btnLoadHistory.Text = "Dočíst sledovanou historii";
         btnLoadHistory.UseVisualStyleBackColor = true;
         btnLoadHistory.Click += btnLoadHistory_Click;
+        lblHistoryFrom.Anchor = AnchorStyles.Left;
+        lblHistoryFrom.AutoSize = true;
+        lblHistoryFrom.Margin = new Padding(16, 10, 4, 3);
+        lblHistoryFrom.Text = "Historie od";
+
+        dtpHistoryFrom.Anchor = AnchorStyles.Left;
+        dtpHistoryFrom.Format = DateTimePickerFormat.Short;
+        dtpHistoryFrom.Location = new Point(760, 7);
+        dtpHistoryFrom.Name = "dtpHistoryFrom";
+        dtpHistoryFrom.Size = new Size(120, 23);
+
         // 
         // panelStatus
         // 
@@ -394,6 +413,7 @@ partial class MainForm
         gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteTp", HeaderText = "TP EUR", DataPropertyName = "TakeProfitEur", Width = 65 });
         gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteStrategy", HeaderText = "Strategie", DataPropertyName = "StrategyName", ReadOnly = true, Width = 105 });
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "StrategyAction", HeaderText = "Nastavení", Text = "Strategie", UseColumnTextForButtonValue = true, Width = 85 });
+        gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "BacktestAction", HeaderText = "Simulace", Text = "Simulovat", UseColumnTextForButtonValue = true, Width = 85 });
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "RemoveFavorite", HeaderText = "Oblíbené", Text = "Odebrat", UseColumnTextForButtonValue = true, Width = 90 });
         gridFavorites.CellContentClick += gridFavorites_CellContentClick;
         gridFavorites.CellValueChanged += gridFavorites_CellValueChanged;

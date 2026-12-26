@@ -255,18 +255,69 @@ strategie každému instrumentu; - individuální parametry pro každý
 instrument; - větší a proměnlivý počet parametrů bez nutnosti přidávat
 pevný sloupec do databáze pro každý nový parametr.
 
-První zamýšlená strategie je reverzní pohyb podobný trailing stopu: -
-otevřít obchod po pohybu jedním směrem o nastavenou hodnotu; - uzavřít
-jej při obratu a pohybu opačným směrem o nastavenou hodnotu.
+První implementovaná strategie je „Pokračování v trendu“. Obchod BUY otevře,
+když Close M1 vzroste od nejnižší hodnoty v klouzavém referenčním okně o zadaný
+odhadovaný zisk EUR při plánované marži; obdobně pokles od nejvyšší hodnoty
+otevírá SELL. Pohyb musí dosáhnout prahu v rámci zadaného počtu minut.
+Referenční okno může zahrnout dobu předchozího obchodu; jinak se po uzavření
+obchodu začne měřit znovu. Při stejné referenční extrémní svíčce se signál
+neopakuje. Výstupy jsou Take Profit a trailing SL, bez pevného SL.
 
-**Přesná pravidla zatím nejsou definována.** Před implementací je nutné
-vyjasnit: - od jakého bodu se pohyb měří; - jak se určuje a sleduje
-lokální maximum/minimum; - přesný vstupní signál; - zda se obchoduje
-BUY, SELL, nebo oba směry; - jak se po otevření obchodu sleduje obrat; -
-jak se zachází s gapy; - co dělat, pokud M1 svíčka zasáhne více úrovní a
-pořadí nelze určit; - jak se zohledňují obchodní hodiny.
+Před odesláním skutečného obchodního příkazu je stále nutné potvrdit přesná
+pravidla, včetně zpracování gapů, M1 svíček zasahujících více úrovní a
+obchodních hodin.
 
-Nevymýšlej chybějící pravidla. Nejprve se zeptej uživatele.
+### 9.1 Backtesting M1
+
+První implementovaná strategie „Pokračování v trendu“ sleduje oba směry:
+pohyb od minima v referenčním okně směrem nahoru otevírá BUY, pohyb od maxima
+dolů otevírá SELL. Vstupní práh je odhadovaný zisk v EUR při plánované marži,
+časové okno je v minutách a pevný SL není použit; pozice se uzavírá přes TP
+nebo trailing SL v EUR (hodnota 0 vypne daný výstup).
+Marže se zadává jako pevná částka EUR na obchod; starší procentní konfigurace
+se migruje podle počátečního kapitálu. Aktivní pozice rezervují marži a dostupná
+marže zohledňuje i průběžný nerealizovaný P/L. SDK 1.4.4 přímo nevrací free
+margin, proto UI označuje počáteční kapitál a výsledek se nesmí vydávat za přesný
+tickový výsledek. Otevřené pozice na konci historie se zahrnou poslední cenou
+(mark-to-market) a drawdown počítá i jejich průběžný P/L. Spread se zadává ručně v pipech (cTrader jej typicky zobrazuje
+v pipech); při připojení se načítá `PipPosition` a spread se pro simulaci
+převádí na cenu instrumentu. Historické M1 bary neobsahují historický bid/ask
+spread, takže zadaná hodnota je pevný předpoklad, nikoli živá ani historická
+kotace. Backtest aplikuje polovinu spreadu při vstupu a výstupu a v gridu
+zobrazuje zadané pips spolu s cenou instrumentu i cenou exekuce. Pokud je limit
+souběžných obchodů plný, signálový extrém se nespotřebuje a lze jej otevřít po
+uvolnění slotu, pokud podmínka stále platí. Použitý extrém se eviduje podle
+konkrétní M1 svíčky a směru otevřeného obchodu. Historická M1 data se ukládají
+do SQLite pro sledované oblíbené instrumenty a backtest načítá uloženou historii
+bez obchodních příkazů.
+
+Konfigurace obsahuje konkrétní datum začátku historie. Nové instrumenty
+začínají stahovat od tohoto data; existující instrumenty se načítají pouze
+a od nejnovějšího uloženého M1 bodu. Formulář backtestu ukládá parametry k
+konkrétnímu oblíbenému instrumentu a nabízí počet souběžných obchodů. Výchozí
+hodnota je jeden otevřený obchod. Typ strategie je uložen jako identifikátor
+strategie; aktuálně je podporováno pokračování v trendu a parametry jsou
+ukládány pod vlastním prefixem strategie. Formulář ukládá také velikost a
+maximalizaci okna, pozice splitterů a šířky sloupců. Splittery a oba
+výsledkové gridy jsou deklarovány přímo ve WinForms Designeru. Parametry jsou
+ve scrollovatelné oblasti horního panelu vodorovného splitteru. Akční tlačítka
+jsou v pevné spodní liště horní oblasti a stav s výsledkovým souhrnem v
+samostatném pravém panelu; při změně splitteru zůstávají viditelné. Horní panel
+splitteru je při změně velikosti okna pevný, takže se zvětšuje pouze spodní část.
+Editační pole a popisky jsou zarovnány v tabulkovém layoutu. Graf používá M1
+data, umožňuje zoom kolečkem a vodorovný posun; při zoomu
+přesune mimo záběr vybraný obchod do středu a při překreslení používá
+vzorky podle rozlišení. Tažením levým tlačítkem lze v grafu změřit dva body;
+hint zobrazuje orientační BUY/SELL P/L v EUR a swap samostatně, se stejným
+kalkulátorem, marží vybraného obchodu, pákou a spreadem jako simulace. Sazby,
+typ výpočtu, čas/interval rolloveru, víkendové účtování a den trojitého swapu
+se načítají z metadat cTraderu. Výpočet je aproximace: používá nominální
+expozici marže × páka a poměrnou změnu ceny; nominální expozice se zobrazuje
+i v gridu obchodů. Výpočet neprovádí historickou konverzi měny instrumentu do
+EUR, nezahrnuje poplatek brokera ani swap-free administrativní poplatky a
+nedopočítává přesné objemy z API očekávané marže. Proto jej nelze považovat za
+přesnou reprodukci cTrader P/L. Wheelem zůstává
+ovládán zoom.
 
 ## 10. Hlavní okno -- schválené záložky
 
