@@ -22,6 +22,7 @@ public partial class BacktestForm : Form
     private decimal _tradeSplitRatio = 0.45m;
     private decimal _chartSplitRatio = 0.35m;
     private bool _splitterRatiosReady;
+    private bool _restoringSplitters;
 
     public BacktestForm(HistoryDatabase database, CTraderApi api, long accountId, InstrumentConfig instrument,
         decimal freeMarginEur, decimal accountLeverage, bool swapFree)
@@ -103,8 +104,11 @@ public partial class BacktestForm : Form
                 SwapCalculationType = _instrument.SwapCalculationType,
                 SwapRollover3Days = _instrument.SwapRollover3Days,
                 SwapPeriodHours = _instrument.SwapPeriodHours ?? 24,
+                HasSwapPeriodMetadata = _instrument.SwapPeriodHours.HasValue && _instrument.SwapPeriodHours.Value > 0,
                 SwapTimeMinutes = _instrument.SwapTimeMinutes ?? 0,
+                HasSwapTimeMetadata = _instrument.SwapTimeMinutes.HasValue,
                 ChargeSwapAtWeekends = _instrument.ChargeSwapAtWeekends ?? false,
+                HasWeekendSwapMetadata = _instrument.ChargeSwapAtWeekends.HasValue,
                 PipPosition = _instrument.PipPosition ?? 0,
                 Digits = _instrument.Digits,
                 SwapFree = _swapFree,
@@ -189,7 +193,7 @@ public partial class BacktestForm : Form
         gridTrades.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         gridTrades.SelectionChanged -= gridTrades_SelectionChanged;
         gridTrades.SelectionChanged += gridTrades_SelectionChanged;
-        ApplyGridFormatting(gridTrades, ["EntryEur", "ExitEur", "MarginEur", "PositionNotionalEur", "ProfitEur", "SwapEur"], "BacktestTradeColumnWidthsV2");
+        ApplyGridFormatting(gridTrades, ["EntryEur", "ExitEur", "SpreadEur", "MarginEur", "PositionNotionalEur", "ProfitEur", "SwapEur", "GivebackEur", "MaximumProfitEur", "MaximumLossEur"], "BacktestTradeColumnWidthsV2");
         _chart?.SetData(_candles, result.Trades);
         if (gridTrades.CurrentRow?.DataBoundItem is BacktestTrade selectedTrade)
             _chart?.HighlightTrade(selectedTrade);
@@ -234,15 +238,30 @@ public partial class BacktestForm : Form
 
     private string BuildSimulationStatus(int candleCount, ReversalStrategyParameters parameters)
     {
+        var missingRequiredSwapMetadata = new List<string>();
+        if (!parameters.SwapLong.HasValue) missingRequiredSwapMetadata.Add("SwapLong");
+        if (!parameters.SwapShort.HasValue) missingRequiredSwapMetadata.Add("SwapShort");
+        if (string.IsNullOrWhiteSpace(parameters.SwapCalculationType)) missingRequiredSwapMetadata.Add("typ výpočtu");
+        var missingOptionalSwapMetadata = new List<string>();
+        if (!parameters.SwapRollover3Days.HasValue) missingOptionalSwapMetadata.Add("den trojitého swapu");
+        if (!parameters.HasSwapPeriodMetadata) missingOptionalSwapMetadata.Add("interval swapu");
+        if (!parameters.HasSwapTimeMetadata) missingOptionalSwapMetadata.Add("čas rolloveru");
+        if (!parameters.HasWeekendSwapMetadata) missingOptionalSwapMetadata.Add("účtování víkendů");
+
         string swapInfo = parameters.SwapFree
             ? "swap-free účet"
-            : parameters.SwapLong.HasValue && parameters.SwapShort.HasValue && !string.IsNullOrWhiteSpace(parameters.SwapCalculationType)
-                ? $"swap LONG {parameters.SwapLong:N2} / SHORT {parameters.SwapShort:N2} {parameters.SwapCalculationType}; " +
-                  $"3× {FormatSwapRolloverDay(parameters.SwapRollover3Days)}, rollover {parameters.SwapTimeMinutes} min UTC"
-                : "varování: chybí sazby nebo typ swapu z cTraderu; swap nebyl započítán";
+            : missingRequiredSwapMetadata.Count > 0
+                ? $"varování: chybí povinná metadata swapu ({string.Join(", ", missingRequiredSwapMetadata)}); swap nebyl započítán"
+                : $"swap LONG {parameters.SwapLong:N2} / SHORT {parameters.SwapShort:N2} {parameters.SwapCalculationType}; " +
+                  $"3× {FormatSwapRolloverDay(parameters.SwapRollover3Days)}, rollover {parameters.SwapTimeMinutes} min UTC" +
+                  (missingOptionalSwapMetadata.Count == 0
+                      ? ""
+                      : $"; varování: chybí {string.Join(", ", missingOptionalSwapMetadata)}, použity výchozí hodnoty");
         return $"Načteno svíček: {candleCount:N0}; marže na obchod {parameters.MarginPerTradeEur:N2} EUR; " +
             $"konzervativní instrumentová páka 1:{parameters.EffectiveLeverage:N2} (páka účtu 1:{_accountLeverage:N2}); {swapInfo}. " +
-            "Signály začínají až po naplnění referenčního okna; otevřené pozice na konci historie jsou oceněny poslední cenou.";
+            "Signály používají jen dokončené předchozí svíčky a reference začíná Open první svíčky; " +
+            "trailing SL sleduje M1 High/Low (při dotyku ve stejné svíčce se předpokládá nejprve příznivý a potom nepříznivý extrém). " +
+            "Otevřené pozice na konci historie jsou oceněny poslední cenou.";
     }
 
     private static string FormatSwapRolloverDay(int? cTraderDay) => cTraderDay switch
@@ -351,9 +370,17 @@ public partial class BacktestForm : Form
         _tradeSplitRatio = LoadSplitterRatio("BacktestTradeSplitterRatio", "BacktestTradeSplitter", 0.45m);
         _chartSplitRatio = LoadSplitterRatio("BacktestChartSplitterRatio", "BacktestChartSplitter", 0.35m);
         _splitterRatiosReady = true;
-        ApplySplitterRatio(_mainSplit, _mainSplitRatio);
-        ApplySplitterRatio(_bottomSplit, _tradeSplitRatio);
-        ApplySplitterRatio(_rightSplit, _chartSplitRatio);
+        _restoringSplitters = true;
+        try
+        {
+            ApplySplitterRatio(_mainSplit, _mainSplitRatio);
+            ApplySplitterRatio(_bottomSplit, _tradeSplitRatio);
+            ApplySplitterRatio(_rightSplit, _chartSplitRatio);
+        }
+        finally
+        {
+            _restoringSplitters = false;
+        }
     }
 
     private decimal LoadSplitterRatio(string ratioKey, string legacyDistanceKey, decimal fallback)
@@ -390,7 +417,7 @@ public partial class BacktestForm : Form
 
     private void SaveSplitterSettings()
     {
-        if (_mainSplit is null || _bottomSplit is null || _rightSplit is null) return;
+        if (_restoringSplitters || _mainSplit is null || _bottomSplit is null || _rightSplit is null) return;
         _mainSplitRatio = GetSplitterRatio(_mainSplit);
         _tradeSplitRatio = GetSplitterRatio(_bottomSplit);
         _chartSplitRatio = GetSplitterRatio(_rightSplit);
@@ -456,7 +483,7 @@ public partial class BacktestForm : Form
     {
         if (grid.Columns.Count == 0) return;
         _instrument.StrategyParameters[key] = string.Join(";", grid.Columns.Cast<DataGridViewColumn>()
-            .Select(column => $"{column.Name}={column.Width}"));
+            .Select(column => $"{(string.IsNullOrWhiteSpace(column.DataPropertyName) ? column.Name : column.DataPropertyName)}={column.Width}"));
     }
 
     private void ApplyGridFormatting(DataGridView grid, IReadOnlyCollection<string> currencyColumns, string widthsKey)
@@ -469,7 +496,7 @@ public partial class BacktestForm : Form
                 bool instrumentPrice = column.DataPropertyName is nameof(BacktestTrade.EntryPrice) or
                     nameof(BacktestTrade.ExitPrice) or nameof(BacktestTrade.EntryMarketPrice) or
                     nameof(BacktestTrade.ExitMarketPrice) or nameof(BacktestTrade.EntryReferencePrice) or
-                    nameof(BacktestTrade.ExitReferencePrice);
+                    nameof(BacktestTrade.ExitReferencePrice) or nameof(BacktestTrade.TrailingReferencePrice);
                 int priceDigits = _instrument.Digits > 0 ? Math.Clamp(_instrument.Digits, 0, 8) : 5;
                 column.DefaultCellStyle.Format = instrumentPrice ? $"N{priceDigits}" : "N2";
             }
@@ -484,7 +511,8 @@ public partial class BacktestForm : Form
         }
         foreach (DataGridViewColumn column in grid.Columns)
         {
-            if (widthsByName.TryGetValue(column.Name, out var text) &&
+            string propertyName = string.IsNullOrWhiteSpace(column.DataPropertyName) ? column.Name : column.DataPropertyName;
+            if ((widthsByName.TryGetValue(propertyName, out var text) || widthsByName.TryGetValue(column.Name, out text)) &&
                 int.TryParse(text, System.Globalization.NumberStyles.Integer,
                     System.Globalization.CultureInfo.InvariantCulture, out var width) && width >= column.MinimumWidth)
                 column.Width = width;
@@ -502,7 +530,8 @@ public partial class BacktestForm : Form
     {
         SetTradeColumn(nameof(BacktestTrade.EntryEur), "Entry move (EUR)");
         SetTradeColumn(nameof(BacktestTrade.ExitEur), "Exit (EUR)");
-        SetTradeColumn(nameof(BacktestTrade.SpreadPips), "Spread (pips)");
+        SetTradeColumn(nameof(BacktestTrade.SpreadPips), "Spread (pips)").Visible = false;
+        SetTradeColumn(nameof(BacktestTrade.SpreadEur), "Spread (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.SpreadPrice), "Spread (cena)").Visible = false;
         SetTradeColumn(nameof(BacktestTrade.EntryPrice), "Vstupní cena (exekuce)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.ExitPrice), "Výstupní cena (exekuce)").Visible = true;
@@ -510,14 +539,25 @@ public partial class BacktestForm : Form
         SetTradeColumn(nameof(BacktestTrade.ExitMarketPrice), "Instrument při výstupu").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.EntryReferencePrice), "Reference Entry move").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.ExitReferencePrice), "Exit reference").Visible = false;
+        SetTradeColumn(nameof(BacktestTrade.TrailingReferencePrice), "Trailing SL reference (H/L)").Visible = true;
+        SetTradeColumn(nameof(BacktestTrade.MaximumProfitEur), "Nejvyšší průběžný zisk (EUR)").Visible = true;
+        SetTradeColumn(nameof(BacktestTrade.MaximumLossEur), "Nejvyšší průběžná ztráta (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.PositionNotionalEur), "Nominální expozice (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.ProfitEur), "Čistý výsledek (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.SwapEur), "Swap (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.EffectiveLeverage), "Konzervativní páka instrumentu").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.EntryMovePercent), "Entry move (%)");
         SetTradeColumn(nameof(BacktestTrade.EntryChangePercent), "Entry change (%)");
-        SetTradeColumn(nameof(BacktestTrade.ExitMovePercent), "Giveback (EUR)");
+        SetTradeColumn(nameof(BacktestTrade.GivebackEur), "Giveback (EUR)");
         SetTradeColumn(nameof(BacktestTrade.ExitChangePercent), "Exit change (%)");
+
+        SetTradeColumn(nameof(BacktestTrade.EntryReferencePrice), "Reference Entry move").DisplayIndex =
+            SetTradeColumn(nameof(BacktestTrade.EntryEur), "Entry move (EUR)").DisplayIndex;
+        SetTradeColumn(nameof(BacktestTrade.SpreadEur), "Spread (EUR)").DisplayIndex =
+            SetTradeColumn(nameof(BacktestTrade.SwapEur), "Swap (EUR)").DisplayIndex + 1;
+        foreach (string frozenColumn in new[] { "TradeNumber", "EntryTimeUtc", "ExitTimeUtc", "Side" })
+            (gridTrades.Columns[frozenColumn]
+                ?? throw new InvalidOperationException($"V tabulce obchodů chybí sloupec '{frozenColumn}'.")).Frozen = true;
     }
 
     private DataGridViewColumn SetTradeColumn(string name, string headerText)

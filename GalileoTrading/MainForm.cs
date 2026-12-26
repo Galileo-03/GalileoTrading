@@ -151,13 +151,13 @@ public partial class MainForm : Form
             saved.Digits = instrument.Digits;
             saved.PipPosition = instrument.PipPosition;
             saved.LotSizeUnits = instrument.LotSizeUnits;
-            saved.SwapLong = instrument.SwapLong;
-            saved.SwapShort = instrument.SwapShort;
-            saved.SwapCalculationType = instrument.SwapCalculationType;
-            saved.SwapRollover3Days = instrument.SwapRollover3Days;
-            saved.SwapPeriodHours = instrument.SwapPeriodHours;
-            saved.SwapTimeMinutes = instrument.SwapTimeMinutes;
-            saved.ChargeSwapAtWeekends = instrument.ChargeSwapAtWeekends;
+            if (instrument.SwapLong.HasValue) saved.SwapLong = instrument.SwapLong;
+            if (instrument.SwapShort.HasValue) saved.SwapShort = instrument.SwapShort;
+            if (!string.IsNullOrWhiteSpace(instrument.SwapCalculationType)) saved.SwapCalculationType = instrument.SwapCalculationType;
+            if (instrument.SwapRollover3Days.HasValue) saved.SwapRollover3Days = instrument.SwapRollover3Days;
+            if (instrument.SwapPeriodHours.HasValue) saved.SwapPeriodHours = instrument.SwapPeriodHours;
+            if (instrument.SwapTimeMinutes.HasValue) saved.SwapTimeMinutes = instrument.SwapTimeMinutes;
+            if (instrument.ChargeSwapAtWeekends.HasValue) saved.ChargeSwapAtWeekends = instrument.ChargeSwapAtWeekends;
         }
 
         SaveConfig();
@@ -226,13 +226,13 @@ public partial class MainForm : Form
             existing.Digits = item.Digits;
             existing.PipPosition = item.PipPosition;
             existing.LotSizeUnits = item.LotSizeUnits;
-            existing.SwapLong = item.SwapLong;
-            existing.SwapShort = item.SwapShort;
-            existing.SwapCalculationType = item.SwapCalculationType;
-            existing.SwapRollover3Days = item.SwapRollover3Days;
-            existing.SwapPeriodHours = item.SwapPeriodHours;
-            existing.SwapTimeMinutes = item.SwapTimeMinutes;
-            existing.ChargeSwapAtWeekends = item.ChargeSwapAtWeekends;
+            if (item.SwapLong.HasValue) existing.SwapLong = item.SwapLong;
+            if (item.SwapShort.HasValue) existing.SwapShort = item.SwapShort;
+            if (!string.IsNullOrWhiteSpace(item.SwapCalculationType)) existing.SwapCalculationType = item.SwapCalculationType;
+            if (item.SwapRollover3Days.HasValue) existing.SwapRollover3Days = item.SwapRollover3Days;
+            if (item.SwapPeriodHours.HasValue) existing.SwapPeriodHours = item.SwapPeriodHours;
+            if (item.SwapTimeMinutes.HasValue) existing.SwapTimeMinutes = item.SwapTimeMinutes;
+            if (item.ChargeSwapAtWeekends.HasValue) existing.ChargeSwapAtWeekends = item.ChargeSwapAtWeekends;
         }
 
         SaveConfig();

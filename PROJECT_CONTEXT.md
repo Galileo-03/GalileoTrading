@@ -280,8 +280,13 @@ marže zohledňuje i průběžný nerealizovaný P/L. SDK 1.4.4 přímo nevrací
 margin, proto UI označuje počáteční kapitál a výsledek se nesmí vydávat za přesný
 tickový výsledek. Otevřené pozice na konci historie se zahrnou poslední cenou
 (mark-to-market) a drawdown počítá i jejich průběžný P/L. Po startu historie i
-po resetu reference se signály povolí teprve po naplnění celého lookback okna;
-počáteční extrém se nastavuje na Close první svíčky, ne na její historické Low/High.
+po resetu reference se signály povolí teprve po naplnění celého lookback okna.
+Obě počáteční reference se zakládají na Open první svíčky; reference pro signál
+používá pouze dokončené předchozí svíčky, aby High/Low aktuální svíčky nemohlo
+zpětně vytvořit signál. Trailing SL sleduje příznivý High/Low M1 a kontroluje
+nepříznivý extrém stejné svíčky; při obou dotycích se kvůli neznámému pořadí
+předpokládá nejprve příznivý a potom nepříznivý pohyb a výstup za cenu stopu.
+Grid zobrazuje referenční cenu trailing stopu i nejvyšší průběžný zisk a ztrátu.
 Páka účtu se z API zobrazí samostatně. Účetní i dynamické páky cTraderu jsou
 v API vyjádřeny v setinách (např. hodnota 2500 znamená 25:1); obě se před
 porovnáním převádějí na běžný poměr. U instrumentu s dynamickým leverage
@@ -291,8 +296,9 @@ konkrétní objem. Spread se zadává ručně v pipech (cTrader jej typicky zobr
 v pipech); při připojení se načítá `PipPosition` a spread se pro simulaci
 převádí na cenu instrumentu. Historické M1 bary neobsahují historický bid/ask
 spread, takže zadaná hodnota je pevný předpoklad, nikoli živá ani historická
-kotace. Backtest aplikuje polovinu spreadu při vstupu a výstupu a v gridu
-zobrazuje zadané pips spolu s cenou instrumentu i cenou exekuce. Pokud je limit
+kotace. Backtest aplikuje polovinu spreadu při vstupu a výstupu; grid obchodů
+zobrazuje odhad nákladu celého spreadu v EUR vedle swapu, zatímco optimalizace
+stále uvádí zadané pips. Grid obsahuje ceny instrumentu i ceny exekuce. Pokud je limit
 souběžných obchodů plný, signálový extrém se nespotřebuje a lze jej otevřít po
 uvolnění slotu, pokud podmínka stále platí. Použitý extrém se eviduje podle
 konkrétní M1 svíčky a směru otevřeného obchodu. Historická M1 data se ukládají
@@ -319,9 +325,11 @@ vzorky podle rozlišení. Tažením levým tlačítkem lze v grafu změřit dva 
 hint zobrazuje orientační BUY/SELL P/L v EUR a swap samostatně, se stejným
 kalkulátorem, marží vybraného obchodu, pákou a spreadem jako simulace. Sazby,
 typ výpočtu, čas/interval rolloveru, víkendové účtování a den trojitého swapu
-se načítají z metadat cTraderu. Pokud typ výpočtu swapu chybí, cenová simulace
-pokračuje bez swapu a stav zobrazí varování; nepodporovaný neprázdný typ je
-chyba. Výpočet P/L je aproximace: používá nominální expozici marže × páka a
+se načítají z metadat cTraderu. Obnovení instrumentů nepřepíše dříve uložené
+swapové hodnoty, pokud je API v aktuální odpovědi vynechá. Stav simulace vypíše
+konkrétní chybějící povinná metadata; bez sazeb nebo typu výpočtu se pokračuje
+bez swapu, při chybějících doplňkových údajích se výslovně označí použití výchozích
+hodnot. Nepodporovaný neprázdný typ je chyba. Výpočet P/L je aproximace: používá nominální expozici marže × páka a
 poměrnou změnu ceny; nominální expozice se zobrazuje i v gridu obchodů.
 Výpočet neprovádí historickou konverzi měny instrumentu do
 EUR, nezahrnuje poplatek brokera ani swap-free administrativní poplatky a

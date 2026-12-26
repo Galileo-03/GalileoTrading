@@ -4,6 +4,18 @@ namespace GalileoTrading.Services;
 
 public static class TradeEconomicsCalculator
 {
+    public static decimal CalculateSpreadCostEur(
+        decimal marginEur,
+        decimal leverage,
+        decimal entryMarketPrice,
+        decimal spreadPrice)
+    {
+        if (marginEur < 0m || leverage < 0m || entryMarketPrice <= 0m || spreadPrice < 0m)
+            throw new ArgumentOutOfRangeException(nameof(entryMarketPrice), "Marže, páka a spread nesmí být záporné a cena musí být kladná.");
+
+        return marginEur * leverage * spreadPrice / entryMarketPrice;
+    }
+
     public static decimal CalculatePriceProfit(
         string side,
         decimal marginEur,

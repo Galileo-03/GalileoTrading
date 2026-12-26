@@ -13,9 +13,12 @@ public sealed class ReversalStrategyParameters
     public string SwapCalculationType { get; set; } = "";
     public int? SwapRollover3Days { get; set; }
     public int SwapPeriodHours { get; set; } = 24;
+    public bool HasSwapPeriodMetadata { get; set; }
     public int SwapTimeMinutes { get; set; }
+    public bool HasSwapTimeMetadata { get; set; }
     public bool ChargeSwapAtWeekends { get; set; }
-    public int PipPosition { get; set; }
+    public bool HasWeekendSwapMetadata { get; set; }
+    public int PipPosition { get; set;}
     public int Digits { get; set; }
     public bool SwapFree { get; set; }
     public bool IncludePreviousTradePeriod { get; set; } = true;
@@ -38,6 +41,7 @@ public sealed class BacktestTrade
     public decimal ExitEur { get; set; }
     public decimal SpreadPrice { get; set; }
     public decimal SpreadPips { get; set; }
+    public decimal SpreadEur { get; set; }
     public decimal MarginEur { get; set; }
     public decimal PositionNotionalEur { get; set; }
     public decimal ProfitEur { get; set; }
@@ -49,8 +53,11 @@ public sealed class BacktestTrade
     public decimal EntryChangePercent { get; set; }
     public string EntryReason { get; set; } = "";
     public decimal ExitReferencePrice { get; set; }
-    public decimal ExitMovePercent { get; set; }
+    public decimal GivebackEur { get; set; }
     public decimal ExitChangePercent { get; set; }
+    public decimal TrailingReferencePrice { get; set; }
+    public decimal MaximumProfitEur { get; set; }
+    public decimal MaximumLossEur { get; set; }
     public decimal DurationHours { get; set; }
 }
 

@@ -231,8 +231,11 @@ public sealed class CandleChartPanel : Panel
             int endSample = Math.Clamp((int)((end.X - plot.Left) / step), 0, sampledCount - 1);
             var endCandle = _candles[Math.Min(_candles.Count - 1, _samples[endSample].Index)];
             var estimates = EstimateProfit(startPrice, endPrice, startCandle.TimeUtc, endCandle.TimeUtc);
+            decimal spreadEur = _measurementParameters is null ? 0m : TradeEconomicsCalculator.CalculateSpreadCostEur(
+                _measurementMarginEur, _measurementParameters.EffectiveLeverage, startPrice, _measurementSpreadPrice);
             text = $"{startCandle.TimeUtc.ToLocalTime():dd.MM HH:mm} → {endCandle.TimeUtc.ToLocalTime():dd.MM HH:mm}\n" +
-                   $"Cena: {startPrice:0.########} → {endPrice:0.########} ({endPrice - startPrice:+0.########;-0.########;0})\n" +
+                   $"Cena: {startPrice:N2} → {endPrice:N2} ({endPrice - startPrice:+0.00;-0.00;0.00})\n" +
+                   $"Spread za obchod: {spreadEur:N2} EUR\n" +
                    $"BUY: {FormatEstimate(estimates.Buy)} EUR (swap {FormatEstimate(estimates.BuySwap)}) | " +
                    $"SELL: {FormatEstimate(estimates.Sell)} EUR (swap {FormatEstimate(estimates.SellSwap)})";
         }

@@ -56,15 +56,6 @@ public sealed class ReversalBacktester
         {
             var candle = ordered[candleIndex];
             decimal close = candle.Close;
-            decimal referenceLow = candleIndex == signalStartIndex ? close : candle.Low;
-            decimal referenceHigh = candleIndex == signalStartIndex ? close : candle.High;
-            while (minimums.Count > 0 && GetReferenceLow(ordered, minimums.Last!.Value, signalStartIndex) > referenceLow)
-                minimums.RemoveLast();
-            minimums.AddLast(candleIndex);
-            while (maximums.Count > 0 && GetReferenceHigh(ordered, maximums.Last!.Value, signalStartIndex) < referenceHigh)
-                maximums.RemoveLast();
-            maximums.AddLast(candleIndex);
-
             DateTime rollingStart = candle.TimeUtc.AddMinutes(-lookbackMinutes);
             while (minimums.Count > 0 &&
                    (minimums.First!.Value < signalStartIndex || ordered[minimums.First.Value].TimeUtc < rollingStart))
@@ -80,21 +71,60 @@ public sealed class ReversalBacktester
                 trade.AccruedSwapEur += TradeEconomicsCalculator.CalculateSwapEur(
                     parameters, trade.Side, trade.MarginEur, trade.EntryMidPrice, trade.LastSwapCheckTimeUtc, candle.TimeUtc);
                 trade.LastSwapCheckTimeUtc = candle.TimeUtc;
-                decimal exitPrice = GetExecutionPrice(close, trade.Side, parameters.SpreadPrice, isEntry: false);
-                decimal priceProfit = TradeEconomicsCalculator.CalculatePriceProfit(
-                    trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, exitPrice);
-                decimal pnl = priceProfit + trade.AccruedSwapEur;
+
+                decimal closeExitPrice = GetExecutionPrice(close, trade.Side, parameters.SpreadPrice, isEntry: false);
+                decimal closeProfit = TradeEconomicsCalculator.CalculatePriceProfit(
+                    trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, closeExitPrice);
+                decimal pnl = closeProfit + trade.AccruedSwapEur;
+                decimal favorableMarketPrice = trade.Side == "BUY" ? candle.High : candle.Low;
+                decimal favorableExitPrice = GetExecutionPrice(favorableMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
+                decimal favorablePnl = TradeEconomicsCalculator.CalculatePriceProfit(
+                    trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, favorableExitPrice)
+                    + trade.AccruedSwapEur;
+                if (favorablePnl > trade.PeakProfit)
+                {
+                    trade.PeakProfit = favorablePnl;
+                    trade.TrailingReferencePrice = favorableMarketPrice;
+                }
+                if (pnl > trade.PeakProfit)
+                {
+                    trade.PeakProfit = pnl;
+                    trade.TrailingReferencePrice = close;
+                }
+                trade.MaximumProfitEur = Math.Max(trade.MaximumProfitEur, Math.Max(0m, Math.Max(favorablePnl, pnl)));
+
+                decimal adverseMarketPrice = trade.Side == "BUY" ? candle.Low : candle.High;
+                decimal adverseExitPrice = GetExecutionPrice(adverseMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
+                decimal adversePnl = TradeEconomicsCalculator.CalculatePriceProfit(
+                    trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, adverseExitPrice)
+                    + trade.AccruedSwapEur;
+                trade.MaximumLossEur = Math.Max(trade.MaximumLossEur, Math.Max(0m, -Math.Min(adversePnl, pnl)));
                 trade.CurrentProfit = pnl;
-                if (pnl > trade.PeakProfit) trade.PeakProfit = pnl;
 
                 string? reason = null;
-                if (parameters.TakeProfitEur > 0m && pnl >= parameters.TakeProfitEur) reason = "TP";
+                decimal exitMarketPrice = close;
+                decimal exitPrice = closeExitPrice;
+                decimal exitPnl = pnl;
+                if (parameters.TakeProfitEur > 0m && pnl >= parameters.TakeProfitEur)
+                {
+                    reason = "TP";
+                }
                 else if (parameters.TrailingStopEur > 0m && trade.PeakProfit > 0m &&
-                         trade.PeakProfit - pnl >= parameters.TrailingStopEur) reason = "Trailing SL";
+                         trade.PeakProfit - adversePnl >= parameters.TrailingStopEur)
+                {
+                    reason = "Trailing SL";
+                    decimal stopProfitExcludingSwap = trade.PeakProfit - parameters.TrailingStopEur - trade.AccruedSwapEur;
+                    exitMarketPrice = GetMarketPriceAtProfit(trade, stopProfitExcludingSwap, parameters.SpreadPrice);
+                    exitPrice = GetExecutionPrice(exitMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
+                    exitPnl = TradeEconomicsCalculator.CalculatePriceProfit(
+                        trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, exitPrice)
+                        + trade.AccruedSwapEur;
+                }
                 if (reason is null) continue;
 
-                equity += pnl;
-                decimal exitChange = trade.EntryPrice == 0m ? 0m : (close - trade.EntryMidPrice) / trade.EntryMidPrice * 100m;
+                equity += exitPnl;
+                decimal exitChange = trade.EntryMidPrice == 0m ? 0m :
+                    (exitMarketPrice - trade.EntryMidPrice) / trade.EntryMidPrice * 100m;
                 if (trade.Side == "SELL") exitChange = -exitChange;
                 trades.Add(new BacktestTrade
                 {
@@ -105,14 +135,16 @@ public sealed class ReversalBacktester
                     EntryPrice = trade.EntryPrice,
                     ExitPrice = exitPrice,
                     EntryMarketPrice = trade.EntryMidPrice,
-                    ExitMarketPrice = close,
+                    ExitMarketPrice = exitMarketPrice,
                     EntryEur = trade.EntryEur,
-                    ExitEur = pnl,
+                    ExitEur = exitPnl,
                     SpreadPrice = parameters.SpreadPrice,
                     SpreadPips = parameters.SpreadPips,
+                    SpreadEur = TradeEconomicsCalculator.CalculateSpreadCostEur(
+                        trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, parameters.SpreadPrice),
                     MarginEur = trade.MarginEur,
                     PositionNotionalEur = trade.MarginEur * trade.EffectiveLeverage,
-                    ProfitEur = pnl,
+                    ProfitEur = exitPnl,
                     SwapEur = trade.AccruedSwapEur,
                     EffectiveLeverage = trade.EffectiveLeverage,
                     ExitReason = reason,
@@ -121,16 +153,18 @@ public sealed class ReversalBacktester
                     EntryChangePercent = trade.EntryChangePercent,
                     EntryReason = trade.EntryReason,
                     ExitReferencePrice = trade.EntryPrice,
-                    ExitMovePercent = trade.PeakProfit - pnl,
+                    GivebackEur = trade.PeakProfit - exitPnl,
                     ExitChangePercent = exitChange,
+                    TrailingReferencePrice = trade.TrailingReferencePrice,
+                    MaximumProfitEur = trade.MaximumProfitEur,
+                    MaximumLossEur = trade.MaximumLossEur,
                     DurationHours = (decimal)(candle.TimeUtc - trade.EntryTime).TotalHours
                 });
                 active.RemoveAt(i);
                 tradeClosed = true;
+            }
 
-                }
-
-                decimal markedEquity = equity + active.Sum(trade => trade.CurrentProfit);
+            decimal markedEquity = equity + active.Sum(trade => trade.CurrentProfit);
             if (markedEquity > peakEquity) peakEquity = markedEquity;
             decimal markedDrawdown = peakEquity - markedEquity;
             if (markedDrawdown > maximumDrawdown) maximumDrawdown = markedDrawdown;
@@ -145,15 +179,24 @@ public sealed class ReversalBacktester
                     lastBuyReferenceIndex = null;
                     lastSellReferenceIndex = null;
                 }
+                AddReferenceCandle(ordered, candleIndex, signalStartIndex, minimums, maximums);
                 continue;
             }
             if (candleIndex == 0 || candleIndex == ordered.Length - 1 || minimums.Count == 0 || maximums.Count == 0 ||
-                candle.TimeUtc - referenceStartTimeUtc < TimeSpan.FromMinutes(lookbackMinutes)) continue;
+                candle.TimeUtc - referenceStartTimeUtc < TimeSpan.FromMinutes(lookbackMinutes))
+            {
+                AddReferenceCandle(ordered, candleIndex, signalStartIndex, minimums, maximums);
+                continue;
+            }
 
             decimal reservedMargin = active.Sum(trade => trade.MarginEur);
             decimal availableMargin = equity + active.Sum(trade => trade.CurrentProfit) - reservedMargin;
             decimal margin = parameters.MarginPerTradeEur;
-            if (margin > availableMargin) continue;
+            if (margin > availableMargin)
+            {
+                AddReferenceCandle(ordered, candleIndex, signalStartIndex, minimums, maximums);
+                continue;
+            }
             int lowIndex = minimums.First!.Value;
             int highIndex = maximums.First!.Value;
             decimal low = GetReferenceLow(ordered, lowIndex, signalStartIndex);
@@ -167,9 +210,17 @@ public sealed class ReversalBacktester
                 : 0m;
             bool buySignal = upwardMoveEur >= parameters.EntryMoveEur && lowIndex != lastBuyReferenceIndex;
             bool sellSignal = downwardMoveEur >= parameters.EntryMoveEur && highIndex != lastSellReferenceIndex;
-            if (!buySignal && !sellSignal) continue;
+            if (!buySignal && !sellSignal)
+            {
+                AddReferenceCandle(ordered, candleIndex, signalStartIndex, minimums, maximums);
+                continue;
+            }
 
-            if (active.Count >= concurrentLimit) continue;
+            if (active.Count >= concurrentLimit)
+            {
+                AddReferenceCandle(ordered, candleIndex, signalStartIndex, minimums, maximums);
+                continue;
+            }
 
             bool openBuy = buySignal && (!sellSignal || upwardMoveEur >= downwardMoveEur);
             if (openBuy) lastBuyReferenceIndex = lowIndex;
@@ -180,6 +231,9 @@ public sealed class ReversalBacktester
             decimal entryPrice = GetExecutionPrice(close, side, parameters.SpreadPrice, isEntry: true);
             decimal entryEur = openBuy ? upwardMoveEur : downwardMoveEur;
             decimal movePercent = reference == 0m ? 0m : Math.Abs(close - reference) / reference * 100m;
+            decimal initialProfit = TradeEconomicsCalculator.CalculatePriceProfit(
+                side, margin, parameters.EffectiveLeverage, close, entryPrice,
+                GetExecutionPrice(close, side, parameters.SpreadPrice, isEntry: false));
             active.Add(new ActiveTrade
             {
                 EntryTime = candle.TimeUtc,
@@ -196,10 +250,11 @@ public sealed class ReversalBacktester
                 EntryEur = entryEur,
                 MarginEur = margin,
                 EffectiveLeverage = parameters.EffectiveLeverage,
-                CurrentProfit = TradeEconomicsCalculator.CalculatePriceProfit(
-                    side, margin, parameters.EffectiveLeverage, close, entryPrice,
-                    GetExecutionPrice(close, side, parameters.SpreadPrice, isEntry: false))
+                CurrentProfit = initialProfit,
+                MaximumLossEur = Math.Max(0m, -initialProfit),
+                TrailingReferencePrice = close
             });
+            AddReferenceCandle(ordered, candleIndex, signalStartIndex, minimums, maximums);
         }
 
         var lastCandle = ordered[^1];
@@ -226,6 +281,8 @@ public sealed class ReversalBacktester
                 ExitEur = pnl,
                 SpreadPrice = parameters.SpreadPrice,
                 SpreadPips = parameters.SpreadPips,
+                SpreadEur = TradeEconomicsCalculator.CalculateSpreadCostEur(
+                    trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, parameters.SpreadPrice),
                 MarginEur = trade.MarginEur,
                 PositionNotionalEur = trade.MarginEur * trade.EffectiveLeverage,
                 ProfitEur = pnl,
@@ -237,8 +294,11 @@ public sealed class ReversalBacktester
                 EntryChangePercent = trade.EntryChangePercent,
                 EntryReason = trade.EntryReason,
                 ExitReferencePrice = trade.EntryPrice,
-                ExitMovePercent = trade.PeakProfit - pnl,
+                GivebackEur = trade.PeakProfit - pnl,
                 ExitChangePercent = exitChange,
+                TrailingReferencePrice = trade.TrailingReferencePrice,
+                MaximumProfitEur = trade.MaximumProfitEur,
+                MaximumLossEur = trade.MaximumLossEur,
                 DurationHours = (decimal)(lastCandle.TimeUtc - trade.EntryTime).TotalHours
             });
         }
@@ -264,11 +324,41 @@ public sealed class ReversalBacktester
         };
     }
 
+    private static void AddReferenceCandle(
+        IReadOnlyList<CandleRow> candles,
+        int index,
+        int referenceStartIndex,
+        LinkedList<int> minimums,
+        LinkedList<int> maximums)
+    {
+        decimal referenceLow = GetReferenceLow(candles, index, referenceStartIndex);
+        decimal referenceHigh = GetReferenceHigh(candles, index, referenceStartIndex);
+        while (minimums.Count > 0 && GetReferenceLow(candles, minimums.Last!.Value, referenceStartIndex) > referenceLow)
+            minimums.RemoveLast();
+        minimums.AddLast(index);
+        while (maximums.Count > 0 && GetReferenceHigh(candles, maximums.Last!.Value, referenceStartIndex) < referenceHigh)
+            maximums.RemoveLast();
+        maximums.AddLast(index);
+    }
+
     private static decimal GetReferenceLow(IReadOnlyList<CandleRow> candles, int index, int referenceStartIndex) =>
-        index == referenceStartIndex ? candles[index].Close : candles[index].Low;
+        index == referenceStartIndex ? candles[index].Open : candles[index].Low;
 
     private static decimal GetReferenceHigh(IReadOnlyList<CandleRow> candles, int index, int referenceStartIndex) =>
-        index == referenceStartIndex ? candles[index].Close : candles[index].High;
+        index == referenceStartIndex ? candles[index].Open : candles[index].High;
+
+    private static decimal GetMarketPriceAtProfit(ActiveTrade trade, decimal targetPriceProfitEur, decimal spreadPrice)
+    {
+        decimal notionalEur = trade.MarginEur * trade.EffectiveLeverage;
+        decimal direction = trade.Side == "BUY" ? 1m : -1m;
+        decimal exitExecutionPrice = trade.EntryPrice +
+            targetPriceProfitEur * trade.EntryMidPrice / (notionalEur * direction);
+        decimal halfSpread = spreadPrice / 2m;
+        decimal marketPrice = trade.Side == "BUY" ? exitExecutionPrice + halfSpread : exitExecutionPrice - halfSpread;
+        if (marketPrice <= 0m)
+            throw new InvalidOperationException("Vypočtená cena trailing stopu není kladná.");
+        return marketPrice;
+    }
 
     private static decimal GetExecutionPrice(decimal midPrice, string side, decimal spread, bool isEntry)
     {
@@ -297,6 +387,9 @@ public sealed class ReversalBacktester
         public decimal CurrentProfit { get; set; }
         public decimal AccruedSwapEur { get; set; }
         public decimal PeakProfit { get; set; }
+        public decimal TrailingReferencePrice { get; set; }
+        public decimal MaximumProfitEur { get; set; }
+        public decimal MaximumLossEur { get; set; }
     }
 
     public IReadOnlyList<BacktestResult> Optimize(
@@ -344,8 +437,11 @@ public sealed class ReversalBacktester
                 SwapCalculationType = baseParameters.SwapCalculationType,
                 SwapRollover3Days = baseParameters.SwapRollover3Days,
                 SwapPeriodHours = baseParameters.SwapPeriodHours,
+                HasSwapPeriodMetadata = baseParameters.HasSwapPeriodMetadata,
                 SwapTimeMinutes = baseParameters.SwapTimeMinutes,
+                HasSwapTimeMetadata = baseParameters.HasSwapTimeMetadata,
                 ChargeSwapAtWeekends = baseParameters.ChargeSwapAtWeekends,
+                HasWeekendSwapMetadata = baseParameters.HasWeekendSwapMetadata,
                 PipPosition = baseParameters.PipPosition,
                 Digits = baseParameters.Digits,
                 SwapFree = baseParameters.SwapFree,
