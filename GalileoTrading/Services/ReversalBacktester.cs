@@ -34,6 +34,7 @@ public sealed class ReversalBacktester
         var minimums = new LinkedList<int>();
         var maximums = new LinkedList<int>();
         int signalStartIndex = 0;
+        DateTime referenceStartTimeUtc = ordered.Length > 0 ? ordered[0].TimeUtc : DateTime.MaxValue;
         int? lastBuyReferenceIndex = null;
         int? lastSellReferenceIndex = null;
 
@@ -55,10 +56,12 @@ public sealed class ReversalBacktester
         {
             var candle = ordered[candleIndex];
             decimal close = candle.Close;
-            while (minimums.Count > 0 && ordered[minimums.Last!.Value].Low > candle.Low)
+            decimal referenceLow = candleIndex == signalStartIndex ? close : candle.Low;
+            decimal referenceHigh = candleIndex == signalStartIndex ? close : candle.High;
+            while (minimums.Count > 0 && GetReferenceLow(ordered, minimums.Last!.Value, signalStartIndex) > referenceLow)
                 minimums.RemoveLast();
             minimums.AddLast(candleIndex);
-            while (maximums.Count > 0 && ordered[maximums.Last!.Value].High < candle.High)
+            while (maximums.Count > 0 && GetReferenceHigh(ordered, maximums.Last!.Value, signalStartIndex) < referenceHigh)
                 maximums.RemoveLast();
             maximums.AddLast(candleIndex);
 
@@ -137,12 +140,15 @@ public sealed class ReversalBacktester
                 if (!parameters.IncludePreviousTradePeriod)
                 {
                     signalStartIndex = candleIndex + 1;
+                    if (signalStartIndex < ordered.Length)
+                        referenceStartTimeUtc = ordered[signalStartIndex].TimeUtc;
                     lastBuyReferenceIndex = null;
                     lastSellReferenceIndex = null;
                 }
                 continue;
             }
-            if (candleIndex == 0 || candleIndex == ordered.Length - 1 || minimums.Count == 0 || maximums.Count == 0) continue;
+            if (candleIndex == 0 || candleIndex == ordered.Length - 1 || minimums.Count == 0 || maximums.Count == 0 ||
+                candle.TimeUtc - referenceStartTimeUtc < TimeSpan.FromMinutes(lookbackMinutes)) continue;
 
             decimal reservedMargin = active.Sum(trade => trade.MarginEur);
             decimal availableMargin = equity + active.Sum(trade => trade.CurrentProfit) - reservedMargin;
@@ -150,8 +156,8 @@ public sealed class ReversalBacktester
             if (margin > availableMargin) continue;
             int lowIndex = minimums.First!.Value;
             int highIndex = maximums.First!.Value;
-            decimal low = ordered[lowIndex].Low;
-            decimal high = ordered[highIndex].High;
+            decimal low = GetReferenceLow(ordered, lowIndex, signalStartIndex);
+            decimal high = GetReferenceHigh(ordered, highIndex, signalStartIndex);
             decimal positionNotionalEur = margin * parameters.EffectiveLeverage;
             decimal upwardMoveEur = close > low + parameters.SpreadPrice
                 ? positionNotionalEur * (close - low - parameters.SpreadPrice) / low
@@ -257,6 +263,12 @@ public sealed class ReversalBacktester
             Trades = trades
         };
     }
+
+    private static decimal GetReferenceLow(IReadOnlyList<CandleRow> candles, int index, int referenceStartIndex) =>
+        index == referenceStartIndex ? candles[index].Close : candles[index].Low;
+
+    private static decimal GetReferenceHigh(IReadOnlyList<CandleRow> candles, int index, int referenceStartIndex) =>
+        index == referenceStartIndex ? candles[index].Close : candles[index].High;
 
     private static decimal GetExecutionPrice(decimal midPrice, string side, decimal spread, bool isEntry)
     {

@@ -279,7 +279,15 @@ se migruje podle počátečního kapitálu. Aktivní pozice rezervují marži a 
 marže zohledňuje i průběžný nerealizovaný P/L. SDK 1.4.4 přímo nevrací free
 margin, proto UI označuje počáteční kapitál a výsledek se nesmí vydávat za přesný
 tickový výsledek. Otevřené pozice na konci historie se zahrnou poslední cenou
-(mark-to-market) a drawdown počítá i jejich průběžný P/L. Spread se zadává ručně v pipech (cTrader jej typicky zobrazuje
+(mark-to-market) a drawdown počítá i jejich průběžný P/L. Po startu historie i
+po resetu reference se signály povolí teprve po naplnění celého lookback okna;
+počáteční extrém se nastavuje na Close první svíčky, ne na její historické Low/High.
+Páka účtu se z API zobrazí samostatně. Účetní i dynamické páky cTraderu jsou
+v API vyjádřeny v setinách (např. hodnota 2500 znamená 25:1); obě se před
+porovnáním převádějí na běžný poměr. U instrumentu s dynamickým leverage
+profilem používá backtest nejnižší hodnotu tierů omezenou pákou účtu, což je
+konzervativní ochrana proti nadhodnocení, nikoli přesný výpočet tieru pro
+konkrétní objem. Spread se zadává ručně v pipech (cTrader jej typicky zobrazuje
 v pipech); při připojení se načítá `PipPosition` a spread se pro simulaci
 převádí na cenu instrumentu. Historické M1 bary neobsahují historický bid/ask
 spread, takže zadaná hodnota je pevný předpoklad, nikoli živá ani historická
@@ -311,9 +319,11 @@ vzorky podle rozlišení. Tažením levým tlačítkem lze v grafu změřit dva 
 hint zobrazuje orientační BUY/SELL P/L v EUR a swap samostatně, se stejným
 kalkulátorem, marží vybraného obchodu, pákou a spreadem jako simulace. Sazby,
 typ výpočtu, čas/interval rolloveru, víkendové účtování a den trojitého swapu
-se načítají z metadat cTraderu. Výpočet je aproximace: používá nominální
-expozici marže × páka a poměrnou změnu ceny; nominální expozice se zobrazuje
-i v gridu obchodů. Výpočet neprovádí historickou konverzi měny instrumentu do
+se načítají z metadat cTraderu. Pokud typ výpočtu swapu chybí, cenová simulace
+pokračuje bez swapu a stav zobrazí varování; nepodporovaný neprázdný typ je
+chyba. Výpočet P/L je aproximace: používá nominální expozici marže × páka a
+poměrnou změnu ceny; nominální expozice se zobrazuje i v gridu obchodů.
+Výpočet neprovádí historickou konverzi měny instrumentu do
 EUR, nezahrnuje poplatek brokera ani swap-free administrativní poplatky a
 nedopočítává přesné objemy z API očekávané marže. Proto jej nelze považovat za
 přesnou reprodukci cTrader P/L. Wheelem zůstává

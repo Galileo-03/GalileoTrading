@@ -179,7 +179,7 @@ public partial class BacktestForm : Form
             $"Výnos: {result.ReturnPercent:N2} %\n" +
             $"Maximální pokles včetně otevřených pozic: {result.MaximumDrawdownEur:N2} EUR\n" +
             $"Swapy celkem: {result.Trades.Sum(trade => trade.SwapEur):N2} EUR\n" +
-            $"Marže na obchod: {result.Parameters.MarginPerTradeEur:N2} EUR; páka 1:{result.Parameters.EffectiveLeverage:N2}\n" +
+            $"Marže na obchod: {result.Parameters.MarginPerTradeEur:N2} EUR; konzervativní páka instrumentu 1:{result.Parameters.EffectiveLeverage:N2} (účet 1:{_accountLeverage:N2})\n" +
             $"Obchody otevřené na konci historie jsou oceněny poslední cenou (mark-to-market).\n" +
             $"Konečný kapitál včetně mark-to-market: {result.FinalFreeMarginEur:N2} EUR";
 
@@ -241,8 +241,8 @@ public partial class BacktestForm : Form
                   $"3× {FormatSwapRolloverDay(parameters.SwapRollover3Days)}, rollover {parameters.SwapTimeMinutes} min UTC"
                 : "varování: chybí sazby nebo typ swapu z cTraderu; swap nebyl započítán";
         return $"Načteno svíček: {candleCount:N0}; marže na obchod {parameters.MarginPerTradeEur:N2} EUR; " +
-            $"páka 1:{parameters.EffectiveLeverage:N2} (účet 1:{_accountLeverage:N2}); {swapInfo}. " +
-            "Výstupní otevřené pozice jsou oceněny poslední cenou historie.";
+            $"konzervativní instrumentová páka 1:{parameters.EffectiveLeverage:N2} (páka účtu 1:{_accountLeverage:N2}); {swapInfo}. " +
+            "Signály začínají až po naplnění referenčního okna; otevřené pozice na konci historie jsou oceněny poslední cenou.";
     }
 
     private static string FormatSwapRolloverDay(int? cTraderDay) => cTraderDay switch
@@ -513,7 +513,7 @@ public partial class BacktestForm : Form
         SetTradeColumn(nameof(BacktestTrade.PositionNotionalEur), "Nominální expozice (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.ProfitEur), "Čistý výsledek (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.SwapEur), "Swap (EUR)").Visible = true;
-        SetTradeColumn(nameof(BacktestTrade.EffectiveLeverage), "Páka").Visible = true;
+        SetTradeColumn(nameof(BacktestTrade.EffectiveLeverage), "Konzervativní páka instrumentu").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.EntryMovePercent), "Entry move (%)");
         SetTradeColumn(nameof(BacktestTrade.EntryChangePercent), "Entry change (%)");
         SetTradeColumn(nameof(BacktestTrade.ExitMovePercent), "Giveback (EUR)");

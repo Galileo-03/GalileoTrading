@@ -35,7 +35,8 @@ public static class TradeEconomicsCalculator
     {
         ArgumentNullException.ThrowIfNull(parameters);
         if (parameters.SwapFree || !parameters.SwapLong.HasValue || !parameters.SwapShort.HasValue ||
-            marginEur <= 0m || parameters.EffectiveLeverage <= 0m || entryMarketPrice <= 0m || toUtc <= fromUtc)
+            string.IsNullOrWhiteSpace(parameters.SwapCalculationType) || marginEur <= 0m ||
+            parameters.EffectiveLeverage <= 0m || entryMarketPrice <= 0m || toUtc <= fromUtc)
             return 0m;
 
         if (parameters.SwapTimeMinutes is < 0 or >= 1440)

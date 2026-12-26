@@ -155,11 +155,12 @@ public sealed class CTraderApi : IDisposable
             LeverageId = symbol.LeverageId
         }, ProtoOAPayloadType.ProtoOaGetDynamicLeverageReq);
         var response = await leverageTask.WaitAsync(TimeSpan.FromSeconds(20));
-        var initialTier = response.Leverage.Tiers.OrderBy(tier => tier.Volume).FirstOrDefault();
-        if (initialTier is null || initialTier.Leverage <= 0)
+        var tiers = response.Leverage.Tiers.Where(tier => tier.Leverage > 0).ToArray();
+        if (tiers.Length == 0)
             throw new InvalidOperationException($"cTrader vrátil neplatný dynamický leverage profil pro {symbolId}.");
 
-        return Math.Min(_accountLeverage, initialTier.Leverage);
+        decimal mostConservativeTier = tiers.Min(tier => (decimal)tier.Leverage / 100m);
+        return Math.Min(_accountLeverage, mostConservativeTier);
     }
 
     public async Task<AccountSummary> LoadAccountSummaryAsync(Action<string> log)
