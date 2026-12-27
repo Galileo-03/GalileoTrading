@@ -376,18 +376,22 @@ public partial class BacktestForm : Form
         _mainSplit.SplitterMoved += (_, _) => SaveSplitterSettings();
         _bottomSplit.SplitterMoved += (_, _) => SaveSplitterSettings();
         _rightSplit.SplitterMoved += (_, _) => SaveSplitterSettings();
-        _mainSplit.SizeChanged += (_, _) => ApplySplitterRatio(_mainSplit, _mainSplitRatio);
-        _bottomSplit.SizeChanged += (_, _) => ApplySplitterRatio(_bottomSplit, _tradeSplitRatio);
-        _rightSplit.SizeChanged += (_, _) => ApplySplitterRatio(_rightSplit, _chartSplitRatio);
-        ResizeEnd += (_, _) => RestoreSplitters();
+        _bottomSplit.SizeChanged += (_, _) =>
+        {
+            if (!_restoringSplitters) ApplySplitterRatio(_bottomSplit, _tradeSplitRatio);
+        };
+        _rightSplit.SizeChanged += (_, _) =>
+        {
+            if (!_restoringSplitters) ApplySplitterRatio(_rightSplit, _chartSplitRatio);
+        };
     }
 
     private void RestoreSplitters()
     {
         if (_mainSplit is null || _bottomSplit is null || _rightSplit is null) return;
-        _mainSplitRatio = LoadSplitterRatio("BacktestTopSplitterRatio", "BacktestTopSplitter", 0.45m);
-        _tradeSplitRatio = LoadSplitterRatio("BacktestTradeSplitterRatio", "BacktestTradeSplitter", 0.45m);
-        _chartSplitRatio = LoadSplitterRatio("BacktestChartSplitterRatio", "BacktestChartSplitter", 0.35m);
+        _mainSplitRatio = LoadSplitterRatio("BacktestTopSplitterRatioV2", "BacktestTopSplitterRatio", "BacktestTopSplitter", 0.45m);
+        _tradeSplitRatio = LoadSplitterRatio("BacktestTradeSplitterRatioV2", "BacktestTradeSplitterRatio", "BacktestTradeSplitter", 0.45m);
+        _chartSplitRatio = LoadSplitterRatio("BacktestChartSplitterRatioV2", "BacktestChartSplitterRatio", "BacktestChartSplitter", 0.35m);
         _splitterRatiosReady = true;
         _restoringSplitters = true;
         try
@@ -395,6 +399,14 @@ public partial class BacktestForm : Form
             ApplySplitterRatio(_mainSplit, _mainSplitRatio);
             ApplySplitterRatio(_bottomSplit, _tradeSplitRatio);
             ApplySplitterRatio(_rightSplit, _chartSplitRatio);
+            bool savedWindowWasMaximized = _instrument.StrategyParameters.TryGetValue("BacktestSplittersWindowMaximizedV2", out var savedMaximizedText) &&
+                bool.TryParse(savedMaximizedText, out var savedMaximized) && savedMaximized;
+            if (savedWindowWasMaximized == (WindowState == FormWindowState.Maximized))
+            {
+                ApplySavedSplitterDistance(_mainSplit, "BacktestTopSplitterDistanceV2");
+                ApplySavedSplitterDistance(_bottomSplit, "BacktestTradeSplitterDistanceV2");
+                ApplySavedSplitterDistance(_rightSplit, "BacktestChartSplitterDistanceV2");
+            }
         }
         finally
         {
@@ -402,11 +414,9 @@ public partial class BacktestForm : Form
         }
     }
 
-    private decimal LoadSplitterRatio(string ratioKey, string legacyDistanceKey, decimal fallback)
+    private decimal LoadSplitterRatio(string ratioKey, string previousRatioKey, string legacyDistanceKey, decimal fallback)
     {
-        if (_instrument.StrategyParameters.TryGetValue(ratioKey, out var ratioText) &&
-            decimal.TryParse(ratioText, System.Globalization.NumberStyles.Number,
-                System.Globalization.CultureInfo.InvariantCulture, out var ratio) && ratio > 0m && ratio < 1m)
+        if (TryLoadRatio(ratioKey, out var ratio) || TryLoadRatio(previousRatioKey, out ratio))
             return ratio;
 
         if (_instrument.StrategyParameters.TryGetValue(legacyDistanceKey, out var distanceText) &&
@@ -419,6 +429,27 @@ public partial class BacktestForm : Form
             if (available > 0) return Math.Clamp(distance / (decimal)available, 0.1m, 0.9m);
         }
         return fallback;
+    }
+
+    private bool TryLoadRatio(string key, out decimal ratio)
+    {
+        ratio = 0m;
+        return _instrument.StrategyParameters.TryGetValue(key, out var text) &&
+            decimal.TryParse(text, System.Globalization.NumberStyles.Number,
+                System.Globalization.CultureInfo.InvariantCulture, out ratio) && ratio > 0m && ratio < 1m;
+    }
+
+    private void ApplySavedSplitterDistance(SplitContainer splitter, string key)
+    {
+        if (!_instrument.StrategyParameters.TryGetValue(key, out var text) ||
+            !int.TryParse(text, System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var distance))
+            return;
+
+        int available = (splitter.Orientation == Orientation.Horizontal ? splitter.Height : splitter.Width) - splitter.SplitterWidth;
+        int maximum = available - splitter.Panel2MinSize;
+        if (maximum >= splitter.Panel1MinSize)
+            splitter.SplitterDistance = Math.Clamp(distance, splitter.Panel1MinSize, maximum);
     }
 
     private void ApplySplitterRatio(SplitContainer? splitter, decimal ratio)
@@ -440,12 +471,14 @@ public partial class BacktestForm : Form
         _mainSplitRatio = GetSplitterRatio(_mainSplit);
         _tradeSplitRatio = GetSplitterRatio(_bottomSplit);
         _chartSplitRatio = GetSplitterRatio(_rightSplit);
-        _instrument.StrategyParameters["BacktestTopSplitterRatio"] = _mainSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestTradeSplitterRatio"] = _tradeSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestChartSplitterRatio"] = _chartSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestTopSplitter"] = _mainSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestTradeSplitter"] = _bottomSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestChartSplitter"] = _rightSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _instrument.StrategyParameters["BacktestTopSplitterRatioV2"] = _mainSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _instrument.StrategyParameters["BacktestTradeSplitterRatioV2"] = _tradeSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _instrument.StrategyParameters["BacktestChartSplitterRatioV2"] = _chartSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _instrument.StrategyParameters["BacktestTopSplitterDistanceV2"] = _mainSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _instrument.StrategyParameters["BacktestTradeSplitterDistanceV2"] = _bottomSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _instrument.StrategyParameters["BacktestChartSplitterDistanceV2"] = _rightSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _instrument.StrategyParameters["BacktestSplittersWindowMaximizedV2"] =
+            (WindowState == FormWindowState.Maximized).ToString();
     }
 
     private static decimal GetSplitterRatio(SplitContainer splitter)
@@ -579,8 +612,8 @@ public partial class BacktestForm : Form
         gridTrades.Columns["EntryTimeUtc"]!.DisplayIndex = 1;
         gridTrades.Columns["ExitTimeUtc"]!.DisplayIndex = 2;
         gridTrades.Columns["Side"]!.DisplayIndex = 3;
-        gridTrades.Columns[nameof(BacktestTrade.EntryReferencePrice)].DisplayIndex = 4;
-        gridTrades.Columns[nameof(BacktestTrade.EntryEur)].DisplayIndex = 5;
+        gridTrades.Columns[nameof(BacktestTrade.EntryReferencePrice)]!.DisplayIndex = 4;
+        gridTrades.Columns[nameof(BacktestTrade.EntryEur)]!.DisplayIndex = 5;
     }
 
     private DataGridViewColumn SetTradeColumn(string name, string headerText)

@@ -81,18 +81,6 @@ public sealed class ReversalBacktester
                 decimal favorablePnl = TradeEconomicsCalculator.CalculatePriceProfit(
                     trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, favorableExitPrice)
                     + trade.AccruedSwapEur;
-                if (favorablePnl > trade.PeakProfit)
-                {
-                    trade.PeakProfit = favorablePnl;
-                    trade.TrailingReferencePrice = favorableMarketPrice;
-                }
-                if (pnl > trade.PeakProfit)
-                {
-                    trade.PeakProfit = pnl;
-                    trade.TrailingReferencePrice = close;
-                }
-                trade.MaximumProfitEur = Math.Max(trade.MaximumProfitEur, Math.Max(0m, Math.Max(favorablePnl, pnl)));
-
                 decimal adverseMarketPrice = trade.Side == "BUY" ? candle.Low : candle.High;
                 decimal adverseExitPrice = GetExecutionPrice(adverseMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
                 decimal adversePnl = TradeEconomicsCalculator.CalculatePriceProfit(
@@ -104,14 +92,13 @@ public sealed class ReversalBacktester
                 decimal exitMarketPrice = close;
                 decimal exitPrice = closeExitPrice;
                 decimal exitPnl = pnl;
+                bool trailingStopArmed = parameters.TrailingStopEur > 0m &&
+                    trade.PeakProfit >= parameters.TrailingStopEur;
 
-                if (parameters.TrailingStopEur > 0m && trade.PeakProfit > 0m &&
-                    trade.PeakProfit - adversePnl >= parameters.TrailingStopEur)
+                if (trailingStopArmed && trade.PeakProfit - adversePnl >= parameters.TrailingStopEur)
                 {
                     reason = "Trailing SL";
                     decimal stopProfitExcludingSwap = trade.PeakProfit - parameters.TrailingStopEur - trade.AccruedSwapEur;
-                    if (stopProfitExcludingSwap < -trade.AccruedSwapEur)
-                        stopProfitExcludingSwap = -trade.AccruedSwapEur;
                     exitMarketPrice = GetMarketPriceAtProfit(trade, stopProfitExcludingSwap, parameters.SpreadPrice);
                     exitPrice = GetExecutionPrice(exitMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
                     exitPnl = TradeEconomicsCalculator.CalculatePriceProfit(
@@ -123,16 +110,29 @@ public sealed class ReversalBacktester
                 {
                     reason = "TP";
                     decimal tpPriceProfit = parameters.TakeProfitEur - trade.AccruedSwapEur;
-                    if (tpPriceProfit < 0m) tpPriceProfit = 0m;
                     exitMarketPrice = GetMarketPriceAtProfit(trade, tpPriceProfit, parameters.SpreadPrice);
                     exitPrice = GetExecutionPrice(exitMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
                     exitPnl = TradeEconomicsCalculator.CalculatePriceProfit(
                         trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, exitPrice)
                         + trade.AccruedSwapEur;
-                }
-
-                if (reason is null)
+                    trade.MaximumProfitEur = Math.Max(trade.MaximumProfitEur, parameters.TakeProfitEur);
                     trade.MaximumLossEur = Math.Max(trade.MaximumLossEur, Math.Max(0m, -Math.Min(adversePnl, pnl)));
+                }
+                else
+                {
+                    trade.MaximumLossEur = Math.Max(trade.MaximumLossEur, Math.Max(0m, -Math.Min(adversePnl, pnl)));
+                    if (favorablePnl > trade.PeakProfit)
+                    {
+                        trade.PeakProfit = favorablePnl;
+                        trade.TrailingReferencePrice = favorableMarketPrice;
+                    }
+                    if (pnl > trade.PeakProfit)
+                    {
+                        trade.PeakProfit = pnl;
+                        trade.TrailingReferencePrice = close;
+                    }
+                    trade.MaximumProfitEur = Math.Max(trade.MaximumProfitEur, Math.Max(0m, Math.Max(favorablePnl, pnl)));
+                }
                 if (reason is null) continue;
 
                 equity += exitPnl;

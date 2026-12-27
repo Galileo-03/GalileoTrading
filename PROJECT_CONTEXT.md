@@ -283,9 +283,7 @@ tickový výsledek. Otevřené pozice na konci historie se zahrnou poslední cen
 po resetu reference se signály povolí teprve po naplnění celého lookback okna.
 Obě počáteční reference se zakládají na Open první svíčky; reference pro signál
 používá pouze dokončené předchozí svíčky, aby High/Low aktuální svíčky nemohlo
-zpětně vytvořit signál. TP i trailing SL se při splnění příznivého/nepříznivého intrabar extrému vyhodnocují přímo z M1 High/Low; výstupní cena odpovídá přesné ceně dosaženého TP nebo vypočtenému stopu. Pokud stejná svíčka obsahuje extrém TP i větší adverse pohyb, má přednost trailing SL, protože M1 neumožňuje bezpečně poznat pořadí uvnitř svíčky. Reference trailing SL se nastaví na cenu vstupní svíčky, a pak sleduje příznivý High/Low M1. Trailing SL sleduje příznivý High/Low M1 a kontroluje
-nepříznivý extrém stejné svíčky; při obou dotycích se kvůli neznámému pořadí
-předpokládá nejprve příznivý a potom nepříznivý pohyb a výstup za cenu stopu.
+zpětně vytvořit signál. TP i trailing SL se vyhodnocují z M1 High/Low a výstupní cena odpovídá přesné ceně limitu. Kvůli neznámému pořadí intrabar pohybů se nejprve ověří trailing stop aktivovaný před začátkem svíčky podle dosavadního maxima; potom TP a až při pokračování pozice se aktualizuje nové maximum. Trailing stop se aktivuje až když dosavadní čistý zisk dosáhne velikosti jeho trailing vzdálenosti; tím se zabrání chování jako nepovolený pevný SL před ziskem. Proto může nejvyšší průběžná ztráta před aktivací trailing stopu překročit jeho trailing vzdálenost. Reference trailing SL se nastaví na cenu vstupní svíčky a poté sleduje příznivý High/Low M1; po aktivaci se nepříznivý extrém následujících svíček porovnává s již známým maximem a případné uzavření se provede za vypočtenou cenu stopu.
 Grid zobrazuje referenční cenu trailing stopu i nejvyšší průběžný zisk a ztrátu. Duplicitní výstupní hodnota v EUR je nahrazena jediným čistým výsledkem obchodu.
 Páka účtu se z API zobrazí samostatně. Účetní i dynamické páky cTraderu jsou
 v API vyjádřeny v setinách (např. hodnota 2500 znamená 25:1); obě se před
