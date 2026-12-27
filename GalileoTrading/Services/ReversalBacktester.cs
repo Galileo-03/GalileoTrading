@@ -13,10 +13,14 @@ public sealed class ReversalBacktester
         ArgumentNullException.ThrowIfNull(parameters);
         if (startingFreeMarginEur <= 0m)
             throw new ArgumentOutOfRangeException(nameof(startingFreeMarginEur), "Počáteční kapitál musí být kladný.");
-        if (parameters.MarginPerTradeEur <= 0m || parameters.EntryMoveEur < 0m || parameters.SpreadPrice < 0m ||
-            parameters.SpreadPips < 0m || parameters.EffectiveLeverage <= 0m || parameters.TakeProfitEur < 0m ||
-            parameters.TrailingStopEur < 0m || parameters.LookbackMinutes < 1)
+        if (parameters.MarginPerTradeEur <= 0m || parameters.EntryMoveEur < 0m || parameters.ReversalMoveEur < 0m ||
+            parameters.SpreadPrice < 0m || parameters.SpreadPips < 0m || parameters.EffectiveLeverage <= 0m ||
+            parameters.TakeProfitEur < 0m || parameters.TrailingStopEur < 0m || parameters.LookbackMinutes < 1)
             throw new ArgumentOutOfRangeException(nameof(parameters), "Marže musí být kladná, ostatní parametry nezáporné a referenční období alespoň jedna minuta.");
+        if (parameters.StrategyType is not ("TrendContinuation" or "ReversalEntry"))
+            throw new ArgumentException($"Nepodporovaný typ strategie '{parameters.StrategyType}'.", nameof(parameters));
+        bool isReversalStrategy = parameters.StrategyType == "ReversalEntry";
+        string strategyName = isReversalStrategy ? "Vstup po obratu" : "Pokračování v trendu";
         if (parameters.MarginPerTradeEur > startingFreeMarginEur)
             throw new ArgumentOutOfRangeException(nameof(parameters), "Marže na obchod převyšuje počáteční kapitál simulace.");
 
@@ -34,15 +38,16 @@ public sealed class ReversalBacktester
         var minimums = new LinkedList<int>();
         var maximums = new LinkedList<int>();
         int signalStartIndex = 0;
-        DateTime referenceStartTimeUtc = ordered.Length > 0 ? ordered[0].TimeUtc : DateTime.MaxValue;
         int? lastBuyReferenceIndex = null;
         int? lastSellReferenceIndex = null;
+        int? lastReversalReferenceIndex = null;
+        ReversalEntryState? reversalState = null;
 
         if (ordered.Length < 2)
         {
             return new BacktestResult
             {
-                StrategyName = "Pokračování v trendu",
+                StrategyName = strategyName,
                 Parameters = parameters,
                 StartingFreeMarginEur = startingFreeMarginEur,
                 FinalFreeMarginEur = startingFreeMarginEur,
@@ -92,6 +97,7 @@ public sealed class ReversalBacktester
                 if (currentPeakProfit > trade.PeakProfit)
                 {
                     trade.PeakProfit = currentPeakProfit;
+                    trade.PeakProfitTimeUtc = candle.TimeUtc;
                     trade.TrailingReferencePrice = favorablePnl >= pnl ? favorableMarketPrice : close;
                 }
 
@@ -159,6 +165,10 @@ public sealed class ReversalBacktester
                     EffectiveLeverage = trade.EffectiveLeverage,
                     ExitReason = reason,
                     EntryReferencePrice = trade.EntryReference,
+                    EntryReferenceTimeUtc = trade.EntryReferenceTimeUtc,
+                    ReversalReferencePrice = trade.ReversalReferenceTimeUtc.HasValue ? trade.ReversalReference : null,
+                    ReversalReferenceTimeUtc = trade.ReversalReferenceTimeUtc,
+                    TrailingPeakTimeUtc = reason == "Trailing SL" ? trade.PeakProfitTimeUtc : null,
                     EntryMovePercent = trade.EntryMovePercent,
                     EntryChangePercent = trade.EntryChangePercent,
                     EntryReason = trade.EntryReason,
@@ -184,16 +194,15 @@ public sealed class ReversalBacktester
                 if (!parameters.IncludePreviousTradePeriod)
                 {
                     signalStartIndex = candleIndex + 1;
-                    if (signalStartIndex < ordered.Length)
-                        referenceStartTimeUtc = ordered[signalStartIndex].TimeUtc;
                     lastBuyReferenceIndex = null;
                     lastSellReferenceIndex = null;
+                    lastReversalReferenceIndex = null;
+                    reversalState = null;
                 }
                 AddReferenceCandle(ordered, candleIndex, signalStartIndex, minimums, maximums);
                 continue;
             }
-            if (candleIndex == 0 || candleIndex == ordered.Length - 1 || minimums.Count == 0 || maximums.Count == 0 ||
-                candle.TimeUtc - referenceStartTimeUtc < TimeSpan.FromMinutes(lookbackMinutes))
+            if (candleIndex == 0 || candleIndex == ordered.Length - 1 || minimums.Count == 0 || maximums.Count == 0)
             {
                 AddReferenceCandle(ordered, candleIndex, signalStartIndex, minimums, maximums);
                 continue;
@@ -218,12 +227,51 @@ public sealed class ReversalBacktester
             decimal downwardMoveEur = close + parameters.SpreadPrice < high
                 ? positionNotionalEur * (high - close - parameters.SpreadPrice) / high
                 : 0m;
-            bool buySignal = upwardMoveEur >= parameters.EntryMoveEur && lowIndex != lastBuyReferenceIndex;
-            bool sellSignal = downwardMoveEur >= parameters.EntryMoveEur && highIndex != lastSellReferenceIndex;
-            if (!buySignal && !sellSignal)
+
+            bool openBuy;
+            decimal reference;
+            int referenceIndex;
+            decimal entryEur;
+            decimal reversalReference = 0m;
+            int? reversalReferenceIndex = null;
+            string entryReason;
+            if (isReversalStrategy)
             {
-                AddReferenceCandle(ordered, candleIndex, signalStartIndex, minimums, maximums);
-                continue;
+                var signal = EvaluateReversalEntry(ordered, candle, candleIndex, low, lowIndex, upwardMoveEur,
+                    high, highIndex, downwardMoveEur, parameters, lastReversalReferenceIndex, ref reversalState);
+                if (signal is null)
+                {
+                    AddReferenceCandle(ordered, candleIndex, signalStartIndex, minimums, maximums);
+                    continue;
+                }
+
+                openBuy = signal.Value.OpenBuy;
+                reference = signal.Value.FirstReferencePrice;
+                referenceIndex = signal.Value.FirstReferenceIndex;
+                entryEur = signal.Value.FirstMoveEur;
+                reversalReference = signal.Value.ReversalReferencePrice;
+                reversalReferenceIndex = signal.Value.ReversalReferenceIndex;
+                entryReason = signal.Value.Description;
+            }
+            else
+            {
+                bool buySignal = upwardMoveEur > parameters.EntryMoveEur && lowIndex != lastBuyReferenceIndex;
+                bool sellSignal = downwardMoveEur > parameters.EntryMoveEur && highIndex != lastSellReferenceIndex;
+                if (!buySignal && !sellSignal)
+                {
+                    AddReferenceCandle(ordered, candleIndex, signalStartIndex, minimums, maximums);
+                    continue;
+                }
+
+                openBuy = buySignal && (!sellSignal || upwardMoveEur >= downwardMoveEur);
+                reference = openBuy ? low : high;
+                referenceIndex = openBuy ? lowIndex : highIndex;
+                entryEur = openBuy ? upwardMoveEur : downwardMoveEur;
+                entryReason = openBuy
+                    ? $"Růst od minima {upwardMoveEur:N2} EUR – BUY"
+                    : $"Pokles od maxima {downwardMoveEur:N2} EUR – SELL";
+                if (openBuy) lastBuyReferenceIndex = lowIndex;
+                else lastSellReferenceIndex = highIndex;
             }
 
             if (active.Count >= concurrentLimit)
@@ -232,14 +280,13 @@ public sealed class ReversalBacktester
                 continue;
             }
 
-            bool openBuy = buySignal && (!sellSignal || upwardMoveEur >= downwardMoveEur);
-            if (openBuy) lastBuyReferenceIndex = lowIndex;
-            else lastSellReferenceIndex = highIndex;
-
-            decimal reference = openBuy ? low : high;
+            if (isReversalStrategy)
+            {
+                lastReversalReferenceIndex = referenceIndex;
+                reversalState = null;
+            }
             string side = openBuy ? "BUY" : "SELL";
             decimal entryPrice = GetExecutionPrice(close, side, parameters.SpreadPrice, isEntry: true);
-            decimal entryEur = openBuy ? upwardMoveEur : downwardMoveEur;
             decimal movePercent = reference == 0m ? 0m : Math.Abs(close - reference) / reference * 100m;
             decimal initialProfit = TradeEconomicsCalculator.CalculatePriceProfit(
                 side, margin, parameters.EffectiveLeverage, close, entryPrice,
@@ -252,16 +299,19 @@ public sealed class ReversalBacktester
                 EntryPrice = entryPrice,
                 EntryMidPrice = close,
                 EntryReference = reference,
+                EntryReferenceTimeUtc = ordered[referenceIndex].TimeUtc,
+                ReversalReference = reversalReference,
+                ReversalReferenceTimeUtc = reversalReferenceIndex.HasValue
+                    ? ordered[reversalReferenceIndex.Value].TimeUtc : null,
                 EntryMovePercent = movePercent,
                 EntryChangePercent = movePercent,
-                EntryReason = openBuy
-                    ? $"Růst od minima {upwardMoveEur:N2} EUR – BUY"
-                    : $"Pokles od maxima {downwardMoveEur:N2} EUR – SELL",
+                EntryReason = entryReason,
                 EntryEur = entryEur,
                 MarginEur = margin,
                 EffectiveLeverage = parameters.EffectiveLeverage,
                 CurrentProfit = initialProfit,
                 PeakProfit = initialProfit,
+                PeakProfitTimeUtc = candle.TimeUtc,
                 MaximumProfitEur = Math.Max(0m, initialProfit),
                 MaximumLossEur = Math.Max(0m, -initialProfit),
                 TrailingReferencePrice = close
@@ -301,6 +351,10 @@ public sealed class ReversalBacktester
                 EffectiveLeverage = trade.EffectiveLeverage,
                 ExitReason = "Mark-to-market (konec historie)",
                 EntryReferencePrice = trade.EntryReference,
+                EntryReferenceTimeUtc = trade.EntryReferenceTimeUtc,
+                ReversalReferencePrice = trade.ReversalReferenceTimeUtc.HasValue ? trade.ReversalReference : null,
+                ReversalReferenceTimeUtc = trade.ReversalReferenceTimeUtc,
+                TrailingPeakTimeUtc = null,
                 EntryMovePercent = trade.EntryMovePercent,
                 EntryChangePercent = trade.EntryChangePercent,
                 EntryReason = trade.EntryReason,
@@ -321,7 +375,7 @@ public sealed class ReversalBacktester
         int winningTrades = trades.Count(t => t.ProfitEur > 0m);
         return new BacktestResult
         {
-            StrategyName = "Pokračování v trendu",
+            StrategyName = strategyName,
             Parameters = parameters,
             StartingFreeMarginEur = startingFreeMarginEur,
             FinalFreeMarginEur = equity,
@@ -334,6 +388,99 @@ public sealed class ReversalBacktester
             Trades = trades
         };
     }
+
+    private static ReversalEntrySignal? EvaluateReversalEntry(
+        IReadOnlyList<CandleRow> candles,
+        CandleRow candle,
+        int candleIndex,
+        decimal low,
+        int lowIndex,
+        decimal upwardMoveEur,
+        decimal high,
+        int highIndex,
+        decimal downwardMoveEur,
+        ReversalStrategyParameters parameters,
+        int? lastReferenceIndex,
+        ref ReversalEntryState? state)
+    {
+        DateTime rollingStart = candle.TimeUtc.AddMinutes(-parameters.LookbackMinutes);
+        if (state is not null && candles[state.FirstReferenceIndex].TimeUtc < rollingStart)
+            state = null;
+
+        if (state is null)
+        {
+            bool upwardStart = upwardMoveEur >= parameters.EntryMoveEur && lowIndex != lastReferenceIndex;
+            bool downwardStart = downwardMoveEur >= parameters.EntryMoveEur && highIndex != lastReferenceIndex;
+            if (!upwardStart && !downwardStart) return null;
+
+            bool startsUpward = upwardStart && (!downwardStart || upwardMoveEur >= downwardMoveEur);
+            state = new ReversalEntryState
+            {
+                StartsUpward = startsUpward,
+                FirstReferencePrice = startsUpward ? low : high,
+                FirstReferenceIndex = startsUpward ? lowIndex : highIndex,
+                FirstMoveEur = startsUpward ? upwardMoveEur : downwardMoveEur,
+                ExtremePrice = candle.Close,
+                ExtremeIndex = candleIndex
+            };
+            return null;
+        }
+
+        if (state.StartsUpward)
+        {
+            if (candle.High > state.ExtremePrice)
+            {
+                state.ExtremePrice = candle.High;
+                state.ExtremeIndex = candleIndex;
+            }
+            decimal reversalMoveEur = CalculateDirectionalMoveEur(parameters.MarginPerTradeEur,
+                parameters.EffectiveLeverage, state.ExtremePrice, candle.Close, parameters.SpreadPrice);
+            if (reversalMoveEur < parameters.ReversalMoveEur) return null;
+            return new ReversalEntrySignal(false, state.FirstReferencePrice, state.FirstReferenceIndex,
+                state.FirstMoveEur, state.ExtremePrice, state.ExtremeIndex,
+                $"Růst {state.FirstMoveEur:N2} EUR, návrat {reversalMoveEur:N2} EUR – SELL");
+        }
+
+        if (candle.Low < state.ExtremePrice)
+        {
+            state.ExtremePrice = candle.Low;
+            state.ExtremeIndex = candleIndex;
+        }
+        decimal upwardReversalMoveEur = CalculateDirectionalMoveEur(parameters.MarginPerTradeEur,
+            parameters.EffectiveLeverage, state.ExtremePrice, candle.Close, parameters.SpreadPrice);
+        if (upwardReversalMoveEur < parameters.ReversalMoveEur) return null;
+        return new ReversalEntrySignal(true, state.FirstReferencePrice, state.FirstReferenceIndex,
+            state.FirstMoveEur, state.ExtremePrice, state.ExtremeIndex,
+            $"Pokles {state.FirstMoveEur:N2} EUR, návrat {upwardReversalMoveEur:N2} EUR – BUY");
+    }
+
+    private static decimal CalculateDirectionalMoveEur(
+        decimal marginEur, decimal leverage, decimal fromPrice, decimal toPrice, decimal spreadPrice)
+    {
+        decimal favorableMove = Math.Abs(toPrice - fromPrice) - spreadPrice;
+        return favorableMove <= 0m || fromPrice <= 0m
+            ? 0m
+            : marginEur * leverage * favorableMove / fromPrice;
+    }
+
+    private sealed class ReversalEntryState
+    {
+        public bool StartsUpward { get; init; }
+        public decimal FirstReferencePrice { get; init; }
+        public int FirstReferenceIndex { get; init; }
+        public decimal FirstMoveEur { get; init; }
+        public decimal ExtremePrice { get; set; }
+        public int ExtremeIndex { get; set; }
+    }
+
+    private readonly record struct ReversalEntrySignal(
+        bool OpenBuy,
+        decimal FirstReferencePrice,
+        int FirstReferenceIndex,
+        decimal FirstMoveEur,
+        decimal ReversalReferencePrice,
+        int ReversalReferenceIndex,
+        string Description);
 
     private static void AddReferenceCandle(
         IReadOnlyList<CandleRow> candles,
@@ -391,6 +538,9 @@ public sealed class ReversalBacktester
         public decimal EntryPrice { get; set; }
         public decimal EntryMidPrice { get; set; }
         public decimal EntryReference { get; set; }
+        public DateTime EntryReferenceTimeUtc { get; set; }
+        public decimal ReversalReference { get; set; }
+        public DateTime? ReversalReferenceTimeUtc { get; set; }
         public decimal EntryMovePercent { get; set; }
         public decimal EntryChangePercent { get; set; }
         public string EntryReason { get; set; } = "";
@@ -400,6 +550,7 @@ public sealed class ReversalBacktester
         public decimal CurrentProfit { get; set; }
         public decimal AccruedSwapEur { get; set; }
         public decimal PeakProfit { get; set; }
+        public DateTime PeakProfitTimeUtc { get; set; }
         public decimal TrailingReferencePrice { get; set; }
         public decimal MaximumProfitEur { get; set; }
         public decimal MaximumLossEur { get; set; }

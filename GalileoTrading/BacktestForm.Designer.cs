@@ -11,6 +11,7 @@ partial class BacktestForm
     private Label lblFromYear = null!;
     private NumericUpDown nudMarginPercent = null!;
     private NumericUpDown nudEntryMove = null!;
+    private NumericUpDown nudReversalMove = null!;
     private NumericUpDown nudLookbackMinutes = null!;
     private NumericUpDown nudSpreadPrice = null!;
     private CheckBox chkIncludePreviousTradePeriod = null!;
@@ -28,6 +29,7 @@ partial class BacktestForm
     private FlowLayoutPanel panelActions = null!;
     private Label lblMarginPercent = null!;
     private Label lblEntryMove = null!;
+    private Label lblReversalMove = null!;
     private Label lblLookbackMinutes = null!;
     private Label lblSpreadPrice = null!;
     private Label lblIncludePreviousTradePeriod = null!;
@@ -60,6 +62,7 @@ partial class BacktestForm
         dtpFromDate = new DateTimePicker();
         nudMarginPercent = new NumericUpDown();
         nudEntryMove = new NumericUpDown();
+        nudReversalMove = new NumericUpDown();
         nudLookbackMinutes = new NumericUpDown();
         nudSpreadPrice = new NumericUpDown();
         chkIncludePreviousTradePeriod = new CheckBox();
@@ -73,6 +76,7 @@ partial class BacktestForm
         cboStrategyType = new ComboBox();
         lblMarginPercent = new Label();
         lblEntryMove = new Label();
+        lblReversalMove = new Label();
         lblLookbackMinutes = new Label();
         lblSpreadPrice = new Label();
         lblIncludePreviousTradePeriod = new Label();
@@ -96,6 +100,7 @@ partial class BacktestForm
         panelChart = new Panel();
         ((System.ComponentModel.ISupportInitialize)nudMarginPercent).BeginInit();
         ((System.ComponentModel.ISupportInitialize)nudEntryMove).BeginInit();
+        ((System.ComponentModel.ISupportInitialize)nudReversalMove).BeginInit();
         ((System.ComponentModel.ISupportInitialize)nudLookbackMinutes).BeginInit();
         ((System.ComponentModel.ISupportInitialize)nudSpreadPrice).BeginInit();
         ((System.ComponentModel.ISupportInitialize)nudTakeProfit).BeginInit();
@@ -179,58 +184,66 @@ partial class BacktestForm
         nudEntryMove.Name = "nudEntryMove";
         nudEntryMove.Size = new Size(198, 23);
         nudEntryMove.TabIndex = 5;
-        // 
+        //
+        // nudReversalMove
+        //
+        nudReversalMove.Dock = DockStyle.Left;
+        nudReversalMove.Location = new Point(321, 179);
+        nudReversalMove.Name = "nudReversalMove";
+        nudReversalMove.Size = new Size(198, 23);
+        nudReversalMove.TabIndex = 6;
+        //
         // nudLookbackMinutes
-        // 
+        //
         nudLookbackMinutes.Dock = DockStyle.Left;
-        nudLookbackMinutes.Location = new Point(321, 179);
+        nudLookbackMinutes.Location = new Point(321, 209);
         nudLookbackMinutes.Name = "nudLookbackMinutes";
         nudLookbackMinutes.Size = new Size(198, 23);
-        nudLookbackMinutes.TabIndex = 6;
+        nudLookbackMinutes.TabIndex = 7;
         // 
         // nudSpreadPrice
         // 
         nudSpreadPrice.Dock = DockStyle.Left;
-        nudSpreadPrice.Location = new Point(321, 209);
+        nudSpreadPrice.Location = new Point(321, 239);
         nudSpreadPrice.Name = "nudSpreadPrice";
         nudSpreadPrice.Size = new Size(198, 23);
-        nudSpreadPrice.TabIndex = 7;
+        nudSpreadPrice.TabIndex = 8;
         // 
         // chkIncludePreviousTradePeriod
         // 
         chkIncludePreviousTradePeriod.AutoSize = true;
-        chkIncludePreviousTradePeriod.Location = new Point(321, 329);
+        chkIncludePreviousTradePeriod.Location = new Point(321, 359);
         chkIncludePreviousTradePeriod.Name = "chkIncludePreviousTradePeriod";
         chkIncludePreviousTradePeriod.Size = new Size(198, 19);
-        chkIncludePreviousTradePeriod.TabIndex = 11;
+        chkIncludePreviousTradePeriod.TabIndex = 12;
         chkIncludePreviousTradePeriod.Text = "Ano";
         chkIncludePreviousTradePeriod.UseVisualStyleBackColor = true;
         // 
         // nudTakeProfit
         // 
         nudTakeProfit.Dock = DockStyle.Left;
-        nudTakeProfit.Location = new Point(321, 239);
+        nudTakeProfit.Location = new Point(321, 269);
         nudTakeProfit.Name = "nudTakeProfit";
         nudTakeProfit.Size = new Size(198, 23);
-        nudTakeProfit.TabIndex = 8;
+        nudTakeProfit.TabIndex = 9;
         // 
         // nudTrailingStop
         // 
         nudTrailingStop.Dock = DockStyle.Left;
-        nudTrailingStop.Location = new Point(321, 269);
+        nudTrailingStop.Location = new Point(321, 299);
         nudTrailingStop.Name = "nudTrailingStop";
         nudTrailingStop.Size = new Size(198, 23);
-        nudTrailingStop.TabIndex = 9;
+        nudTrailingStop.TabIndex = 10;
         // 
         // nudConcurrentTrades
         // 
         nudConcurrentTrades.Dock = DockStyle.Left;
-        nudConcurrentTrades.Location = new Point(321, 299);
+        nudConcurrentTrades.Location = new Point(321, 329);
         nudConcurrentTrades.Maximum = new decimal(new int[] { 10, 0, 0, 0 });
         nudConcurrentTrades.Minimum = new decimal(new int[] { 1, 0, 0, 0 });
         nudConcurrentTrades.Name = "nudConcurrentTrades";
         nudConcurrentTrades.Size = new Size(198, 23);
-        nudConcurrentTrades.TabIndex = 10;
+        nudConcurrentTrades.TabIndex = 11;
         nudConcurrentTrades.Value = new decimal(new int[] { 1, 0, 0, 0 });
         // 
         // nudCombinationCount
@@ -251,7 +264,7 @@ partial class BacktestForm
         groupParameters.Dock = DockStyle.Top;
         groupParameters.Location = new Point(0, 0);
         groupParameters.Name = "groupParameters";
-        groupParameters.Size = new Size(711, 379);
+        groupParameters.Size = new Size(711, 409);
         groupParameters.TabIndex = 11;
         groupParameters.TabStop = false;
         groupParameters.Text = "Parametry simulace";
@@ -271,23 +284,25 @@ partial class BacktestForm
         tableParameters.Controls.Add(nudMarginPercent, 1, 4);
         tableParameters.Controls.Add(lblEntryMove, 0, 5);
         tableParameters.Controls.Add(nudEntryMove, 1, 5);
-        tableParameters.Controls.Add(lblLookbackMinutes, 0, 6);
-        tableParameters.Controls.Add(nudLookbackMinutes, 1, 6);
-        tableParameters.Controls.Add(lblSpreadPrice, 0, 7);
-        tableParameters.Controls.Add(nudSpreadPrice, 1, 7);
-        tableParameters.Controls.Add(lblTakeProfit, 0, 8);
-        tableParameters.Controls.Add(nudTakeProfit, 1, 8);
-        tableParameters.Controls.Add(lblTrailingStop, 0, 9);
-        tableParameters.Controls.Add(nudTrailingStop, 1, 9);
-        tableParameters.Controls.Add(lblConcurrentTrades, 0, 10);
-        tableParameters.Controls.Add(nudConcurrentTrades, 1, 10);
-        tableParameters.Controls.Add(lblIncludePreviousTradePeriod, 0, 11);
-        tableParameters.Controls.Add(chkIncludePreviousTradePeriod, 1, 11);
+        tableParameters.Controls.Add(lblReversalMove, 0, 6);
+        tableParameters.Controls.Add(nudReversalMove, 1, 6);
+        tableParameters.Controls.Add(lblLookbackMinutes, 0, 7);
+        tableParameters.Controls.Add(nudLookbackMinutes, 1, 7);
+        tableParameters.Controls.Add(lblSpreadPrice, 0, 8);
+        tableParameters.Controls.Add(nudSpreadPrice, 1, 8);
+        tableParameters.Controls.Add(lblTakeProfit, 0, 9);
+        tableParameters.Controls.Add(nudTakeProfit, 1, 9);
+        tableParameters.Controls.Add(lblTrailingStop, 0, 10);
+        tableParameters.Controls.Add(nudTrailingStop, 1, 10);
+        tableParameters.Controls.Add(lblConcurrentTrades, 0, 11);
+        tableParameters.Controls.Add(nudConcurrentTrades, 1, 11);
+        tableParameters.Controls.Add(lblIncludePreviousTradePeriod, 0, 12);
+        tableParameters.Controls.Add(chkIncludePreviousTradePeriod, 1, 12);
         tableParameters.Dock = DockStyle.Fill;
         tableParameters.Location = new Point(3, 19);
         tableParameters.Name = "tableParameters";
         tableParameters.Padding = new Padding(8);
-        tableParameters.RowCount = 12;
+        tableParameters.RowCount = 13;
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 24F));
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 24F));
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
@@ -300,7 +315,8 @@ partial class BacktestForm
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
-        tableParameters.Size = new Size(705, 357);
+        tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
+        tableParameters.Size = new Size(705, 387);
         tableParameters.TabIndex = 0;
         // 
         // lblStrategyType
@@ -317,7 +333,7 @@ partial class BacktestForm
         // 
         cboStrategyType.Dock = DockStyle.Left;
         cboStrategyType.DropDownStyle = ComboBoxStyle.DropDownList;
-        cboStrategyType.Items.AddRange(new object[] { "Pokračování v trendu" });
+        cboStrategyType.Items.AddRange(new object[] { "Pokračování v trendu", "Vstup po obratu" });
         cboStrategyType.Location = new Point(321, 59);
         cboStrategyType.Margin = new Padding(3, 3, 120, 3);
         cboStrategyType.Name = "cboStrategyType";
@@ -344,64 +360,74 @@ partial class BacktestForm
         lblEntryMove.TabIndex = 5;
         lblEntryMove.Text = "První pohyb pro vstup (odhad EUR)";
         lblEntryMove.TextAlign = ContentAlignment.MiddleLeft;
-        // 
+        //
+        // lblReversalMove
+        //
+        lblReversalMove.Dock = DockStyle.Fill;
+        lblReversalMove.Location = new Point(11, 176);
+        lblReversalMove.Name = "lblReversalMove";
+        lblReversalMove.Size = new Size(304, 30);
+        lblReversalMove.TabIndex = 6;
+        lblReversalMove.Text = "Druhý pohyb pro vstup (EUR)";
+        lblReversalMove.TextAlign = ContentAlignment.MiddleLeft;
+        //
         // lblLookbackMinutes
-        // 
+        //
         lblLookbackMinutes.Dock = DockStyle.Fill;
-        lblLookbackMinutes.Location = new Point(11, 176);
+        lblLookbackMinutes.Location = new Point(11, 206);
         lblLookbackMinutes.Name = "lblLookbackMinutes";
         lblLookbackMinutes.Size = new Size(304, 30);
-        lblLookbackMinutes.TabIndex = 6;
-        lblLookbackMinutes.Text = "Okno minima/maxima (min)";
+        lblLookbackMinutes.TabIndex = 7;
+        lblLookbackMinutes.Text = "Max. stáří reference (min)";
         lblLookbackMinutes.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // lblSpreadPrice
         // 
         lblSpreadPrice.Dock = DockStyle.Fill;
-        lblSpreadPrice.Location = new Point(11, 206);
+        lblSpreadPrice.Location = new Point(11, 236);
         lblSpreadPrice.Name = "lblSpreadPrice";
         lblSpreadPrice.Size = new Size(304, 30);
-        lblSpreadPrice.TabIndex = 7;
+        lblSpreadPrice.TabIndex = 8;
         lblSpreadPrice.Text = "Spread (pips, ručně podle cTraderu)";
         lblSpreadPrice.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // lblTakeProfit
         // 
         lblTakeProfit.Dock = DockStyle.Fill;
-        lblTakeProfit.Location = new Point(11, 236);
+        lblTakeProfit.Location = new Point(11, 266);
         lblTakeProfit.Name = "lblTakeProfit";
         lblTakeProfit.Size = new Size(304, 30);
-        lblTakeProfit.TabIndex = 8;
+        lblTakeProfit.TabIndex = 9;
         lblTakeProfit.Text = "Take Profit EUR (0 = vypnuto)";
         lblTakeProfit.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // lblTrailingStop
         // 
         lblTrailingStop.Dock = DockStyle.Fill;
-        lblTrailingStop.Location = new Point(11, 266);
+        lblTrailingStop.Location = new Point(11, 296);
         lblTrailingStop.Name = "lblTrailingStop";
         lblTrailingStop.Size = new Size(304, 30);
-        lblTrailingStop.TabIndex = 9;
+        lblTrailingStop.TabIndex = 10;
         lblTrailingStop.Text = "Trailing SL EUR (kladná vzdálenost; 0 = vypnuto)";
         lblTrailingStop.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // lblConcurrentTrades
         // 
         lblConcurrentTrades.Dock = DockStyle.Fill;
-        lblConcurrentTrades.Location = new Point(11, 296);
+        lblConcurrentTrades.Location = new Point(11, 326);
         lblConcurrentTrades.Name = "lblConcurrentTrades";
         lblConcurrentTrades.Size = new Size(304, 30);
-        lblConcurrentTrades.TabIndex = 10;
+        lblConcurrentTrades.TabIndex = 11;
         lblConcurrentTrades.Text = "Počet souběžných obchodů";
         lblConcurrentTrades.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // lblIncludePreviousTradePeriod
         // 
         lblIncludePreviousTradePeriod.Dock = DockStyle.Fill;
-        lblIncludePreviousTradePeriod.Location = new Point(11, 326);
+        lblIncludePreviousTradePeriod.Location = new Point(11, 356);
         lblIncludePreviousTradePeriod.Name = "lblIncludePreviousTradePeriod";
         lblIncludePreviousTradePeriod.Size = new Size(304, 30);
-        lblIncludePreviousTradePeriod.TabIndex = 11;
+        lblIncludePreviousTradePeriod.TabIndex = 12;
         lblIncludePreviousTradePeriod.Text = "Zahrnout předchozí obchod do reference";
         lblIncludePreviousTradePeriod.TextAlign = ContentAlignment.MiddleLeft;
         // 
@@ -609,6 +635,7 @@ partial class BacktestForm
         Text = "Simulace strategie";
         ((System.ComponentModel.ISupportInitialize)nudMarginPercent).EndInit();
         ((System.ComponentModel.ISupportInitialize)nudEntryMove).EndInit();
+        ((System.ComponentModel.ISupportInitialize)nudReversalMove).EndInit();
         ((System.ComponentModel.ISupportInitialize)nudLookbackMinutes).EndInit();
         ((System.ComponentModel.ISupportInitialize)nudSpreadPrice).EndInit();
         ((System.ComponentModel.ISupportInitialize)nudTakeProfit).EndInit();

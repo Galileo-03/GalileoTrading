@@ -2,8 +2,10 @@ namespace GalileoTrading.Models;
 
 public sealed class ReversalStrategyParameters
 {
+    public string StrategyType { get; set; } = "TrendContinuation";
     public decimal MarginPerTradeEur { get; set; } = 100m;
     public decimal EntryMoveEur { get; set; } = 5m;
+    public decimal ReversalMoveEur { get; set; } = 4m;
     public int LookbackMinutes { get; set; } = 15;
     public decimal SpreadPrice { get; set; }
     public decimal SpreadPips { get; set; }
@@ -48,6 +50,10 @@ public sealed class BacktestTrade
     public decimal EffectiveLeverage { get; set; }
     public string ExitReason { get; set; } = "";
     public decimal EntryReferencePrice { get; set; }
+    public DateTime EntryReferenceTimeUtc { get; set; }
+    public decimal? ReversalReferencePrice { get; set; }
+    public DateTime? ReversalReferenceTimeUtc { get; set; }
+    public DateTime? TrailingPeakTimeUtc { get; set; }
     public decimal EntryMovePercent { get; set; }
     public decimal EntryChangePercent { get; set; }
     public string EntryReason { get; set; } = "";

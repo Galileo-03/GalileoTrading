@@ -255,13 +255,16 @@ strategie každému instrumentu; - individuální parametry pro každý
 instrument; - větší a proměnlivý počet parametrů bez nutnosti přidávat
 pevný sloupec do databáze pro každý nový parametr.
 
-První implementovaná strategie je „Pokračování v trendu“. Obchod BUY otevře,
-když Close M1 vzroste od nejnižší hodnoty v klouzavém referenčním okně o zadaný
-odhadovaný zisk EUR při plánované marži; obdobně pokles od nejvyšší hodnoty
-otevírá SELL. Pohyb musí dosáhnout prahu v rámci zadaného počtu minut.
+První strategie „Pokračování v trendu“ otevře BUY při růstu Close M1 od minima
+klouzavého referenčního okna o zadaný odhadovaný zisk EUR při plánované marži;
+pokles od maxima obdobně otevírá SELL. Signál se vyhodnotí ihned, jakmile je k
+dispozici předchozí referenční svíčka; algoritmus nečeká na celé časové okno.
+Druhá strategie „Vstup po obratu“ nejprve sleduje růst od minima nebo pokles od
+maxima o první zadaný pohyb EUR, poté sleduje dosažené maximum/minimum a při
+opačném pohybu o druhý zadaný pohyb EUR otevírá obchod proti prvnímu směru. Obě
+fáze musí nastat v rámci maximálního stáří od první referenční svíčky.
 Referenční okno může zahrnout dobu předchozího obchodu; jinak se po uzavření
-obchodu začne měřit znovu. Při stejné referenční extrémní svíčce se signál
-neopakuje. Výstupy jsou Take Profit a trailing SL, bez pevného SL.
+obchodu začne měřit znovu. Výstupy jsou Take Profit a trailing SL, bez pevného SL.
 
 Před odesláním skutečného obchodního příkazu je stále nutné potvrdit přesná
 pravidla, včetně zpracování gapů, M1 svíček zasahujících více úrovní a
@@ -269,10 +272,19 @@ obchodních hodin.
 
 ### 9.1 Backtesting M1
 
-První implementovaná strategie „Pokračování v trendu“ sleduje oba směry:
-pohyb od minima v referenčním okně směrem nahoru otevírá BUY, pohyb od maxima
-dolů otevírá SELL. Vstupní práh je odhadovaný zisk v EUR při plánované marži,
-časové okno je v minutách a pozice se uzavírá přes TP nebo trailing SL v EUR
+Strategie „Pokračování v trendu“ sleduje oba směry: pohyb od minima v
+referenčním okně nahoru otevírá BUY, pohyb od maxima dolů otevírá SELL. Vstupní
+práh je odhadovaný zisk v EUR při plánované marži. Signál se vyhodnotí při první
+svíčce s dostupnou předchozí referencí, bez čekání na naplnění celého lookback
+okna.
+Strategie „Vstup po obratu“ nejprve čeká na růst od minima nebo pokles od maxima
+o parametr „První pohyb pro vstup (EUR)“. Poté zaznamenává příznivý extrém a
+otevře obchod proti prvnímu směru, jakmile Close následně ustoupí od tohoto
+extrému alespoň o „Druhý pohyb pro vstup (EUR)“. Při prvním pohybu dolů a návratu
+nahoru otevře BUY; při prvním pohybu nahoru a návratu dolů otevře SELL. Obě fáze
+musí nastat v rámci maximálního stáří od původní referenční svíčky. Prahy se
+převádějí na EUR při zadané marži a páce a při signalizaci se odečítá zadaný
+spread. Obě strategie sdílejí řízení výstupů Take Profit a trailing SL v EUR
 (hodnota 0 vypne daný výstup). Trailing SL je kladná vzdálenost od nejlepšího
 čistého P/L od okamžiku otevření pozice; výchozí maximum je P/L po započtení
 vstupního spreadu. Stop může uzavřít obchod i ve ztrátě, pokud pokles od maxima
@@ -283,11 +295,13 @@ marže zohledňuje i průběžný nerealizovaný P/L. SDK 1.4.4 přímo nevrací
 margin, proto UI označuje počáteční kapitál a výsledek se nesmí vydávat za přesný
 tickový výsledek. Otevřené pozice na konci historie se zahrnou poslední cenou
 (mark-to-market) a drawdown počítá i jejich průběžný P/L. Po startu historie i
-po resetu reference se signály povolí teprve po naplnění celého lookback okna.
+po resetu reference se signál vyhodnotí ihned po uzavření první svíčky, která má
+alespoň jednu předchozí referenční svíčku; algoritmus nečeká na celé lookback
+okno. BUY minimum a SELL maximum se udržují nezávisle v klouzavém okně.
 Obě počáteční reference se zakládají na Open první svíčky; reference pro signál
 používá pouze dokončené předchozí svíčky, aby High/Low aktuální svíčky nemohlo
 zpětně vytvořit signál. TP i trailing SL se vyhodnocují z M1 High/Low a výstupní cena odpovídá přesné ceně limitu. V každé svíčce se nejprve aktualizuje dosavadní nejlepší P/L z příznivého extrému, poté se ověří trailing SL proti nepříznivému extrému a nakonec TP; při zásahu obou limitů v jedné M1 svíčce má přednost SL. Toto konzervativní pravidlo řeší nejisté pořadí intrabar pohybů. Trailing SL je aktivní od vstupu: nejlepší P/L se inicializuje na P/L po započtení vstupního spreadu a reference ceny se posouvá při novém maximu. Obchod se uzavře, pokud pokles od nejlepšího P/L dosáhne kladně zadané vzdálenosti trailing SL; tím lze omezit ztrátu i před dosažením zisku. Výstup se provede za vypočtenou cenu stopu.
-Grid zobrazuje referenční cenu trailing stopu i nejvyšší průběžný zisk a ztrátu. Duplicitní výstupní hodnota v EUR je nahrazena jediným čistým výsledkem obchodu.
+Grid zobrazuje cenu i čas první vstupní reference, u strategie obratu také cenu a čas druhé reference (extrému před vstupem), čas maxima P/L použitého při uzavření na trailing SL, referenci trailing stopu a nejvyšší průběžný zisk a ztrátu. V grafu je první reference oranžová a druhá fialová; čas maxima trailing SL je v gridu modře zvýrazněn. Duplicitní výstupní hodnota v EUR je nahrazena jediným čistým výsledkem obchodu.
 Páka účtu se z API zobrazí samostatně. Účetní i dynamické páky cTraderu jsou
 v API vyjádřeny v setinách (např. hodnota 2500 znamená 25:1); obě se před
 porovnáním převádějí na běžný poměr. U instrumentu s dynamickým leverage
@@ -311,8 +325,9 @@ začínají stahovat od tohoto data; existující instrumenty se načítají pou
 a od nejnovějšího uloženého M1 bodu. Formulář backtestu ukládá parametry k
 konkrétnímu oblíbenému instrumentu a nabízí počet souběžných obchodů. Výchozí
 hodnota je jeden otevřený obchod. Typ strategie je uložen jako identifikátor
-strategie; aktuálně je podporováno pokračování v trendu a parametry jsou
-ukládány pod vlastním prefixem strategie. Hlavní i backtestové okno ukládají
+strategie; podporováno je pokračování v trendu a vstup po obratu. Parametry jsou
+ukládány odděleně pod prefixem příslušné strategie.
+Hlavní i backtestové okno ukládají
 pozici, velikost a příznak maximalizace. Backtest ukládá pozice všech splitterů
 a šířky obchodních/optimalizačních sloupců; hlavní okno ukládá šířky sloupců
 instrumentů, oblíbených, otevřených obchodů i historie. Před opakovanou simulací
@@ -327,8 +342,8 @@ Editační pole a popisky jsou zarovnány v tabulkovém layoutu. Graf používá
 data, umožňuje zoom kolečkem a vodorovný posun; při zoomu
 přesune mimo záběr vybraný obchod do středu a při překreslení používá
 vzorky podle rozlišení. Tažením levým tlačítkem lze v grafu změřit dva body;
-hint zobrazuje orientační BUY/SELL P/L v EUR a swap samostatně, se stejným
-kalkulátorem, marží vybraného obchodu, pákou a spreadem jako simulace. Sazby,
+hint zobrazí jedinou kladnou absolutní hodnotu hrubého pohybu v EUR, bez spreadu
+a swapu, pro marži vybraného obchodu a použitou páku. Sazby,
 typ výpočtu, čas/interval rolloveru, víkendové účtování a den trojitého swapu
 se načítají z metadat cTraderu. Obnovení instrumentů nepřepíše dříve uložené
 swapové hodnoty, pokud je API v aktuální odpovědi vynechá. Stav simulace vypíše

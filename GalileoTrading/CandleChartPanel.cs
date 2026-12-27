@@ -20,7 +20,6 @@ public sealed class CandleChartPanel : Panel
     private Point _measurementStart;
     private Point _measurementEnd;
     private decimal _measurementMarginEur;
-    private decimal _measurementSpreadPrice;
     private ReversalStrategyParameters? _measurementParameters;
 
     public CandleChartPanel()
@@ -54,7 +53,6 @@ public sealed class CandleChartPanel : Panel
     {
         _measurementParameters = parameters;
         _measurementMarginEur = marginEur;
-        _measurementSpreadPrice = parameters.SpreadPrice;
     }
 
     public void SetData(IReadOnlyList<CandleRow> candles, IReadOnlyList<BacktestTrade> trades)
@@ -204,6 +202,13 @@ public sealed class CandleChartPanel : Panel
             var selectedColor = _selectedTrade.ProfitEur >= 0m ? Color.DarkGreen : Color.DarkRed;
             DrawSelectedVertical(e.Graphics, plot, step, startIndex, _stride, FindCandleIndex(_selectedTrade.EntryTimeUtc, 0), sampledCount, selectedColor);
             DrawSelectedVertical(e.Graphics, plot, step, startIndex, _stride, FindCandleIndex(_selectedTrade.ExitTimeUtc, 0), sampledCount, selectedColor);
+            DrawEntryReference(e.Graphics, plot, step, startIndex, _stride, sampledCount,
+                FindCandleIndex(_selectedTrade.EntryReferenceTimeUtc, 0), _selectedTrade.EntryReferencePrice, min, range,
+                Color.DarkOrange);
+            if (_selectedTrade.ReversalReferenceTimeUtc.HasValue && _selectedTrade.ReversalReferencePrice.HasValue)
+                DrawEntryReference(e.Graphics, plot, step, startIndex, _stride, sampledCount,
+                    FindCandleIndex(_selectedTrade.ReversalReferenceTimeUtc.Value, 0),
+                    _selectedTrade.ReversalReferencePrice.GetValueOrDefault(), min, range, Color.MediumPurple);
         }
 
         if (!_mouseInside) return;
@@ -230,14 +235,10 @@ public sealed class CandleChartPanel : Panel
             var startCandle = _candles[Math.Min(_candles.Count - 1, _samples[startSample].Index)];
             int endSample = Math.Clamp((int)((end.X - plot.Left) / step), 0, sampledCount - 1);
             var endCandle = _candles[Math.Min(_candles.Count - 1, _samples[endSample].Index)];
-            var estimates = EstimateProfit(startPrice, endPrice, startCandle.TimeUtc, endCandle.TimeUtc);
-            decimal spreadEur = _measurementParameters is null ? 0m : TradeEconomicsCalculator.CalculateSpreadCostEur(
-                _measurementMarginEur, _measurementParameters.EffectiveLeverage, startPrice, _measurementSpreadPrice);
+            decimal? estimate = EstimateProfit(startPrice, endPrice);
             text = $"{startCandle.TimeUtc.ToLocalTime():dd.MM HH:mm} → {endCandle.TimeUtc.ToLocalTime():dd.MM HH:mm}\n" +
                    $"Cena: {startPrice:N2} → {endPrice:N2} ({endPrice - startPrice:+0.00;-0.00;0.00})\n" +
-                   $"Spread za obchod: {spreadEur:N2} EUR\n" +
-                   $"BUY: {FormatEstimate(estimates.Buy)} EUR (swap {FormatEstimate(estimates.BuySwap)}) | " +
-                   $"SELL: {FormatEstimate(estimates.Sell)} EUR (swap {FormatEstimate(estimates.SellSwap)})";
+                   $"Pohyb v EUR: {FormatEstimate(estimate)} EUR";
         }
         else
         {
@@ -262,31 +263,14 @@ public sealed class CandleChartPanel : Panel
     private static decimal PriceAtY(int y, Rectangle plot, decimal min, decimal range) =>
         min + range * (plot.Bottom - y) / plot.Height;
 
-    private (decimal? Buy, decimal? Sell, decimal BuySwap, decimal SellSwap) EstimateProfit(
-        decimal startPrice, decimal endPrice, DateTime startTimeUtc, DateTime endTimeUtc)
+    private decimal? EstimateProfit(decimal startPrice, decimal endPrice)
     {
         if (_measurementParameters is null || startPrice <= 0m || endPrice <= 0m)
-            return (null, null, 0m, 0m);
+            return null;
 
-        decimal halfSpread = _measurementSpreadPrice / 2m;
-        decimal buyEntry = startPrice + halfSpread;
-        decimal buyExit = endPrice - halfSpread;
-        decimal sellEntry = startPrice - halfSpread;
-        decimal sellExit = endPrice + halfSpread;
-        if (buyEntry <= 0m || buyExit <= 0m || sellEntry <= 0m || sellExit <= 0m)
-            return (null, null, 0m, 0m);
-
-        decimal buyPriceProfit = TradeEconomicsCalculator.CalculatePriceProfit(
-            "BUY", _measurementMarginEur, _measurementParameters.EffectiveLeverage, startPrice, buyEntry, buyExit);
-        decimal sellPriceProfit = TradeEconomicsCalculator.CalculatePriceProfit(
-            "SELL", _measurementMarginEur, _measurementParameters.EffectiveLeverage, startPrice, sellEntry, sellExit);
-        DateTime swapFromUtc = startTimeUtc <= endTimeUtc ? startTimeUtc : endTimeUtc;
-        DateTime swapToUtc = startTimeUtc <= endTimeUtc ? endTimeUtc : startTimeUtc;
-        decimal buySwap = TradeEconomicsCalculator.CalculateSwapEur(
-            _measurementParameters, "BUY", _measurementMarginEur, startPrice, swapFromUtc, swapToUtc);
-        decimal sellSwap = TradeEconomicsCalculator.CalculateSwapEur(
-            _measurementParameters, "SELL", _measurementMarginEur, startPrice, swapFromUtc, swapToUtc);
-        return (buyPriceProfit + buySwap, sellPriceProfit + sellSwap, buySwap, sellSwap);
+        decimal grossProfit = TradeEconomicsCalculator.CalculatePriceProfit(
+            "BUY", _measurementMarginEur, _measurementParameters.EffectiveLeverage, startPrice, startPrice, endPrice);
+        return Math.Abs(grossProfit);
     }
 
     private static string FormatEstimate(decimal? estimate) => estimate.HasValue ? estimate.Value.ToString("N2") : "—";
@@ -378,14 +362,24 @@ public sealed class CandleChartPanel : Panel
         if (_selectedTrade is null || _candles.Count == 0) return;
         int entryIndex = FindCandleIndex(_selectedTrade.EntryTimeUtc, 0);
         int exitIndex = FindCandleIndex(_selectedTrade.ExitTimeUtc, 0);
-        if (entryIndex < 0 || exitIndex < 0) return;
-        int endIndex = _windowStart + _windowCount;
-        if (entryIndex >= _windowStart && exitIndex < endIndex) return;
+        int referenceIndex = FindCandleIndex(_selectedTrade.EntryReferenceTimeUtc, 0);
+        int reversalReferenceIndex = _selectedTrade.ReversalReferenceTimeUtc.HasValue
+            ? FindCandleIndex(_selectedTrade.ReversalReferenceTimeUtc.Value, 0) : -1;
+        if (entryIndex < 0 || exitIndex < 0 || referenceIndex < 0) return;
+        int visibleEnd = _windowStart + _windowCount;
+        int requiredStart = Math.Min(entryIndex, referenceIndex);
+        int requiredEnd = Math.Max(entryIndex, exitIndex);
+        if (reversalReferenceIndex >= 0)
+        {
+            requiredStart = Math.Min(requiredStart, reversalReferenceIndex);
+            requiredEnd = Math.Max(requiredEnd, reversalReferenceIndex);
+        }
+        if (requiredStart >= _windowStart && requiredEnd < visibleEnd) return;
 
-        int tradeLength = exitIndex - entryIndex + 1;
+        int tradeLength = requiredEnd - requiredStart + 1;
         int desiredStart = tradeLength > _windowCount
-            ? entryIndex
-            : entryIndex + tradeLength / 2 - _windowCount / 2;
+            ? requiredStart
+            : requiredStart + tradeLength / 2 - _windowCount / 2;
         _windowStart = Math.Clamp(desiredStart, 0, Math.Max(0, _candles.Count - _windowCount));
     }
 
@@ -396,6 +390,20 @@ public sealed class CandleChartPanel : Panel
         float x = plot.Left + step * (sampled + 0.5f);
         using var pen = new Pen(color, 2f);
         graphics.DrawLine(pen, x, plot.Top, x, plot.Bottom);
+    }
+
+    private static void DrawEntryReference(
+        Graphics graphics, Rectangle plot, float step, int startIndex, int stride, int sampledCount,
+        int dataIndex, decimal referencePrice, decimal min, decimal range, Color color)
+    {
+        if (dataIndex < startIndex || dataIndex >= startIndex + sampledCount * stride) return;
+        int sampled = Math.Clamp((dataIndex - startIndex) / stride, 0, sampledCount - 1);
+        float x = plot.Left + step * (sampled + 0.5f);
+        float y = plot.Bottom - (float)((referencePrice - min) / range * plot.Height);
+        using var pen = new Pen(color, 2f) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash };
+        using var brush = new SolidBrush(color);
+        graphics.DrawLine(pen, x, plot.Top, x, plot.Bottom);
+        graphics.FillEllipse(brush, x - 4f, y - 4f, 8f, 8f);
     }
 
     private readonly record struct ChartSample(int Index, decimal Low, decimal High, decimal Close);
