@@ -98,14 +98,28 @@ public sealed class ReversalBacktester
                 decimal adversePnl = TradeEconomicsCalculator.CalculatePriceProfit(
                     trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, adverseExitPrice)
                     + trade.AccruedSwapEur;
-                trade.MaximumLossEur = Math.Max(trade.MaximumLossEur, Math.Max(0m, -Math.Min(adversePnl, pnl)));
                 trade.CurrentProfit = pnl;
 
                 string? reason = null;
                 decimal exitMarketPrice = close;
                 decimal exitPrice = closeExitPrice;
                 decimal exitPnl = pnl;
-                if (parameters.TakeProfitEur > 0m && favorablePnl >= parameters.TakeProfitEur)
+
+                if (parameters.TrailingStopEur > 0m && trade.PeakProfit > 0m &&
+                    trade.PeakProfit - adversePnl >= parameters.TrailingStopEur)
+                {
+                    reason = "Trailing SL";
+                    decimal stopProfitExcludingSwap = trade.PeakProfit - parameters.TrailingStopEur - trade.AccruedSwapEur;
+                    if (stopProfitExcludingSwap < -trade.AccruedSwapEur)
+                        stopProfitExcludingSwap = -trade.AccruedSwapEur;
+                    exitMarketPrice = GetMarketPriceAtProfit(trade, stopProfitExcludingSwap, parameters.SpreadPrice);
+                    exitPrice = GetExecutionPrice(exitMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
+                    exitPnl = TradeEconomicsCalculator.CalculatePriceProfit(
+                        trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, exitPrice)
+                        + trade.AccruedSwapEur;
+                    trade.MaximumLossEur = Math.Max(trade.MaximumLossEur, Math.Max(0m, -exitPnl));
+                }
+                else if (parameters.TakeProfitEur > 0m && favorablePnl >= parameters.TakeProfitEur)
                 {
                     reason = "TP";
                     decimal tpPriceProfit = parameters.TakeProfitEur - trade.AccruedSwapEur;
@@ -116,17 +130,9 @@ public sealed class ReversalBacktester
                         trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, exitPrice)
                         + trade.AccruedSwapEur;
                 }
-                else if (parameters.TrailingStopEur > 0m && trade.PeakProfit > 0m &&
-                         trade.PeakProfit - adversePnl >= parameters.TrailingStopEur)
-                {
-                    reason = "Trailing SL";
-                    decimal stopProfitExcludingSwap = trade.PeakProfit - parameters.TrailingStopEur - trade.AccruedSwapEur;
-                    exitMarketPrice = GetMarketPriceAtProfit(trade, stopProfitExcludingSwap, parameters.SpreadPrice);
-                    exitPrice = GetExecutionPrice(exitMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
-                    exitPnl = TradeEconomicsCalculator.CalculatePriceProfit(
-                        trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, exitPrice)
-                        + trade.AccruedSwapEur;
-                }
+
+                if (reason is null)
+                    trade.MaximumLossEur = Math.Max(trade.MaximumLossEur, Math.Max(0m, -Math.Min(adversePnl, pnl)));
                 if (reason is null) continue;
 
                 equity += exitPnl;
@@ -361,7 +367,9 @@ public sealed class ReversalBacktester
         decimal exitExecutionPrice = trade.EntryPrice +
             targetPriceProfitEur * trade.EntryMidPrice / (notionalEur * direction);
         decimal halfSpread = spreadPrice / 2m;
-        decimal marketPrice = trade.Side == "BUY" ? exitExecutionPrice + halfSpread : exitExecutionPrice + halfSpread;
+        decimal marketPrice = trade.Side == "BUY"
+            ? exitExecutionPrice + halfSpread
+            : exitExecutionPrice - halfSpread;
         if (marketPrice <= 0m)
             throw new InvalidOperationException("Vypočtená cena trailing stopu není kladná.");
         return marketPrice;

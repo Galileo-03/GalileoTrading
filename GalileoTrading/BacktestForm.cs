@@ -137,6 +137,7 @@ public partial class BacktestForm : Form
             if (optimize)
             {
                 var optimized = backtester.Optimize(candles, _freeMarginEur, parameters, (int)nudCombinationCount.Value);
+                SaveGridWidths(gridOptimization, "OptimizationColumnWidthsV2");
                 gridOptimization.DataSource = new BindingList<OptimizationRow>(optimized.Select(r => new OptimizationRow
                 {
                     MarginPerTradeEur = r.Parameters.MarginPerTradeEur,
@@ -202,6 +203,7 @@ public partial class BacktestForm : Form
             $"Obchody otevřené na konci historie jsou oceněny poslední cenou (mark-to-market).\n" +
             $"Konečný kapitál včetně mark-to-market: {result.FinalFreeMarginEur:N2} EUR";
 
+        SaveGridWidths(gridTrades, "BacktestTradeColumnWidthsV2");
         gridTrades.AutoGenerateColumns = true;
         gridTrades.DataSource = new BindingList<BacktestTrade>(result.Trades.ToList());
         ConfigureTradeColumns();
@@ -374,8 +376,10 @@ public partial class BacktestForm : Form
         _mainSplit.SplitterMoved += (_, _) => SaveSplitterSettings();
         _bottomSplit.SplitterMoved += (_, _) => SaveSplitterSettings();
         _rightSplit.SplitterMoved += (_, _) => SaveSplitterSettings();
+        _mainSplit.SizeChanged += (_, _) => ApplySplitterRatio(_mainSplit, _mainSplitRatio);
         _bottomSplit.SizeChanged += (_, _) => ApplySplitterRatio(_bottomSplit, _tradeSplitRatio);
         _rightSplit.SizeChanged += (_, _) => ApplySplitterRatio(_rightSplit, _chartSplitRatio);
+        ResizeEnd += (_, _) => RestoreSplitters();
     }
 
     private void RestoreSplitters()
@@ -565,13 +569,18 @@ public partial class BacktestForm : Form
         SetTradeColumn(nameof(BacktestTrade.GivebackEur), "Giveback (EUR)");
         SetTradeColumn(nameof(BacktestTrade.ExitChangePercent), "Exit change (%)");
 
-        SetTradeColumn(nameof(BacktestTrade.EntryReferencePrice), "Reference Entry move").DisplayIndex =
-            SetTradeColumn(nameof(BacktestTrade.EntryEur), "Entry move (EUR)").DisplayIndex;
-        SetTradeColumn(nameof(BacktestTrade.SpreadEur), "Spread (EUR)").DisplayIndex =
-            SetTradeColumn(nameof(BacktestTrade.SwapEur), "Swap (EUR)").DisplayIndex + 1;
         foreach (string frozenColumn in new[] { "TradeNumber", "EntryTimeUtc", "ExitTimeUtc", "Side" })
-            (gridTrades.Columns[frozenColumn]
-                ?? throw new InvalidOperationException($"V tabulce obchodů chybí sloupec '{frozenColumn}'.")).Frozen = true;
+        {
+            var column = gridTrades.Columns[frozenColumn]
+                ?? throw new InvalidOperationException($"V tabulce obchodů chybí sloupec '{frozenColumn}'.");
+            column.Frozen = true;
+        }
+        gridTrades.Columns["TradeNumber"]!.DisplayIndex = 0;
+        gridTrades.Columns["EntryTimeUtc"]!.DisplayIndex = 1;
+        gridTrades.Columns["ExitTimeUtc"]!.DisplayIndex = 2;
+        gridTrades.Columns["Side"]!.DisplayIndex = 3;
+        gridTrades.Columns[nameof(BacktestTrade.EntryReferencePrice)].DisplayIndex = 4;
+        gridTrades.Columns[nameof(BacktestTrade.EntryEur)].DisplayIndex = 5;
     }
 
     private DataGridViewColumn SetTradeColumn(string name, string headerText)

@@ -283,7 +283,7 @@ tickový výsledek. Otevřené pozice na konci historie se zahrnou poslední cen
 po resetu reference se signály povolí teprve po naplnění celého lookback okna.
 Obě počáteční reference se zakládají na Open první svíčky; reference pro signál
 používá pouze dokončené předchozí svíčky, aby High/Low aktuální svíčky nemohlo
-zpětně vytvořit signál. TP i trailing SL se při splnění příznivého/nepříznivého intrabar extrému vyhodnocují přímo z M1 High/Low; výstupní cena odpovídá dosaženému TP nebo vypočtenému stopu. Reference trailing SL se nastaví na cenu vstupní svíčky, a pak sleduje příznivý High/Low M1. Trailing SL sleduje příznivý High/Low M1 a kontroluje
+zpětně vytvořit signál. TP i trailing SL se při splnění příznivého/nepříznivého intrabar extrému vyhodnocují přímo z M1 High/Low; výstupní cena odpovídá přesné ceně dosaženého TP nebo vypočtenému stopu. Pokud stejná svíčka obsahuje extrém TP i větší adverse pohyb, má přednost trailing SL, protože M1 neumožňuje bezpečně poznat pořadí uvnitř svíčky. Reference trailing SL se nastaví na cenu vstupní svíčky, a pak sleduje příznivý High/Low M1. Trailing SL sleduje příznivý High/Low M1 a kontroluje
 nepříznivý extrém stejné svíčky; při obou dotycích se kvůli neznámému pořadí
 předpokládá nejprve příznivý a potom nepříznivý pohyb a výstup za cenu stopu.
 Grid zobrazuje referenční cenu trailing stopu i nejvyšší průběžný zisk a ztrátu. Duplicitní výstupní hodnota v EUR je nahrazena jediným čistým výsledkem obchodu.
@@ -314,7 +314,9 @@ strategie; aktuálně je podporováno pokračování v trendu a parametry jsou
 ukládány pod vlastním prefixem strategie. Hlavní i backtestové okno ukládají
 pozici, velikost a příznak maximalizace. Backtest ukládá pozice všech splitterů
 a šířky obchodních/optimalizačních sloupců; hlavní okno ukládá šířky sloupců
-instrumentů, oblíbených, otevřených obchodů i historie. Splittery a oba
+instrumentů, oblíbených, otevřených obchodů i historie. Před opakovanou simulací
+se uloží aktuální šířky obchodního/optimalizačního gridu, takže jejich uživatelské
+změny po otevření formuláře nejsou výpočtem simulace přepsány. Splittery a oba
 výsledkové gridy jsou deklarovány přímo ve WinForms Designeru. Parametry jsou
 ve scrollovatelné oblasti horního panelu vodorovného splitteru. Akční tlačítka
 jsou v pevné spodní liště horní oblasti a stav s výsledkovým souhrnem v
