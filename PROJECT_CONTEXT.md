@@ -272,8 +272,11 @@ obchodních hodin.
 První implementovaná strategie „Pokračování v trendu“ sleduje oba směry:
 pohyb od minima v referenčním okně směrem nahoru otevírá BUY, pohyb od maxima
 dolů otevírá SELL. Vstupní práh je odhadovaný zisk v EUR při plánované marži,
-časové okno je v minutách a pevný SL není použit; pozice se uzavírá přes TP
-nebo trailing SL v EUR (hodnota 0 vypne daný výstup).
+časové okno je v minutách a pozice se uzavírá přes TP nebo trailing SL v EUR
+(hodnota 0 vypne daný výstup). Trailing SL je kladná vzdálenost od nejlepšího
+čistého P/L od okamžiku otevření pozice; výchozí maximum je P/L po započtení
+vstupního spreadu. Stop může uzavřít obchod i ve ztrátě, pokud pokles od maxima
+dosáhne zadané vzdálenosti.
 Marže se zadává jako pevná částka EUR na obchod; starší procentní konfigurace
 se migruje podle počátečního kapitálu. Aktivní pozice rezervují marži a dostupná
 marže zohledňuje i průběžný nerealizovaný P/L. SDK 1.4.4 přímo nevrací free
@@ -283,7 +286,7 @@ tickový výsledek. Otevřené pozice na konci historie se zahrnou poslední cen
 po resetu reference se signály povolí teprve po naplnění celého lookback okna.
 Obě počáteční reference se zakládají na Open první svíčky; reference pro signál
 používá pouze dokončené předchozí svíčky, aby High/Low aktuální svíčky nemohlo
-zpětně vytvořit signál. TP i trailing SL se vyhodnocují z M1 High/Low a výstupní cena odpovídá přesné ceně limitu. Kvůli neznámému pořadí intrabar pohybů se nejprve ověří trailing stop aktivovaný před začátkem svíčky podle dosavadního maxima; potom TP a až při pokračování pozice se aktualizuje nové maximum. Trailing stop se aktivuje až když dosavadní čistý zisk dosáhne velikosti jeho trailing vzdálenosti; tím se zabrání chování jako nepovolený pevný SL před ziskem. Proto může nejvyšší průběžná ztráta před aktivací trailing stopu překročit jeho trailing vzdálenost. Reference trailing SL se nastaví na cenu vstupní svíčky a poté sleduje příznivý High/Low M1; po aktivaci se nepříznivý extrém následujících svíček porovnává s již známým maximem a případné uzavření se provede za vypočtenou cenu stopu.
+zpětně vytvořit signál. TP i trailing SL se vyhodnocují z M1 High/Low a výstupní cena odpovídá přesné ceně limitu. V každé svíčce se nejprve aktualizuje dosavadní nejlepší P/L z příznivého extrému, poté se ověří trailing SL proti nepříznivému extrému a nakonec TP; při zásahu obou limitů v jedné M1 svíčce má přednost SL. Toto konzervativní pravidlo řeší nejisté pořadí intrabar pohybů. Trailing SL je aktivní od vstupu: nejlepší P/L se inicializuje na P/L po započtení vstupního spreadu a reference ceny se posouvá při novém maximu. Obchod se uzavře, pokud pokles od nejlepšího P/L dosáhne kladně zadané vzdálenosti trailing SL; tím lze omezit ztrátu i před dosažením zisku. Výstup se provede za vypočtenou cenu stopu.
 Grid zobrazuje referenční cenu trailing stopu i nejvyšší průběžný zisk a ztrátu. Duplicitní výstupní hodnota v EUR je nahrazena jediným čistým výsledkem obchodu.
 Páka účtu se z API zobrazí samostatně. Účetní i dynamické páky cTraderu jsou
 v API vyjádřeny v setinách (např. hodnota 2500 znamená 25:1); obě se před

@@ -382,7 +382,7 @@ partial class BacktestForm
         lblTrailingStop.Name = "lblTrailingStop";
         lblTrailingStop.Size = new Size(304, 30);
         lblTrailingStop.TabIndex = 9;
-        lblTrailingStop.Text = "Trailing SL EUR (0 = vypnuto)";
+        lblTrailingStop.Text = "Trailing SL EUR (kladná vzdálenost; 0 = vypnuto)";
         lblTrailingStop.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // lblConcurrentTrades
