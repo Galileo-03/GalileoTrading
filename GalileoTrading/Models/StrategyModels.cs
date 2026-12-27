@@ -38,7 +38,6 @@ public sealed class BacktestTrade
     public decimal EntryMarketPrice { get; set; }
     public decimal ExitMarketPrice { get; set; }
     public decimal EntryEur { get; set; }
-    public decimal ExitEur { get; set; }
     public decimal SpreadPrice { get; set; }
     public decimal SpreadPips { get; set; }
     public decimal SpreadEur { get; set; }

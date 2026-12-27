@@ -32,6 +32,11 @@ public partial class MainForm : Form
         ConfigureGrid(gridInstruments);
         ConfigureGrid(gridFavorites);
         ConfigureGrid(gridPositions);
+        RestoreMainWindowSettings();
+        ApplyGridWidths(gridCandles, "gridCandles");
+        ApplyGridWidths(gridInstruments, "gridInstruments");
+        ApplyGridWidths(gridFavorites, "gridFavorites");
+        ApplyGridWidths(gridPositions, "gridPositions");
         SetConnected(false);
         Load += MainForm_Load;
     }
@@ -82,6 +87,7 @@ public partial class MainForm : Form
     {
         try
         {
+            SaveMainWindowSettings();
             SaveConfig();
         }
         catch (Exception ex)
@@ -151,6 +157,10 @@ public partial class MainForm : Form
             saved.Digits = instrument.Digits;
             saved.PipPosition = instrument.PipPosition;
             saved.LotSizeUnits = instrument.LotSizeUnits;
+            if (!string.IsNullOrWhiteSpace(instrument.Name) && !string.Equals(instrument.Name, instrument.Code, StringComparison.OrdinalIgnoreCase))
+                saved.Name = instrument.Name;
+            else if (!string.IsNullOrWhiteSpace(instrument.Description) && !string.Equals(instrument.Description, instrument.Code, StringComparison.OrdinalIgnoreCase))
+                saved.Name = instrument.Description;
             if (instrument.SwapLong.HasValue) saved.SwapLong = instrument.SwapLong;
             if (instrument.SwapShort.HasValue) saved.SwapShort = instrument.SwapShort;
             if (!string.IsNullOrWhiteSpace(instrument.SwapCalculationType)) saved.SwapCalculationType = instrument.SwapCalculationType;
@@ -226,6 +236,10 @@ public partial class MainForm : Form
             existing.Digits = item.Digits;
             existing.PipPosition = item.PipPosition;
             existing.LotSizeUnits = item.LotSizeUnits;
+            if (!string.IsNullOrWhiteSpace(item.Name) && !string.Equals(item.Name, item.Code, StringComparison.OrdinalIgnoreCase))
+                existing.Name = item.Name;
+            else if (!string.IsNullOrWhiteSpace(item.Description) && !string.Equals(item.Description, item.Code, StringComparison.OrdinalIgnoreCase))
+                existing.Name = item.Description;
             if (item.SwapLong.HasValue) existing.SwapLong = item.SwapLong;
             if (item.SwapShort.HasValue) existing.SwapShort = item.SwapShort;
             if (!string.IsNullOrWhiteSpace(item.SwapCalculationType)) existing.SwapCalculationType = item.SwapCalculationType;
@@ -418,6 +432,11 @@ public partial class MainForm : Form
         _config.RedirectUri = txtRedirectUri.Text.Trim();
         _config.HistoryFromUtc = dtpHistoryFrom.Value.ToUniversalTime();
         _config.GlobalAutoTradingEnabled = chkGlobalAutoTrading.Checked;
+        SaveMainWindowSettings();
+        SaveGridWidths(gridCandles, "gridCandles");
+        SaveGridWidths(gridInstruments, "gridInstruments");
+        SaveGridWidths(gridFavorites, "gridFavorites");
+        SaveGridWidths(gridPositions, "gridPositions");
         if (gridInstruments.DataSource is BindingList<InstrumentConfig> rows)
             _config.Instruments = rows.ToList();
         _configStore.Save(_config);
@@ -427,6 +446,53 @@ public partial class MainForm : Form
     {
         try { return ConfigStore.Unprotect(value); }
         catch { return ""; }
+    }
+
+    private void SaveMainWindowSettings()
+    {
+        var normalBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        _config.MainWindowWidth = normalBounds.Width;
+        _config.MainWindowHeight = normalBounds.Height;
+        _config.MainWindowLeft = normalBounds.Left;
+        _config.MainWindowTop = normalBounds.Top;
+        _config.MainWindowMaximized = WindowState == FormWindowState.Maximized;
+    }
+
+    private void RestoreMainWindowSettings()
+    {
+        if (_config.MainWindowWidth >= MinimumSize.Width)
+            Width = _config.MainWindowWidth;
+        if (_config.MainWindowHeight >= MinimumSize.Height)
+            Height = _config.MainWindowHeight;
+        if (_config.MainWindowLeft != 0 || _config.MainWindowTop != 0)
+        {
+            StartPosition = FormStartPosition.Manual;
+            Location = new Point(_config.MainWindowLeft, _config.MainWindowTop);
+        }
+        if (_config.MainWindowMaximized)
+            Shown += (_, _) => WindowState = FormWindowState.Maximized;
+    }
+
+    private void SaveGridWidths(DataGridView grid, string key)
+    {
+        if (grid.Columns.Count == 0) return;
+        _config.GridColumnWidths[key] = string.Join(";", grid.Columns.Cast<DataGridViewColumn>()
+            .Select(column => $"{column.Name}={column.Width}"));
+    }
+
+    private void ApplyGridWidths(DataGridView grid, string key)
+    {
+        if (!_config.GridColumnWidths.TryGetValue(key, out var serialized) || string.IsNullOrWhiteSpace(serialized)) return;
+        var widths = serialized.Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => part.Split('=', 2))
+            .Where(part => part.Length == 2)
+            .ToDictionary(part => part[0], part => part[1], StringComparer.Ordinal);
+        foreach (DataGridViewColumn column in grid.Columns)
+        {
+            if (widths.TryGetValue(column.Name, out var widthText) &&
+                int.TryParse(widthText, out var width) && width >= column.MinimumWidth)
+                column.Width = width;
+        }
     }
 
     private static void ConfigureGrid(DataGridView grid)

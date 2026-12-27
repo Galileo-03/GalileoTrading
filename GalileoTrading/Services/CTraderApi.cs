@@ -113,7 +113,9 @@ public sealed class CTraderApi : IDisposable
                 {
                     Id = symbol.SymbolId,
                     Code = symbol.SymbolName,
-                    Name = symbol.SymbolName,
+                    Name = !string.IsNullOrWhiteSpace(symbol.Description) && !string.Equals(symbol.Description, symbol.SymbolName, StringComparison.OrdinalIgnoreCase)
+                        ? symbol.Description
+                        : symbol.SymbolName,
                     Description = symbol.Description,
                     Digits = metadata?.Digits ?? 0,
                     PipPosition = metadata?.HasPipPosition == true ? metadata.PipPosition : null,

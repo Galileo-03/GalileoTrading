@@ -283,10 +283,10 @@ tickový výsledek. Otevřené pozice na konci historie se zahrnou poslední cen
 po resetu reference se signály povolí teprve po naplnění celého lookback okna.
 Obě počáteční reference se zakládají na Open první svíčky; reference pro signál
 používá pouze dokončené předchozí svíčky, aby High/Low aktuální svíčky nemohlo
-zpětně vytvořit signál. Trailing SL sleduje příznivý High/Low M1 a kontroluje
+zpětně vytvořit signál. TP i trailing SL se při splnění příznivého/nepříznivého intrabar extrému vyhodnocují přímo z M1 High/Low; výstupní cena odpovídá dosaženému TP nebo vypočtenému stopu. Reference trailing SL se nastaví na cenu vstupní svíčky, a pak sleduje příznivý High/Low M1. Trailing SL sleduje příznivý High/Low M1 a kontroluje
 nepříznivý extrém stejné svíčky; při obou dotycích se kvůli neznámému pořadí
 předpokládá nejprve příznivý a potom nepříznivý pohyb a výstup za cenu stopu.
-Grid zobrazuje referenční cenu trailing stopu i nejvyšší průběžný zisk a ztrátu.
+Grid zobrazuje referenční cenu trailing stopu i nejvyšší průběžný zisk a ztrátu. Duplicitní výstupní hodnota v EUR je nahrazena jediným čistým výsledkem obchodu.
 Páka účtu se z API zobrazí samostatně. Účetní i dynamické páky cTraderu jsou
 v API vyjádřeny v setinách (např. hodnota 2500 znamená 25:1); obě se před
 porovnáním převádějí na běžný poměr. U instrumentu s dynamickým leverage
@@ -311,8 +311,10 @@ a od nejnovějšího uloženého M1 bodu. Formulář backtestu ukládá parametr
 konkrétnímu oblíbenému instrumentu a nabízí počet souběžných obchodů. Výchozí
 hodnota je jeden otevřený obchod. Typ strategie je uložen jako identifikátor
 strategie; aktuálně je podporováno pokračování v trendu a parametry jsou
-ukládány pod vlastním prefixem strategie. Formulář ukládá také velikost a
-maximalizaci okna, pozice splitterů a šířky sloupců. Splittery a oba
+ukládány pod vlastním prefixem strategie. Hlavní i backtestové okno ukládají
+pozici, velikost a příznak maximalizace. Backtest ukládá pozice všech splitterů
+a šířky obchodních/optimalizačních sloupců; hlavní okno ukládá šířky sloupců
+instrumentů, oblíbených, otevřených obchodů i historie. Splittery a oba
 výsledkové gridy jsou deklarovány přímo ve WinForms Designeru. Parametry jsou
 ve scrollovatelné oblasti horního panelu vodorovného splitteru. Akční tlačítka
 jsou v pevné spodní liště horní oblasti a stav s výsledkovým souhrnem v

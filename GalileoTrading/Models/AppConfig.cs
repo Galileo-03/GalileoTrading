@@ -8,6 +8,12 @@ public sealed class AppConfig
     public string ProtectedRefreshToken { get; set; } = "";
     public bool GlobalAutoTradingEnabled { get; set; }
     public DateTime HistoryFromUtc { get; set; } = DateTime.UtcNow.AddYears(-1);
+    public int MainWindowWidth { get; set; }
+    public int MainWindowHeight { get; set; }
+    public int MainWindowLeft { get; set; }
+    public int MainWindowTop { get; set; }
+    public bool MainWindowMaximized { get; set; }
+    public Dictionary<string, string> GridColumnWidths { get; set; } = new();
     public List<InstrumentConfig> Instruments { get; set; } = new();
 }
 

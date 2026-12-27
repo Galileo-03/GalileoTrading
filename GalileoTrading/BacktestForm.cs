@@ -56,7 +56,22 @@ public partial class BacktestForm : Form
                 bool.TryParse(maximized, out var shouldMaximize) && shouldMaximize)
                 WindowState = FormWindowState.Maximized;
 
-            BeginInvoke((Action)RestoreSplitters);
+            BeginInvoke((Action)(() =>
+            {
+                RestoreSplitters();
+                BeginInvoke((Action)(() =>
+                {
+                    RestoreSplitters();
+                    System.Windows.Forms.Timer restoreTimer = new() { Interval = 100 };
+                    restoreTimer.Tick += (_, _) =>
+                    {
+                        restoreTimer.Stop();
+                        restoreTimer.Dispose();
+                        RestoreSplitters();
+                    };
+                    restoreTimer.Start();
+                }));
+            }));
         };
     }
 
@@ -193,7 +208,7 @@ public partial class BacktestForm : Form
         gridTrades.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         gridTrades.SelectionChanged -= gridTrades_SelectionChanged;
         gridTrades.SelectionChanged += gridTrades_SelectionChanged;
-        ApplyGridFormatting(gridTrades, ["EntryEur", "ExitEur", "SpreadEur", "MarginEur", "PositionNotionalEur", "ProfitEur", "SwapEur", "GivebackEur", "MaximumProfitEur", "MaximumLossEur"], "BacktestTradeColumnWidthsV2");
+        ApplyGridFormatting(gridTrades, ["EntryEur", "SpreadEur", "MarginEur", "PositionNotionalEur", "ProfitEur", "SwapEur", "GivebackEur", "MaximumProfitEur", "MaximumLossEur"], "BacktestTradeColumnWidthsV2");
         _chart?.SetData(_candles, result.Trades);
         if (gridTrades.CurrentRow?.DataBoundItem is BacktestTrade selectedTrade)
             _chart?.HighlightTrade(selectedTrade);
@@ -529,7 +544,6 @@ public partial class BacktestForm : Form
     private void ConfigureTradeColumns()
     {
         SetTradeColumn(nameof(BacktestTrade.EntryEur), "Entry move (EUR)");
-        SetTradeColumn(nameof(BacktestTrade.ExitEur), "Exit (EUR)");
         SetTradeColumn(nameof(BacktestTrade.SpreadPips), "Spread (pips)").Visible = false;
         SetTradeColumn(nameof(BacktestTrade.SpreadEur), "Spread (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.SpreadPrice), "Spread (cena)").Visible = false;

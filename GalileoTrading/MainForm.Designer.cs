@@ -408,9 +408,7 @@ partial class MainForm
         gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteName", HeaderText = "Název", DataPropertyName = "Name", ReadOnly = true, Width = 120 });
         gridFavorites.Columns.Add(new DataGridViewCheckBoxColumn { Name = "FavoriteWatch", HeaderText = "Sledovat", DataPropertyName = "Watch", Width = 70 });
         gridFavorites.Columns.Add(new DataGridViewCheckBoxColumn { Name = "FavoriteAuto", HeaderText = "Auto", DataPropertyName = "AutoTrading", Width = 60 });
-        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteMargin", HeaderText = "Marže EUR", DataPropertyName = "MarginEur", Width = 80 });
-        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteSl", HeaderText = "SL EUR", DataPropertyName = "StopLossEur", Width = 65 });
-        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteTp", HeaderText = "TP EUR", DataPropertyName = "TakeProfitEur", Width = 65 });
+
         gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteStrategy", HeaderText = "Strategie", DataPropertyName = "StrategyName", ReadOnly = true, Width = 105 });
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "StrategyAction", HeaderText = "Nastavení", Text = "Strategie", UseColumnTextForButtonValue = true, Width = 85 });
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "BacktestAction", HeaderText = "Simulace", Text = "Simulovat", UseColumnTextForButtonValue = true, Width = 85 });

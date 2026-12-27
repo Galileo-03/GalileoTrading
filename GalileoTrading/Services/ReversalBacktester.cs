@@ -105,9 +105,16 @@ public sealed class ReversalBacktester
                 decimal exitMarketPrice = close;
                 decimal exitPrice = closeExitPrice;
                 decimal exitPnl = pnl;
-                if (parameters.TakeProfitEur > 0m && pnl >= parameters.TakeProfitEur)
+                if (parameters.TakeProfitEur > 0m && favorablePnl >= parameters.TakeProfitEur)
                 {
                     reason = "TP";
+                    decimal tpPriceProfit = parameters.TakeProfitEur - trade.AccruedSwapEur;
+                    if (tpPriceProfit < 0m) tpPriceProfit = 0m;
+                    exitMarketPrice = GetMarketPriceAtProfit(trade, tpPriceProfit, parameters.SpreadPrice);
+                    exitPrice = GetExecutionPrice(exitMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
+                    exitPnl = TradeEconomicsCalculator.CalculatePriceProfit(
+                        trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, exitPrice)
+                        + trade.AccruedSwapEur;
                 }
                 else if (parameters.TrailingStopEur > 0m && trade.PeakProfit > 0m &&
                          trade.PeakProfit - adversePnl >= parameters.TrailingStopEur)
@@ -137,7 +144,6 @@ public sealed class ReversalBacktester
                     EntryMarketPrice = trade.EntryMidPrice,
                     ExitMarketPrice = exitMarketPrice,
                     EntryEur = trade.EntryEur,
-                    ExitEur = exitPnl,
                     SpreadPrice = parameters.SpreadPrice,
                     SpreadPips = parameters.SpreadPips,
                     SpreadEur = TradeEconomicsCalculator.CalculateSpreadCostEur(
@@ -251,6 +257,8 @@ public sealed class ReversalBacktester
                 MarginEur = margin,
                 EffectiveLeverage = parameters.EffectiveLeverage,
                 CurrentProfit = initialProfit,
+                PeakProfit = 0m,
+                MaximumProfitEur = 0m,
                 MaximumLossEur = Math.Max(0m, -initialProfit),
                 TrailingReferencePrice = close
             });
@@ -278,7 +286,6 @@ public sealed class ReversalBacktester
                 EntryMarketPrice = trade.EntryMidPrice,
                 ExitMarketPrice = lastCandle.Close,
                 EntryEur = trade.EntryEur,
-                ExitEur = pnl,
                 SpreadPrice = parameters.SpreadPrice,
                 SpreadPips = parameters.SpreadPips,
                 SpreadEur = TradeEconomicsCalculator.CalculateSpreadCostEur(
@@ -354,7 +361,7 @@ public sealed class ReversalBacktester
         decimal exitExecutionPrice = trade.EntryPrice +
             targetPriceProfitEur * trade.EntryMidPrice / (notionalEur * direction);
         decimal halfSpread = spreadPrice / 2m;
-        decimal marketPrice = trade.Side == "BUY" ? exitExecutionPrice + halfSpread : exitExecutionPrice - halfSpread;
+        decimal marketPrice = trade.Side == "BUY" ? exitExecutionPrice + halfSpread : exitExecutionPrice + halfSpread;
         if (marketPrice <= 0m)
             throw new InvalidOperationException("Vypočtená cena trailing stopu není kladná.");
         return marketPrice;
