@@ -145,14 +145,14 @@ partial class BacktestForm
         lblFreeMargin.Dock = DockStyle.Fill;
         lblFreeMargin.Location = new Point(11, 34);
         lblFreeMargin.Name = "lblFreeMargin";
-        lblFreeMargin.Size = new Size(683, 26);
+        lblFreeMargin.Size = new Size(683, 50);
         lblFreeMargin.TabIndex = 1;
         lblFreeMargin.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // lblFromYear
         // 
         lblFromYear.Dock = DockStyle.Fill;
-        lblFromYear.Location = new Point(354, 60);
+        lblFromYear.Location = new Point(354, 84);
         lblFromYear.Name = "lblFromYear";
         lblFromYear.Size = new Size(200, 32);
         lblFromYear.TabIndex = 2;
@@ -162,7 +162,7 @@ partial class BacktestForm
         // lblToDate
         // 
         lblToDate.Dock = DockStyle.Fill;
-        lblToDate.Location = new Point(11, 92);
+        lblToDate.Location = new Point(11, 116);
         lblToDate.Name = "lblToDate";
         lblToDate.Size = new Size(200, 32);
         lblToDate.TabIndex = 12;
@@ -173,7 +173,7 @@ partial class BacktestForm
         // 
         dtpFromDate.Dock = DockStyle.Fill;
         dtpFromDate.Format = DateTimePickerFormat.Short;
-        dtpFromDate.Location = new Point(560, 63);
+        dtpFromDate.Location = new Point(560, 87);
         dtpFromDate.Name = "dtpFromDate";
         dtpFromDate.Size = new Size(134, 23);
         dtpFromDate.TabIndex = 3;
@@ -182,7 +182,7 @@ partial class BacktestForm
         // 
         dtpToDate.Dock = DockStyle.Fill;
         dtpToDate.Format = DateTimePickerFormat.Short;
-        dtpToDate.Location = new Point(217, 95);
+        dtpToDate.Location = new Point(217, 119);
         dtpToDate.Name = "dtpToDate";
         dtpToDate.Size = new Size(131, 23);
         dtpToDate.TabIndex = 12;
@@ -190,7 +190,7 @@ partial class BacktestForm
         // nudMarginPercent
         // 
         nudMarginPercent.Dock = DockStyle.Fill;
-        nudMarginPercent.Location = new Point(560, 95);
+        nudMarginPercent.Location = new Point(560, 119);
         nudMarginPercent.Name = "nudMarginPercent";
         nudMarginPercent.Size = new Size(134, 23);
         nudMarginPercent.TabIndex = 4;
@@ -198,7 +198,7 @@ partial class BacktestForm
         // nudEntryMove
         // 
         nudEntryMove.Dock = DockStyle.Fill;
-        nudEntryMove.Location = new Point(217, 127);
+        nudEntryMove.Location = new Point(217, 151);
         nudEntryMove.Name = "nudEntryMove";
         nudEntryMove.Size = new Size(131, 23);
         nudEntryMove.TabIndex = 5;
@@ -206,7 +206,7 @@ partial class BacktestForm
         // nudReversalMove
         // 
         nudReversalMove.Dock = DockStyle.Fill;
-        nudReversalMove.Location = new Point(560, 127);
+        nudReversalMove.Location = new Point(560, 151);
         nudReversalMove.Name = "nudReversalMove";
         nudReversalMove.Size = new Size(134, 23);
         nudReversalMove.TabIndex = 6;
@@ -214,7 +214,7 @@ partial class BacktestForm
         // nudLookbackMinutes
         // 
         nudLookbackMinutes.Dock = DockStyle.Fill;
-        nudLookbackMinutes.Location = new Point(217, 159);
+        nudLookbackMinutes.Location = new Point(217, 183);
         nudLookbackMinutes.Name = "nudLookbackMinutes";
         nudLookbackMinutes.Size = new Size(131, 23);
         nudLookbackMinutes.TabIndex = 7;
@@ -223,7 +223,7 @@ partial class BacktestForm
         // 
         chkIncludePreviousTradePeriod.AutoSize = true;
         tableParameters.SetColumnSpan(chkIncludePreviousTradePeriod, 3);
-        chkIncludePreviousTradePeriod.Location = new Point(217, 223);
+        chkIncludePreviousTradePeriod.Location = new Point(217, 247);
         chkIncludePreviousTradePeriod.Name = "chkIncludePreviousTradePeriod";
         chkIncludePreviousTradePeriod.Size = new Size(48, 19);
         chkIncludePreviousTradePeriod.TabIndex = 11;
@@ -233,7 +233,7 @@ partial class BacktestForm
         // nudTakeProfit
         // 
         nudTakeProfit.Dock = DockStyle.Fill;
-        nudTakeProfit.Location = new Point(560, 159);
+        nudTakeProfit.Location = new Point(560, 183);
         nudTakeProfit.Name = "nudTakeProfit";
         nudTakeProfit.Size = new Size(134, 23);
         nudTakeProfit.TabIndex = 8;
@@ -241,7 +241,7 @@ partial class BacktestForm
         // nudTrailingStop
         // 
         nudTrailingStop.Dock = DockStyle.Fill;
-        nudTrailingStop.Location = new Point(217, 191);
+        nudTrailingStop.Location = new Point(217, 215);
         nudTrailingStop.Name = "nudTrailingStop";
         nudTrailingStop.Size = new Size(131, 23);
         nudTrailingStop.TabIndex = 9;
@@ -249,7 +249,7 @@ partial class BacktestForm
         // nudConcurrentTrades
         // 
         nudConcurrentTrades.Dock = DockStyle.Fill;
-        nudConcurrentTrades.Location = new Point(560, 191);
+        nudConcurrentTrades.Location = new Point(560, 215);
         nudConcurrentTrades.Maximum = new decimal(new int[] { 10, 0, 0, 0 });
         nudConcurrentTrades.Minimum = new decimal(new int[] { 1, 0, 0, 0 });
         nudConcurrentTrades.Name = "nudConcurrentTrades";
@@ -330,7 +330,7 @@ partial class BacktestForm
         // lblStrategyType
         // 
         lblStrategyType.Dock = DockStyle.Fill;
-        lblStrategyType.Location = new Point(11, 60);
+        lblStrategyType.Location = new Point(11, 84);
         lblStrategyType.Name = "lblStrategyType";
         lblStrategyType.Size = new Size(200, 32);
         lblStrategyType.TabIndex = 2;
@@ -342,7 +342,7 @@ partial class BacktestForm
         cboStrategyType.Dock = DockStyle.Fill;
         cboStrategyType.DropDownStyle = ComboBoxStyle.DropDownList;
         cboStrategyType.Items.AddRange(new object[] { "Pokračování v trendu", "Vstup po obratu" });
-        cboStrategyType.Location = new Point(217, 63);
+        cboStrategyType.Location = new Point(217, 87);
         cboStrategyType.Name = "cboStrategyType";
         cboStrategyType.Size = new Size(131, 23);
         cboStrategyType.TabIndex = 3;
@@ -351,7 +351,7 @@ partial class BacktestForm
         // lblMarginPercent
         // 
         lblMarginPercent.Dock = DockStyle.Fill;
-        lblMarginPercent.Location = new Point(354, 92);
+        lblMarginPercent.Location = new Point(354, 116);
         lblMarginPercent.Name = "lblMarginPercent";
         lblMarginPercent.Size = new Size(200, 32);
         lblMarginPercent.TabIndex = 4;
@@ -361,7 +361,7 @@ partial class BacktestForm
         // lblEntryMove
         // 
         lblEntryMove.Dock = DockStyle.Fill;
-        lblEntryMove.Location = new Point(11, 124);
+        lblEntryMove.Location = new Point(11, 148);
         lblEntryMove.Name = "lblEntryMove";
         lblEntryMove.Size = new Size(200, 32);
         lblEntryMove.TabIndex = 5;
@@ -371,7 +371,7 @@ partial class BacktestForm
         // lblReversalMove
         // 
         lblReversalMove.Dock = DockStyle.Fill;
-        lblReversalMove.Location = new Point(354, 124);
+        lblReversalMove.Location = new Point(354, 148);
         lblReversalMove.Name = "lblReversalMove";
         lblReversalMove.Size = new Size(200, 32);
         lblReversalMove.TabIndex = 6;
@@ -381,7 +381,7 @@ partial class BacktestForm
         // lblLookbackMinutes
         // 
         lblLookbackMinutes.Dock = DockStyle.Fill;
-        lblLookbackMinutes.Location = new Point(11, 156);
+        lblLookbackMinutes.Location = new Point(11, 180);
         lblLookbackMinutes.Name = "lblLookbackMinutes";
         lblLookbackMinutes.Size = new Size(200, 32);
         lblLookbackMinutes.TabIndex = 7;
@@ -391,7 +391,7 @@ partial class BacktestForm
         // lblTakeProfit
         // 
         lblTakeProfit.Dock = DockStyle.Fill;
-        lblTakeProfit.Location = new Point(354, 156);
+        lblTakeProfit.Location = new Point(354, 180);
         lblTakeProfit.Name = "lblTakeProfit";
         lblTakeProfit.Size = new Size(200, 32);
         lblTakeProfit.TabIndex = 8;
@@ -401,7 +401,7 @@ partial class BacktestForm
         // lblTrailingStop
         // 
         lblTrailingStop.Dock = DockStyle.Fill;
-        lblTrailingStop.Location = new Point(11, 188);
+        lblTrailingStop.Location = new Point(11, 212);
         lblTrailingStop.Name = "lblTrailingStop";
         lblTrailingStop.Size = new Size(200, 32);
         lblTrailingStop.TabIndex = 9;
@@ -411,7 +411,7 @@ partial class BacktestForm
         // lblConcurrentTrades
         // 
         lblConcurrentTrades.Dock = DockStyle.Fill;
-        lblConcurrentTrades.Location = new Point(354, 188);
+        lblConcurrentTrades.Location = new Point(354, 212);
         lblConcurrentTrades.Name = "lblConcurrentTrades";
         lblConcurrentTrades.Size = new Size(200, 32);
         lblConcurrentTrades.TabIndex = 10;
@@ -421,7 +421,7 @@ partial class BacktestForm
         // lblIncludePreviousTradePeriod
         // 
         lblIncludePreviousTradePeriod.Dock = DockStyle.Fill;
-        lblIncludePreviousTradePeriod.Location = new Point(11, 220);
+        lblIncludePreviousTradePeriod.Location = new Point(11, 244);
         lblIncludePreviousTradePeriod.Name = "lblIncludePreviousTradePeriod";
         lblIncludePreviousTradePeriod.Size = new Size(200, 32);
         lblIncludePreviousTradePeriod.TabIndex = 11;

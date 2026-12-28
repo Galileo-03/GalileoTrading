@@ -123,6 +123,17 @@ public partial class BacktestForm : Form
             }
 
             SaveParameters();
+            bool wasApiConnected = _api.IsConnected;
+            lblStatus.Text = wasApiConnected
+                ? "Připravuji simulaci..."
+                : "Obnovuji spojení s cTraderem...";
+            await _api.EnsureConnectedAsync();
+            if (!wasApiConnected)
+            {
+                _appConfig.ProtectedRefreshToken = ConfigStore.Protect(_api.GetRefreshTokenFromLastConnection());
+                _persistConfiguration();
+            }
+
             decimal requestedMarginEur = _freeMarginEur * nudMarginPercent.Value / 100m;
             _lotMarginOptions = await LoadLotMarginOptionsAsync();
             var selectedSizing = await SelectLotMarginAsync(requestedMarginEur);

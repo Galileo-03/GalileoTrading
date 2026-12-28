@@ -16,7 +16,14 @@ public sealed class CTraderApi : IDisposable
     private const string DemoHost = "demo.ctraderapi.com";
     private const int ApiPort = 5035;
     private readonly HttpClient _http = new();
+    private readonly SemaphoreSlim _connectionGate = new(1, 1);
     private OpenClient? _client;
+    private IDisposable? _clientErrorSubscription;
+    private volatile Exception? _connectionError;
+    private string _clientId = "";
+    private string _clientSecret = "";
+    private string _redirectUri = "";
+    private Action<string>? _connectionLog;
     private long _accountId;
     private decimal _accountLeverage;
     private readonly Dictionary<long, ProtoOASymbol> _symbolDetailsById = new();
@@ -30,12 +37,19 @@ public sealed class CTraderApi : IDisposable
     public bool HasAccountTradingRights { get; private set; }
     public string AccountDescription { get; private set; } = "";
     public IReadOnlyList<InstrumentCatalogItem> Symbols { get; private set; } = [];
+    public bool IsConnected => _client is { IsDisposed: false } && _accountId != 0 && _connectionError is null;
+    public event Action<Exception>? ConnectionLost;
+    public event Action? ConnectionRestored;
 
     public async Task ConnectAsync(string clientId, string clientSecret, string redirectUri, string? refreshToken, Action<string> log, bool forceOAuth = false)
     {
         if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret))
             throw new InvalidOperationException("Vyplň Client ID a Client Secret.");
 
+        _clientId = clientId;
+        _clientSecret = clientSecret;
+        _redirectUri = redirectUri;
+        _connectionLog = log;
         TokenResponse token;
         if (!forceOAuth && !string.IsNullOrWhiteSpace(refreshToken))
         {
@@ -54,7 +68,10 @@ public sealed class CTraderApi : IDisposable
         if (string.IsNullOrWhiteSpace(token.RefreshToken))
             throw new InvalidOperationException("cTrader nevrátil refresh token.");
 
+        _clientErrorSubscription?.Dispose();
+        _clientErrorSubscription = null;
         _client?.Dispose();
+        _connectionError = null;
         _accountId = 0;
         IsDemoAccount = false;
         HasTradingScope = false;
@@ -63,6 +80,8 @@ public sealed class CTraderApi : IDisposable
         _symbolDetailsById.Clear();
         _effectiveLeverageBySymbol.Clear();
         _client = new OpenClient(DemoHost, ApiPort, TimeSpan.FromSeconds(10), 40);
+        var client = _client;
+        _clientErrorSubscription = client.Subscribe(_ => { }, exception => HandleClientError(client, exception));
         log("Připojuji se k demo serveru cTrader...");
         await _client.Connect();
 
@@ -157,10 +176,43 @@ public sealed class CTraderApi : IDisposable
         log($"Načteno {Symbols.Count} aktivních instrumentů včetně pipových metadat.");
     }
 
+    public async Task EnsureConnectedAsync()
+    {
+        if (IsConnected)
+            return;
+
+        await _connectionGate.WaitAsync();
+        try
+        {
+            if (IsConnected)
+                return;
+            if (string.IsNullOrWhiteSpace(_clientId) || string.IsNullOrWhiteSpace(_clientSecret) ||
+                string.IsNullOrWhiteSpace(_lastRefreshToken) || _connectionLog is null)
+                throw new InvalidOperationException("Spojení cTrader Open API není aktivní. Přihlas se znovu přes tlačítko Připojit.", _connectionError);
+
+            await ConnectAsync(_clientId, _clientSecret, _redirectUri, _lastRefreshToken, _connectionLog);
+            await LoadAccountSummaryAsync(_connectionLog);
+            ConnectionRestored?.Invoke();
+        }
+        finally
+        {
+            _connectionGate.Release();
+        }
+    }
+
+    private void HandleClientError(OpenClient client, Exception exception)
+    {
+        if (!ReferenceEquals(_client, client))
+            return;
+
+        _connectionError = exception;
+        ConnectionLost?.Invoke(exception);
+    }
+
     public async Task<decimal> GetEffectiveLeverageAsync(long symbolId)
     {
-        if (_client is null || _accountId == 0)
-            throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
+        await EnsureConnectedAsync();
+        var client = _client!;
         if (_accountLeverage <= 0m)
             throw new InvalidOperationException("cTrader neposkytl platnou páku účtu.");
         if (!_symbolDetailsById.TryGetValue(symbolId, out var symbol))
@@ -173,9 +225,9 @@ public sealed class CTraderApi : IDisposable
             return _accountLeverage;
         }
 
-        var leverageTask = _client.OfType<ProtoOAGetDynamicLeverageByIDRes>()
+        var leverageTask = client.OfType<ProtoOAGetDynamicLeverageByIDRes>()
             .Where(response => response.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
-        await _client.SendMessage(new ProtoOAGetDynamicLeverageByIDReq
+        await client.SendMessage(new ProtoOAGetDynamicLeverageByIDReq
         {
             CtidTraderAccountId = _accountId,
             LeverageId = symbol.LeverageId
@@ -293,9 +345,8 @@ public sealed class CTraderApi : IDisposable
     public async Task<IReadOnlyList<ExpectedMargin>> GetExpectedMarginsAsync(long symbolId,
         IReadOnlyList<long> volumes)
     {
-        var client = _client;
-        if (client is null || _accountId == 0)
-            throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
+        await EnsureConnectedAsync();
+        var client = _client!;
         if (volumes.Count == 0 || volumes.Any(volume => volume <= 0))
             throw new ArgumentException("Pro odhad marže je třeba zadat kladné objemy.", nameof(volumes));
         if (!_symbolDetailsById.ContainsKey(symbolId))
@@ -614,6 +665,8 @@ public sealed class CTraderApi : IDisposable
 
     public void Dispose()
     {
+        _clientErrorSubscription?.Dispose();
+        _clientErrorSubscription = null;
         _client?.Dispose();
         _http.Dispose();
     }

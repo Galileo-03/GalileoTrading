@@ -49,9 +49,50 @@ public partial class MainForm : Form
             grid.ColumnDisplayIndexChanged += Grid_ColumnLayoutChanged;
             grid.ColumnHeadersHeightChanged += Grid_ColumnHeadersHeightChanged;
         }
+        _api.ConnectionLost += Api_ConnectionLost;
+        _api.ConnectionRestored += Api_ConnectionRestored;
         SetConnected(false);
         Load += MainForm_Load;
         Shown += MainForm_Shown;
+    }
+
+    private void Api_ConnectionLost(Exception exception)
+    {
+        if (IsDisposed || Disposing)
+            return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke((Action)(() => Api_ConnectionLost(exception))); }
+            catch (InvalidOperationException) when (IsDisposed || Disposing) { }
+            return;
+        }
+
+        SetConnected(false);
+        Log($"Spojení cTrader Open API bylo ukončeno: {exception.Message}. Při další simulaci se aplikace pokusí o obnovení.");
+    }
+
+    private void Api_ConnectionRestored()
+    {
+        if (IsDisposed || Disposing)
+            return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke((Action)Api_ConnectionRestored); }
+            catch (InvalidOperationException) when (IsDisposed || Disposing) { }
+            return;
+        }
+
+        SetConnected(true);
+        try
+        {
+            _config.ProtectedRefreshToken = ConfigStore.Protect(_api.GetRefreshTokenFromLastConnection());
+            SaveConfig();
+        }
+        catch (Exception exception)
+        {
+            Log("Nepodařilo se uložit obnovený refresh token: " + exception.Message);
+        }
+        Log("Spojení cTrader Open API obnoveno.");
     }
 
     private void MainForm_Shown(object? sender, EventArgs e)
