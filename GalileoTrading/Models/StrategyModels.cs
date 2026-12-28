@@ -45,7 +45,9 @@ public sealed class BacktestTrade
     public decimal SpreadEur { get; set; }
     public decimal MarginEur { get; set; }
     public decimal PositionNotionalEur { get; set; }
+    public decimal GrossProfitEur { get; set; }
     public decimal ProfitEur { get; set; }
+    public decimal CumulativeProfitEur { get; set; }
     public decimal SwapEur { get; set; }
     public decimal EffectiveLeverage { get; set; }
     public string ExitReason { get; set; } = "";

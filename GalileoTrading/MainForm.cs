@@ -292,7 +292,7 @@ public partial class MainForm : Form
                 : _accountSummary?.Balance is decimal balance && balance > 0m ? balance : 10000m;
             decimal accountLeverage = _accountSummary?.Leverage ?? 0m;
             bool swapFree = _accountSummary?.SwapFree ?? false;
-            using var dialog = new BacktestForm(_database, _api, _api.AccountId, item, startingFreeMargin, accountLeverage, swapFree, SaveConfig);
+            using var dialog = new BacktestForm(_database, _api, _api.AccountId, item, _config, startingFreeMargin, accountLeverage, swapFree, SaveConfig);
             dialog.ShowDialog(this);
             SaveConfig();
         }

@@ -10,6 +10,7 @@ public partial class BacktestForm : Form
     private readonly CTraderApi _api;
     private readonly long _accountId;
     private readonly InstrumentConfig _instrument;
+    private readonly AppConfig _appConfig;
     private readonly decimal _freeMarginEur;
     private readonly decimal _accountLeverage;
     private readonly Action _persistConfiguration;
@@ -32,13 +33,14 @@ public partial class BacktestForm : Form
     private int _lastSelectedStrategyIndex = -1;
 
     public BacktestForm(HistoryDatabase database, CTraderApi api, long accountId, InstrumentConfig instrument,
-        decimal freeMarginEur, decimal accountLeverage, bool swapFree, Action persistConfiguration)
+        AppConfig appConfig, decimal freeMarginEur, decimal accountLeverage, bool swapFree, Action persistConfiguration)
     {
         InitializeComponent();
         _database = database;
         _api = api;
         _accountId = accountId;
         _instrument = instrument;
+        _appConfig = appConfig ?? throw new ArgumentNullException(nameof(appConfig));
         _freeMarginEur = freeMarginEur;
         _accountLeverage = accountLeverage;
         _swapFree = swapFree;
@@ -62,8 +64,7 @@ public partial class BacktestForm : Form
         FormClosing += BacktestForm_FormClosing;
         Shown += (_, _) =>
         {
-            if (_instrument.StrategyParameters.TryGetValue("BacktestWindowMaximized", out var maximized) &&
-                bool.TryParse(maximized, out var shouldMaximize) && shouldMaximize)
+            if (bool.TryParse(GetSetting("BacktestWindowMaximized"), out var shouldMaximize) && shouldMaximize)
                 WindowState = FormWindowState.Maximized;
 
             BeginInvoke((Action)(() =>
@@ -230,7 +231,14 @@ public partial class BacktestForm : Form
 
         SaveGridWidths(gridTrades, "BacktestTradeColumnWidthsV2");
         gridTrades.AutoGenerateColumns = true;
-        gridTrades.DataSource = new BindingList<BacktestTrade>(result.Trades.ToList());
+        var trades = result.Trades.ToList();
+        decimal cumulativeProfit = 0m;
+        foreach (var trade in trades)
+        {
+            cumulativeProfit += trade.ProfitEur;
+            trade.CumulativeProfitEur = cumulativeProfit;
+        }
+        gridTrades.DataSource = new BindingList<BacktestTrade>(trades);
         ConfigureTradeColumns();
         gridTrades.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
         gridTrades.SelectionChanged -= gridTrades_SelectionChanged;
@@ -495,7 +503,8 @@ public partial class BacktestForm : Form
             ApplySplitterRatio(_bottomSplit, _tradeSplitRatio);
             ApplySplitterRatio(_rightSplit, _chartSplitRatio);
             ApplySplitterRatio(_parameterStatusSplit, _parameterStatusSplitRatio);
-            bool savedWindowWasMaximized = _instrument.StrategyParameters.TryGetValue("BacktestSplittersWindowMaximizedV2", out var savedMaximizedText) &&
+            bool savedWindowWasMaximized = (_appConfig.GridColumnWidths.TryGetValue("BacktestSplittersWindowMaximizedV2", out var savedMaximizedText) ||
+                _instrument.StrategyParameters.TryGetValue("BacktestSplittersWindowMaximizedV2", out savedMaximizedText)) &&
                 bool.TryParse(savedMaximizedText, out var savedMaximized) && savedMaximized;
             if (savedWindowWasMaximized == (WindowState == FormWindowState.Maximized))
             {
@@ -517,7 +526,8 @@ public partial class BacktestForm : Form
         if (TryLoadRatio(ratioKey, out var ratio) || TryLoadRatio(previousRatioKey, out ratio))
             return ratio;
 
-        if (_instrument.StrategyParameters.TryGetValue(legacyDistanceKey, out var distanceText) &&
+        if ((_appConfig.GridColumnWidths.TryGetValue(legacyDistanceKey, out var distanceText) ||
+             _instrument.StrategyParameters.TryGetValue(legacyDistanceKey, out distanceText)) &&
             int.TryParse(distanceText, System.Globalization.NumberStyles.Integer,
                 System.Globalization.CultureInfo.InvariantCulture, out var distance))
         {
@@ -532,14 +542,16 @@ public partial class BacktestForm : Form
     private bool TryLoadRatio(string key, out decimal ratio)
     {
         ratio = 0m;
-        return _instrument.StrategyParameters.TryGetValue(key, out var text) &&
+        return (_appConfig.GridColumnWidths.TryGetValue(key, out var text) ||
+                _instrument.StrategyParameters.TryGetValue(key, out text)) &&
             decimal.TryParse(text, System.Globalization.NumberStyles.Number,
                 System.Globalization.CultureInfo.InvariantCulture, out ratio) && ratio > 0m && ratio < 1m;
     }
 
     private void ApplySavedSplitterDistance(SplitContainer splitter, string key)
     {
-        if (!_instrument.StrategyParameters.TryGetValue(key, out var text) ||
+        if ((!_appConfig.GridColumnWidths.TryGetValue(key, out var text) &&
+             !_instrument.StrategyParameters.TryGetValue(key, out text)) ||
             !int.TryParse(text, System.Globalization.NumberStyles.Integer,
                 System.Globalization.CultureInfo.InvariantCulture, out var distance))
             return;
@@ -570,15 +582,15 @@ public partial class BacktestForm : Form
         _tradeSplitRatio = GetSplitterRatio(_bottomSplit);
         _chartSplitRatio = GetSplitterRatio(_rightSplit);
         _parameterStatusSplitRatio = GetSplitterRatio(_parameterStatusSplit);
-        _instrument.StrategyParameters["BacktestTopSplitterRatioV2"] = _mainSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestTradeSplitterRatioV2"] = _tradeSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestChartSplitterRatioV2"] = _chartSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestTopSplitterDistanceV2"] = _mainSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestTradeSplitterDistanceV2"] = _bottomSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestChartSplitterDistanceV2"] = _rightSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestParameterStatusSplitterRatioV1"] = _parameterStatusSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestParameterStatusSplitterDistanceV1"] = _parameterStatusSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestSplittersWindowMaximizedV2"] =
+        _appConfig.GridColumnWidths["BacktestTopSplitterRatioV2"] = _mainSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestTradeSplitterRatioV2"] = _tradeSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestChartSplitterRatioV2"] = _chartSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestTopSplitterDistanceV2"] = _mainSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestTradeSplitterDistanceV2"] = _bottomSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestChartSplitterDistanceV2"] = _rightSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestParameterStatusSplitterRatioV1"] = _parameterStatusSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestParameterStatusSplitterDistanceV1"] = _parameterStatusSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestSplittersWindowMaximizedV2"] =
             (WindowState == FormWindowState.Maximized).ToString();
     }
 
@@ -616,7 +628,9 @@ public partial class BacktestForm : Form
     }
 
     private string? GetSetting(string key) =>
-        _instrument.StrategyParameters.TryGetValue(key, out var value) ? value : null;
+        _appConfig.GridColumnWidths.TryGetValue(key, out var value)
+            ? value
+            : _instrument.StrategyParameters.TryGetValue(key, out value) ? value : null;
 
     private void BacktestForm_FormClosing(object? sender, FormClosingEventArgs e)
     {
@@ -638,11 +652,11 @@ public partial class BacktestForm : Form
         SaveParameters();
         SaveSplitterSettings();
         var normalBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-        _instrument.StrategyParameters["BacktestWindowWidth"] = normalBounds.Width.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestWindowHeight"] = normalBounds.Height.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestWindowLeft"] = normalBounds.Left.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestWindowTop"] = normalBounds.Top.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters["BacktestWindowMaximized"] = (WindowState == FormWindowState.Maximized).ToString();
+        _appConfig.GridColumnWidths["BacktestWindowWidth"] = normalBounds.Width.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestWindowHeight"] = normalBounds.Height.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestWindowLeft"] = normalBounds.Left.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestWindowTop"] = normalBounds.Top.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _appConfig.GridColumnWidths["BacktestWindowMaximized"] = (WindowState == FormWindowState.Maximized).ToString();
         SaveGridWidths(gridTrades, "BacktestTradeColumnWidthsV2");
         SaveGridWidths(gridOptimization, "OptimizationColumnWidthsV2");
     }
@@ -650,8 +664,8 @@ public partial class BacktestForm : Form
     private void SaveGridWidths(DataGridView grid, string key)
     {
         if (grid.Columns.Count == 0) return;
-        _instrument.StrategyParameters[key] = string.Join(";", grid.Columns.Cast<DataGridViewColumn>()
-            .Select(column => $"{(string.IsNullOrWhiteSpace(column.DataPropertyName) ? column.Name : column.DataPropertyName)}={column.Width}"));
+        _appConfig.GridColumnWidths[key] = string.Join(";", grid.Columns.Cast<DataGridViewColumn>()
+            .Select(column => $"{(string.IsNullOrWhiteSpace(column.DataPropertyName) ? column.Name : column.DataPropertyName)}={column.Width},{column.DisplayIndex}"));
     }
 
     private void ApplyGridFormatting(DataGridView grid, IReadOnlyCollection<string> currencyColumns, string widthsKey)
@@ -688,20 +702,29 @@ public partial class BacktestForm : Form
             }
         }
 
-        if (!_instrument.StrategyParameters.TryGetValue(widthsKey, out var serializedWidths)) return;
-        var widthsByName = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!_appConfig.GridColumnWidths.TryGetValue(widthsKey, out var serializedWidths) &&
+            !_instrument.StrategyParameters.TryGetValue(widthsKey, out serializedWidths))
+            return;
+
+        var settingsByName = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (string part in serializedWidths.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
             string[] pair = part.Split('=', 2);
-            if (pair.Length == 2) widthsByName[pair[0]] = pair[1];
+            if (pair.Length == 2) settingsByName[pair[0]] = pair[1];
         }
         foreach (DataGridViewColumn column in grid.Columns)
         {
             string propertyName = string.IsNullOrWhiteSpace(column.DataPropertyName) ? column.Name : column.DataPropertyName;
-            if ((widthsByName.TryGetValue(propertyName, out var text) || widthsByName.TryGetValue(column.Name, out text)) &&
-                int.TryParse(text, System.Globalization.NumberStyles.Integer,
+            if ((settingsByName.TryGetValue(propertyName, out var text) || settingsByName.TryGetValue(column.Name, out text)))
+            {
+                string[] values = text.Split(',', 2);
+                if (int.TryParse(values[0], System.Globalization.NumberStyles.Integer,
                     System.Globalization.CultureInfo.InvariantCulture, out var width) && width >= column.MinimumWidth)
-                column.Width = width;
+                    column.Width = width;
+                if (values.Length == 2 && int.TryParse(values[1], System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out var displayIndex))
+                    column.DisplayIndex = Math.Clamp(displayIndex, 0, grid.Columns.Count - 1);
+            }
         }
     }
 
@@ -738,7 +761,9 @@ public partial class BacktestForm : Form
         SetTradeColumn(nameof(BacktestTrade.MaximumProfitEur), "Nejvyšší průběžný zisk (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.MaximumLossEur), "Nejvyšší průběžná ztráta (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.PositionNotionalEur), "Nominální expozice (EUR)").Visible = true;
+        SetTradeColumn(nameof(BacktestTrade.GrossProfitEur), "Hrubý zisk (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.ProfitEur), "Čistý zisk (EUR)").Visible = true;
+        SetTradeColumn(nameof(BacktestTrade.CumulativeProfitEur), "Kumulovaný zisk (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.SwapEur), "Swap (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.EffectiveLeverage), "Konzervativní páka instrumentu").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.EntryMovePercent), "Entry move (%)");
@@ -752,17 +777,6 @@ public partial class BacktestForm : Form
                 ?? throw new InvalidOperationException($"V tabulce obchodů chybí sloupec '{frozenColumn}'.");
             column.Frozen = true;
         }
-        gridTrades.Columns["TradeNumber"]!.DisplayIndex = 0;
-        gridTrades.Columns["EntryTimeUtc"]!.DisplayIndex = 1;
-        gridTrades.Columns["ExitTimeUtc"]!.DisplayIndex = 2;
-        gridTrades.Columns["Side"]!.DisplayIndex = 3;
-        gridTrades.Columns[nameof(BacktestTrade.EntryReferencePrice)]!.DisplayIndex = 4;
-        gridTrades.Columns[nameof(BacktestTrade.EntryReferenceTimeUtc)]!.DisplayIndex = 5;
-        gridTrades.Columns[nameof(BacktestTrade.ReversalReferencePrice)]!.DisplayIndex = 6;
-        gridTrades.Columns[nameof(BacktestTrade.ReversalReferenceTimeUtc)]!.DisplayIndex = 7;
-        gridTrades.Columns[nameof(BacktestTrade.TrailingPeakTimeUtc)]!.DisplayIndex = 8;
-        gridTrades.Columns[nameof(BacktestTrade.TrailingPeakPrice)]!.DisplayIndex = 9;
-        gridTrades.Columns[nameof(BacktestTrade.EntryEur)]!.DisplayIndex = 10;
     }
 
     private DataGridViewColumn SetTradeColumn(string name, string headerText)
@@ -859,6 +873,7 @@ public partial class BacktestForm : Form
     {
         grid.ScrollBars = ScrollBars.Both;
         grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
+        grid.AllowUserToOrderColumns = true;
         grid.EnableHeadersVisualStyles = false;
         grid.ColumnHeadersDefaultCellStyle.BackColor = Color.Gainsboro;
         grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.Black;

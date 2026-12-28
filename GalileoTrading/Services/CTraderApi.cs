@@ -19,6 +19,7 @@ public sealed class CTraderApi : IDisposable
     private long _accountId;
     private decimal _accountLeverage;
     private readonly Dictionary<long, ProtoOASymbol> _symbolDetailsById = new();
+    private readonly Dictionary<long, decimal> _effectiveLeverageBySymbol = new();
     private string _accessToken = "";
 
     public long AccountId => _accountId;
@@ -49,6 +50,7 @@ public sealed class CTraderApi : IDisposable
             throw new InvalidOperationException("cTrader nevrátil refresh token.");
 
         _client?.Dispose();
+        _effectiveLeverageBySymbol.Clear();
         _client = new OpenClient(DemoHost, ApiPort, TimeSpan.FromSeconds(10), 40);
         log("Připojuji se k demo serveru cTrader...");
         await _client.Connect();
@@ -146,8 +148,13 @@ public sealed class CTraderApi : IDisposable
             throw new InvalidOperationException("cTrader neposkytl platnou páku účtu.");
         if (!_symbolDetailsById.TryGetValue(symbolId, out var symbol))
             throw new InvalidOperationException($"cTrader neposkytl metadata instrumentu ID {symbolId}.");
+        if (_effectiveLeverageBySymbol.TryGetValue(symbolId, out var cachedLeverage))
+            return cachedLeverage;
         if (!symbol.HasLeverageId || symbol.LeverageId <= 0)
+        {
+            _effectiveLeverageBySymbol[symbolId] = _accountLeverage;
             return _accountLeverage;
+        }
 
         var leverageTask = _client.OfType<ProtoOAGetDynamicLeverageByIDRes>()
             .Where(response => response.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
@@ -162,7 +169,9 @@ public sealed class CTraderApi : IDisposable
             throw new InvalidOperationException($"cTrader vrátil neplatný dynamický leverage profil pro {symbolId}.");
 
         decimal mostConservativeTier = tiers.Min(tier => (decimal)tier.Leverage / 100m);
-        return Math.Min(_accountLeverage, mostConservativeTier);
+        decimal effectiveLeverage = Math.Min(_accountLeverage, mostConservativeTier);
+        _effectiveLeverageBySymbol[symbolId] = effectiveLeverage;
+        return effectiveLeverage;
     }
 
     public async Task<AccountSummary> LoadAccountSummaryAsync(Action<string> log)
