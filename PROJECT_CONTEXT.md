@@ -22,10 +22,11 @@ důkaz, že každá popsaná funkce už je v projektu implementována.
 7.  **Bezpečnost:** nikdy nevypisuj Client Secret, access/refresh tokeny
     ani jiné přihlašovací údaje do logu, konzole, chatu nebo zdrojového
     kódu.
-8.  **Obchodní příkazy:** dokud uživatel výslovně neschválí implementaci
-    automatického obchodování, aplikace nesmí odesílat příkazy k
-    otevření, změně ani uzavření pozice. Automatické obchodování musí
-    být standardně vypnuté.
+8.  **Obchodní příkazy:** ruční příkaz je povolen pouze pro demo účet,
+    pouze po explicitním potvrzení uživatele a s ověřenými objemovými
+    metadaty; chyby a stav potvrzení musí být zobrazeny. Automatické
+    obchodování zůstává vypnuté a nesmí použít příkazy bez samostatně
+    ověřeného schvalovacího a rizikového toku.
 
 ## 2. Technologie a cílové prostředí
 
@@ -97,6 +98,10 @@ prozkoumat a ověřit.
     spojení.
 -   Rozlišuj připojení k Open API serveru a autorizaci konkrétního
     obchodního účtu.
+-   OAuth `scope=accounts` je pouze pro čtení; ruční demo příkaz vyžaduje
+    `scope=trading` a zároveň `ProtoOAAccessRights.FullAccess`. Po změně
+    scope je nutné použít Znovu autorizovat, protože refresh token zachová
+    dřívější oprávnění. Aplikace vypisuje obě oprávnění do logu.
 -   Nehardcoduj account ID, symbol ID ani jiné hodnoty závislé na účtu.
 
 ## 4. Umístění konfigurace a single-file EXE
@@ -208,9 +213,13 @@ Požadované chování:
 -   Auto má individuální přepínač pro každý instrument.
 -   Existuje také globální vypínač Auto. Jeho vypnutí nesmí přepsat
     individuální nastavení jednotlivých instrumentů.
--   Dokud není automatické obchodování implementováno a výslovně
-    povoleno, přepínače Auto jsou pouze konfigurační a nesmějí odesílat
-    obchodní příkazy.
+-   Přepínače Auto jsou zatím pouze konfigurační a nesmějí samy o sobě
+    odesílat obchodní příkazy.
+-   Ruční demo formulář pro MARKET BUY/SELL je experimentální vstupní krok;
+    vyžaduje čerstvý spot quote, OAuth `SCOPE_TRADE`, účetní `FULL_ACCESS`,
+    platný objem podle API metadat, povinný Stop Loss a explicitní druhé
+    potvrzení. Není propojen s Auto ani se signály strategie; runtime
+    otevření pozice musí být ověřeno uživatelem na demo účtu.
 
 ## 7. Objem, marže, SL a TP
 
@@ -220,7 +229,9 @@ EUR. Nejde o nominální hodnotu pozice.
 -   UI má zobrazovat a umožnit zadat marži v EUR.
 -   Minimální objem a krok objemu načítej z API metadat instrumentu.
 -   API může používat jednotky odlišné od lotů. Převod musí odpovídat
-    konkrétnímu instrumentu a brokerovi.
+    konkrétnímu instrumentu a brokerovi. Ruční demo formulář převádí loty
+    pomocí `LotSize` a validuje `MinVolume`/`StepVolume`; ověř tento převod
+    na demo účtu před jeho použitím v automatickém toku.
 -   Později vypočítej objem pozice z požadované marže, aktuální páky,
     specifikace instrumentu a podmínek účtu.
 -   Nepředpokládej univerzální páku ani univerzální velikost lotu.
@@ -314,9 +325,9 @@ konzervativní ochrana proti nadhodnocení, nikoli přesný výpočet tieru pro
 konkrétní objem. Spread se zadává ručně v pipech (cTrader jej typicky zobrazuje
 v pipech); při připojení se načítá `PipPosition` a spread se pro simulaci
 převádí na cenu instrumentu. cTrader Open API metadata instrumentu neposkytují
-pevný spread; aktuální bid/ask lze získat jen jako živé spot kotace a tato aplikace
-neodebírá jejich stream ani nemá historický bid/ask. Proto se typický spread
-zadává ručně v pipech ve sloupci instrumentu na záložce Oblíbené a simulace jej
+pevný spread; aktuální bid/ask odebírá živý spot stream pouze v ručním demo
+obchodním formuláři. Backtest stále nemá historický bid/ask. Proto se typický
+spread zadává ručně v pipech ve sloupci instrumentu na záložce Oblíbené a simulace jej
 odtud načítá; jde o pevný předpoklad, nikoli historickou kotaci. Backtest aplikuje
 polovinu spreadu při vstupu a výstupu; grid obchodů
 zobrazuje odhad nákladu celého spreadu v EUR vedle swapu. Grid obsahuje ceny
@@ -413,7 +424,8 @@ Po startu se aplikace pokusí použít uložený refresh token a načíst inform
 -   marže v EUR;
 -   SL v EUR;
 -   TP v EUR;
--   pojmenování strategie a parametrů bez obchodních příkazů;
+-   pojmenování strategie a parametrů bez automatických obchodních příkazů;
+-   ruční vstup „Otevřít obchod“ pouze na demo účtu, s nezávislým potvrzením;
 -   odebrání z oblíbených při zachování historických nastavení.
 
 ### 10.3 Účet
@@ -436,8 +448,9 @@ SL/TP; - aktuální P/L.
 
 Požadavky: - ruční tlačítko Refresh; - později lze doplnit aktualizaci
 přes API eventy; - rozlišovat pozici od pending orderu; - zobrazit stav
-načítání a chyby; - ověřit správný účet a prostředí (demo/live); - zatím
-pouze read-only, bez odesílání obchodních příkazů.
+načítání a chyby; - ověřit správný účet a prostředí (demo/live). Přehled
+otevřených pozic zůstává read-only; ruční demo MARKET order je dostupný jen
+samostatným formulářem z Oblíbených a vyžaduje explicitní potvrzení.
 
 ### 10.5 Konfigurace
 

@@ -157,6 +157,9 @@ public partial class MainForm : Form
             saved.Digits = instrument.Digits;
             saved.PipPosition = instrument.PipPosition;
             saved.LotSizeUnits = instrument.LotSizeUnits;
+            saved.MinVolume = instrument.MinVolume;
+            saved.StepVolume = instrument.StepVolume;
+            saved.LotSize = instrument.LotSize;
             if (!string.IsNullOrWhiteSpace(instrument.Name) && !string.Equals(instrument.Name, instrument.Code, StringComparison.OrdinalIgnoreCase))
                 saved.Name = instrument.Name;
             else if (!string.IsNullOrWhiteSpace(instrument.Description) && !string.Equals(instrument.Description, instrument.Code, StringComparison.OrdinalIgnoreCase))
@@ -295,6 +298,17 @@ public partial class MainForm : Form
             using var dialog = new BacktestForm(_database, _api, _api.AccountId, item, _config, startingFreeMargin, accountLeverage, swapFree, SaveConfig);
             dialog.ShowDialog(this);
             SaveConfig();
+        }
+        else if (columnName == "DemoTradeAction")
+        {
+            if (_api.AccountId == 0)
+            {
+                MessageBox.Show(this, "Nejprve se přihlas k demo účtu cTrader.", "Demo obchod", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using var dialog = new DemoTradeForm(_api, item, Log);
+            dialog.ShowDialog(this);
         }
         else if (columnName == "StrategyAction")
         {

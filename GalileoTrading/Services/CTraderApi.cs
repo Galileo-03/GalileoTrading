@@ -23,6 +23,9 @@ public sealed class CTraderApi : IDisposable
     private string _accessToken = "";
 
     public long AccountId => _accountId;
+    public bool IsDemoAccount { get; private set; }
+    public bool HasTradingScope { get; private set; }
+    public bool HasAccountTradingRights { get; private set; }
     public string AccountDescription { get; private set; } = "";
     public IReadOnlyList<InstrumentCatalogItem> Symbols { get; private set; } = [];
 
@@ -50,6 +53,12 @@ public sealed class CTraderApi : IDisposable
             throw new InvalidOperationException("cTrader nevrátil refresh token.");
 
         _client?.Dispose();
+        _accountId = 0;
+        IsDemoAccount = false;
+        HasTradingScope = false;
+        HasAccountTradingRights = false;
+        AccountDescription = "";
+        _symbolDetailsById.Clear();
         _effectiveLeverageBySymbol.Clear();
         _client = new OpenClient(DemoHost, ApiPort, TimeSpan.FromSeconds(10), 40);
         log("Připojuji se k demo serveru cTrader...");
@@ -68,11 +77,16 @@ public sealed class CTraderApi : IDisposable
         await _client.SendMessage(new ProtoOAGetAccountListByAccessTokenReq { AccessToken = _accessToken },
             ProtoOAPayloadType.ProtoOaGetAccountsByAccessTokenReq);
         var accounts = await accountsTask.WaitAsync(TimeSpan.FromSeconds(20));
+        HasTradingScope = accounts.HasPermissionScope && accounts.PermissionScope == ProtoOAClientPermissionScope.ScopeTrade;
+        log(HasTradingScope
+            ? "OAuth oprávnění: SCOPE_TRADE (příkazy jsou povoleny podle práv účtu)."
+            : $"OAuth oprávnění: {(accounts.HasPermissionScope ? accounts.PermissionScope.ToString() : "neznámé")}; nové obchodní příkazy nebudou povoleny.");
         var demoAccount = accounts.CtidTraderAccount.FirstOrDefault(a => !a.IsLive);
         if (demoAccount is null)
             throw new InvalidOperationException("Pro toto cTrader ID nebyl nalezen žádný autorizovaný demo obchodní účet. Zkontroluj, zda máš demo účet u Pepperstone a zda jsi jej autorizoval.");
 
         _accountId = (long)demoAccount.CtidTraderAccountId;
+        IsDemoAccount = !demoAccount.IsLive;
         AccountDescription = $"DEMO | login {demoAccount.TraderLogin} | account ID {_accountId}";
         log($"Nalezen demo účet: {AccountDescription}");
 
@@ -204,6 +218,8 @@ public sealed class CTraderApi : IDisposable
         var assetsResponse = await assetsTask.WaitAsync(TimeSpan.FromSeconds(20));
 
         var trader = traderResponse.Trader;
+        HasAccountTradingRights = trader.HasAccessRights && trader.AccessRights == ProtoOAAccessRights.FullAccess;
+        log($"Práva demo účtu: {(trader.HasAccessRights ? trader.AccessRights.ToString() : "neznámá")}; nové pozice {(HasAccountTradingRights ? "povoleny" : "zakázány")}.");
         _accountLeverage = trader.LeverageInCents / 100m;
         decimal traderScale = Scale(trader.MoneyDigits);
         decimal balance = trader.Balance * traderScale;
@@ -261,6 +277,117 @@ public sealed class CTraderApi : IDisposable
     public string GetRefreshTokenFromLastConnection() => _lastRefreshToken;
     private string _lastRefreshToken = "";
 
+    public async Task<IDisposable> SubscribeSpotsAsync(long symbolId, Action<SpotQuote> onQuote)
+    {
+        ArgumentNullException.ThrowIfNull(onQuote);
+        var client = _client;
+        if (client is null || _accountId == 0 || !IsDemoAccount)
+            throw new InvalidOperationException("Nejprve se přihlas k demo účtu cTrader.");
+        if (!_symbolDetailsById.ContainsKey(symbolId))
+            throw new InvalidOperationException($"cTrader neposkytl metadata instrumentu ID {symbolId}.");
+
+        var subscription = client.OfType<ProtoOASpotEvent>()
+            .Where(message => message.CtidTraderAccountId == _accountId && message.SymbolId == symbolId)
+            .Subscribe(message => onQuote(new SpotQuote(
+                message.HasBid ? (decimal)message.Bid / 100000m : null,
+                message.HasAsk ? (decimal)message.Ask / 100000m : null,
+                DateTimeOffset.UtcNow)));
+        try
+        {
+            var responseTask = client.OfType<ProtoOASubscribeSpotsRes>()
+                .Where(response => response.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+            var request = new ProtoOASubscribeSpotsReq { CtidTraderAccountId = _accountId };
+            request.SymbolId.Add(symbolId);
+            await client.SendMessage(request, ProtoOAPayloadType.ProtoOaSubscribeSpotsReq);
+            await responseTask.WaitAsync(TimeSpan.FromSeconds(20));
+            return subscription;
+        }
+        catch
+        {
+            subscription.Dispose();
+            throw;
+        }
+    }
+
+    public async Task UnsubscribeSpotsAsync(long symbolId)
+    {
+        var client = _client;
+        if (client is null || _accountId == 0 || !IsDemoAccount)
+            throw new InvalidOperationException("Nejprve se přihlas k demo účtu cTrader.");
+
+        var responseTask = client.OfType<ProtoOAUnsubscribeSpotsRes>()
+            .Where(response => response.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+        var request = new ProtoOAUnsubscribeSpotsReq { CtidTraderAccountId = _accountId };
+        request.SymbolId.Add(symbolId);
+        await client.SendMessage(request, ProtoOAPayloadType.ProtoOaUnsubscribeSpotsReq);
+        await responseTask.WaitAsync(TimeSpan.FromSeconds(20));
+    }
+
+    public async Task<DemoTradeReceipt> PlaceMarketOrderAsync(long symbolId, bool buy, long volume,
+        decimal stopLoss, decimal? takeProfit)
+    {
+        var client = _client;
+        if (client is null || _accountId == 0 || !IsDemoAccount)
+            throw new InvalidOperationException("Otevírání obchodů je povoleno pouze po přihlášení k demo účtu cTrader.");
+        if (!HasTradingScope)
+            throw new InvalidOperationException("OAuth token má pouze pasivní scope accounts/view. Klikni na Znovu autorizovat a schval scope trading.");
+        if (!HasAccountTradingRights)
+            throw new InvalidOperationException("Demo účet nemá FULL_ACCESS; zkontroluj účetní práva cTraderu.");
+        if (volume <= 0)
+            throw new ArgumentOutOfRangeException(nameof(volume), "Objem obchodu musí být kladný.");
+        if (stopLoss <= 0m || takeProfit is <= 0m)
+            throw new ArgumentOutOfRangeException(nameof(stopLoss), "Ceny SL a TP musí být kladné.");
+        if (!_symbolDetailsById.TryGetValue(symbolId, out var symbol) || symbol.LotSize <= 0 ||
+            symbol.MinVolume <= 0 || symbol.StepVolume <= 0)
+            throw new InvalidOperationException("cTrader neposkytl platná objemová metadata tohoto instrumentu.");
+        if (volume < symbol.MinVolume || (volume - symbol.MinVolume) % symbol.StepVolume != 0)
+            throw new ArgumentOutOfRangeException(nameof(volume), "Objem neodpovídá minimu nebo kroku instrumentu.");
+
+        string clientOrderId = "GT" + Guid.NewGuid().ToString("N");
+        var executionTask = client.OfType<ProtoOAExecutionEvent>()
+            .Where(message => message.CtidTraderAccountId == _accountId &&
+                message.Order.ClientOrderId == clientOrderId &&
+                (message.ExecutionType == ProtoOAExecutionType.OrderFilled ||
+                 message.ExecutionType == ProtoOAExecutionType.OrderRejected))
+            .FirstAsync().ToTask();
+
+        var request = new ProtoOANewOrderReq
+        {
+            CtidTraderAccountId = _accountId,
+            SymbolId = symbolId,
+            OrderType = ProtoOAOrderType.Market,
+            TradeSide = buy ? ProtoOATradeSide.Buy : ProtoOATradeSide.Sell,
+            Volume = volume,
+            StopLoss = (double)stopLoss,
+            ClientOrderId = clientOrderId,
+            Label = "GalileoTrading-Demo"
+        };
+        if (takeProfit.HasValue)
+            request.TakeProfit = (double)takeProfit.Value;
+
+        await client.SendMessage(request, ProtoOAPayloadType.ProtoOaNewOrderReq);
+        ProtoOAExecutionEvent response;
+        try
+        {
+            response = await executionTask.WaitAsync(TimeSpan.FromSeconds(45));
+        }
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException("cTrader nepotvrdil stav příkazu. Příkaz mohl být proveden; před opakováním zkontroluj otevřené pozice.", ex);
+        }
+        if (response.ExecutionType == ProtoOAExecutionType.OrderRejected)
+            throw new InvalidOperationException($"cTrader odmítl příkaz: {response.ErrorCode}");
+        if (response.Position.PositionId <= 0)
+            throw new InvalidOperationException("cTrader potvrdil příkaz bez údajů o otevřené pozici.");
+
+        return new DemoTradeReceipt(
+            response.Position.PositionId,
+            (decimal)response.Position.Price,
+            response.Order.ExecutedVolume,
+            response.Position.HasStopLoss ? (decimal)response.Position.StopLoss : null,
+            response.Position.HasTakeProfit ? (decimal)response.Position.TakeProfit : null);
+    }
+
     public async Task<IReadOnlyList<CandleRow>> LoadM1Async(long symbolId, DateTimeOffset from, DateTimeOffset to, Action<string> log)
     {
         if (_client is null || _accountId == 0) throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
@@ -311,10 +438,10 @@ public sealed class CTraderApi : IDisposable
         using var listener = new TcpListener(IPAddress.Loopback, port);
         listener.Start();
         var callbackTask = ReceiveCallbackAsync(listener);
-        var authUrl = "https://connect.spotware.com/apps/auth?" +
+        var authUrl = "https://id.ctrader.com/my/settings/openapi/grantingaccess/?" +
             "client_id=" + Uri.EscapeDataString(clientId) +
             "&redirect_uri=" + Uri.EscapeDataString(redirectUri) +
-            "&scope=accounts";
+            "&scope=trading&product=web";
         Process.Start(new ProcessStartInfo(authUrl) { UseShellExecute = true });
         try
         {

@@ -413,6 +413,7 @@ partial class MainForm
         gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteStrategy", HeaderText = "Strategie", DataPropertyName = "StrategyName", ReadOnly = true, Width = 105 });
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "StrategyAction", HeaderText = "Nastavení", Text = "Strategie", UseColumnTextForButtonValue = true, Width = 85 });
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "BacktestAction", HeaderText = "Simulace", Text = "Simulovat", UseColumnTextForButtonValue = true, Width = 85 });
+        gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "DemoTradeAction", HeaderText = "Demo", Text = "Otevřít obchod", UseColumnTextForButtonValue = true, Width = 110 });
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "RemoveFavorite", HeaderText = "Oblíbené", Text = "Odebrat", UseColumnTextForButtonValue = true, Width = 90 });
         gridFavorites.CellContentClick += gridFavorites_CellContentClick;
         gridFavorites.CellValueChanged += gridFavorites_CellValueChanged;
