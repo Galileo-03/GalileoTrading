@@ -1,6 +1,6 @@
-# Galileo Trading – první technická verze
+# Galileo Trading
 
-Základ WinForms aplikace v C# / .NET 10 pro ověření přihlášení k cTrader Open API a načtení historických M1 svíček. Tato verze **neumí zadávat ani měnit obchody**.
+WinForms aplikace v C# / .NET 10 pro připojení k cTrader Open API, práci s instrumenty a historickými daty a ruční, potvrzovaný MARKET obchod výhradně na demo účtu. Automatické obchodování zatím není implementováno.
 
 ## Co je v této verzi
 
@@ -28,7 +28,7 @@ http://127.0.0.1:43821/
 
 Stejná hodnota musí být v poli Redirect URI v Galileo Trading. Pokud už je v portálu jiné URI, můžeš přidat další; není nutné to původní mazat.
 
-Při kliknutí na **Přihlásit k cTrader** se otevře prohlížeč. Přihlas se cTrader ID a povol přístup. Používá se pouze scope `accounts` – tato verze nemá oprávnění k zadávání obchodů.
+Při kliknutí na **Přihlásit k cTrader** se otevře prohlížeč. Pro čtení účtu stačí scope `accounts`; ruční demo MARKET příkaz vyžaduje scope `trading` a účetní právo `FULL_ACCESS`. Po změně scope použij **Nová autorizace**.
 
 Port 43821 musí být volný. Pokud by jej používala jiná aplikace, změň port v Redirect URI v portálu i v aplikaci.
 
@@ -86,13 +86,13 @@ DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným �
 ## 6. Omezení a známé vlastnosti první verze
 
 - Záměrně pouze demo server; live server není použit.
-- Záměrně žádné obchodní příkazy ani automatické obchodování.
+- Ruční demo MARKET BUY/SELL je dostupný z oblíbených instrumentů. Před odesláním vyžaduje čerstvou kotaci, úplná objemová metadata min/max/krok, Stop Loss a explicitní potvrzení. Automatické obchodování zatím není implementováno.
 - Načítá se pouze M1 historie za poslední 3 dny a pouze pro XAUUSD/GOLD.
 - Svíčky se ukládají do SQLite s časem UTC. V tabulce se zobrazuje posledních 300 načtených svíček.
 - API poskytuje OHLC trend bary, nikoliv skutečný tick-by-tick průběh. Tick volume je počet ticků v dané svíčce, nikoliv burzovní objem.
 - Přesnost zpětné simulace SL/TP z M1 svíček bude omezená: pokud se SL i TP vejdou do rozsahu jedné svíčky, z OHLC samotného nelze určit, která úroveň byla dosažena první.
 - Záložka Účet načítá balance, použitou marži, měnu účtu, bonusy, páku a další základní údaje. SDK 1.4.4 neexponuje direktní zprávy equity/free margin/margin level/unrealizovaný P/L; tyto hodnoty nejsou zobrazovány jako nula.
-- Záložka Otevřené obchody zatím načítání živých pozic neprovádí.
+- Záložka Otevřené obchody zatím načítání živých pozic neprovádí; ruční demo MARKET obchod se potvrzuje v samostatném formuláři.
 
 ## Oficiální dokumentace
 
@@ -105,9 +105,9 @@ DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným �
 ## Verze rozšířená o hlavní záložky
 
 - Instrumenty: katalog ID a kódů/názvů instrumentů z cTraderu, rychlé filtrování a přidání do oblíbených.
-- Oblíbené: filtrováno pouze oblíbené instrumenty, Sledovat/Auto, marže, SL/TP, nastavení pojmenované strategie a odebrání z oblíbených.
+- Oblíbené: filtrováno pouze oblíbené instrumenty, Sledovat/Auto, marže, SL/TP, nastavení pojmenované strategie, ruční demo MARKET obchod s potvrzovacím dialogem a odebrání z oblíbených.
 - Účet: načtení základních finančních údajů z `ProtoOATraderRes`, `ProtoOAReconcileRes` a `ProtoOAAssetListRes`; ruční tlačítko Refresh.
-- Otevřené obchody: připravená tabulka; napojení na živé pozice bude doplněno v další etapě.
+- Otevřené obchody: připravená tabulka; napojení na živé pozice bude doplněno v další etapě. Automatické signály ani jejich provádění nejsou implementovány.
 - Konfigurace: OAuth údaje a načtení historických M1 dat.
 
 Konfigurace se ukládá vedle EXE, pokud je složka zapisovatelná. Při instalaci do chráněné složky (např. Program Files) se automaticky použije `%LOCALAPPDATA%\GalileoTrading`. To funguje i při publikování jako single-file EXE.

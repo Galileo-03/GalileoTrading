@@ -158,6 +158,7 @@ public partial class MainForm : Form
             saved.PipPosition = instrument.PipPosition;
             saved.LotSizeUnits = instrument.LotSizeUnits;
             saved.MinVolume = instrument.MinVolume;
+            saved.MaxVolume = instrument.MaxVolume;
             saved.StepVolume = instrument.StepVolume;
             saved.LotSize = instrument.LotSize;
             if (!string.IsNullOrWhiteSpace(instrument.Name) && !string.Equals(instrument.Name, instrument.Code, StringComparison.OrdinalIgnoreCase))

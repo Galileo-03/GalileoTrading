@@ -34,8 +34,8 @@ public sealed class DemoTradeForm : Form
 
         Text = $"Demo obchod - {_instrument.Code}";
         StartPosition = FormStartPosition.CenterParent;
-        MinimumSize = new Size(520, 360);
-        Size = new Size(600, 400);
+        MinimumSize = new Size(600, 360);
+        Size = new Size(700, 400);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -51,7 +51,7 @@ public sealed class DemoTradeForm : Form
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
         for (int row = 0; row < 6; row++)
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, row == 3 ? 54 : 38));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var warning = new Label
@@ -76,18 +76,15 @@ public sealed class DemoTradeForm : Form
         _lblQuote.TextAlign = ContentAlignment.MiddleLeft;
         AddRow(layout, 2, "Aktuální bid / ask:", _lblQuote);
 
-        _nudLots.DecimalPlaces = 8;
-        _nudLots.Maximum = 1m;
         _nudLots.ThousandsSeparator = true;
-        _nudLots.Dock = DockStyle.Left;
         _lblVolumeHelp.Dock = DockStyle.Fill;
         _lblVolumeHelp.TextAlign = ContentAlignment.MiddleLeft;
         InitializeVolumeControl();
         var volumePanel = new Panel { Dock = DockStyle.Fill };
-        _nudLots.Width = 150;
-        _nudLots.Location = new Point(0, 5);
-        _lblVolumeHelp.Location = new Point(160, 0);
-        _lblVolumeHelp.Size = new Size(230, 32);
+        _nudLots.Width = 130;
+        _nudLots.Location = new Point(0, 12);
+        _lblVolumeHelp.Location = new Point(138, 0);
+        _lblVolumeHelp.Size = new Size(235, 50);
         volumePanel.Controls.Add(_nudLots);
         volumePanel.Controls.Add(_lblVolumeHelp);
         AddRow(layout, 3, "Objem (loty):", volumePanel);
@@ -144,41 +141,42 @@ public sealed class DemoTradeForm : Form
 
     private void InitializeVolumeControl()
     {
-        if (_instrument.LotSize <= 0 || _instrument.MinVolume <= 0 || _instrument.StepVolume <= 0)
+        if (_instrument.LotSize <= 0 || _instrument.MinVolume <= 0 ||
+            _instrument.MaxVolume < _instrument.MinVolume || _instrument.StepVolume <= 0)
         {
             _nudLots.Enabled = false;
             _btnBuy.Enabled = false;
             _btnSell.Enabled = false;
-            _lblVolumeHelp.Text = "Chybí metadata objemu z cTraderu.";
+            _lblVolumeHelp.Text = "Chybí nebo jsou neplatná objemová metadata z cTraderu.";
             return;
         }
 
         decimal minLots = _instrument.MinVolume / (decimal)_instrument.LotSize;
+        decimal maxLots = _instrument.MaxVolume / (decimal)_instrument.LotSize;
         decimal stepLots = _instrument.StepVolume / (decimal)_instrument.LotSize;
-        if (minLots <= 0m || stepLots <= 0m || minLots > _nudLots.Maximum)
+        if (minLots <= 0m || maxLots < minLots || stepLots <= 0m ||
+            minLots * _instrument.LotSize != _instrument.MinVolume ||
+            maxLots * _instrument.LotSize != _instrument.MaxVolume ||
+            stepLots * _instrument.LotSize != _instrument.StepVolume)
         {
             _nudLots.Enabled = false;
             _btnBuy.Enabled = false;
             _btnSell.Enabled = false;
-            _lblVolumeHelp.Text = "Neplatná metadata objemu instrumentu.";
+            _lblVolumeHelp.Text = "Objemová metadata nelze přesně převést na loty.";
             return;
         }
 
-        if (minLots > _nudLots.Maximum)
-        {
-            _nudLots.Enabled = false;
-            _btnBuy.Enabled = false;
-            _btnSell.Enabled = false;
-            _lblVolumeHelp.Text = "Minimální objem je vyšší než testovací limit 1 lot.";
-            return;
-        }
-
+        _nudLots.DecimalPlaces = Math.Max(GetDecimalPlaces(minLots),
+            Math.Max(GetDecimalPlaces(maxLots), GetDecimalPlaces(stepLots)));
+        _nudLots.Maximum = maxLots;
         _nudLots.Minimum = minLots;
         _nudLots.Increment = stepLots;
         _nudLots.Value = minLots;
         _volumeMetadataValid = true;
-        _lblVolumeHelp.Text = $"min {minLots:N4}; krok {stepLots:N4} lotu; limit testu 1 lot";
+        _lblVolumeHelp.Text = $"min {minLots:G29}; max {maxLots:G29}\nkrok {stepLots:G29} lotu";
     }
+
+    private static int GetDecimalPlaces(decimal value) => (decimal.GetBits(value)[3] >> 16) & 0x7F;
 
     private async void DemoTradeForm_Shown(object? sender, EventArgs e)
     {
@@ -256,10 +254,12 @@ public sealed class DemoTradeForm : Form
 
             decimal lots = volume / (decimal)_instrument.LotSize;
             string side = buy ? "BUY" : "SELL";
+            string priceFormat = $"N{digits}";
             string prompt = $"Odeslat MARKET {side} na DEMO účtu?\n\n" +
-                $"Instrument: {_instrument.Code}\nObjem: {lots:N4} lotu ({volume:N0} API units)\n" +
-                $"Aktuální bid / ask: {_bid.Value:N5} / {_ask.Value:N5}\nSL: {stopLoss:N5}\n" +
-                $"TP: {(takeProfit.HasValue ? takeProfit.Value.ToString("N5", CultureInfo.CurrentCulture) : "nenastaven")}";
+                $"Instrument: {_instrument.Code}\nObjem: {lots:G29} lotu ({volume:N0} API units)\n" +
+                $"Aktuální bid / ask: {_bid.Value.ToString(priceFormat, CultureInfo.CurrentCulture)} / {_ask.Value.ToString(priceFormat, CultureInfo.CurrentCulture)}\n" +
+                $"SL: {stopLoss.ToString(priceFormat, CultureInfo.CurrentCulture)}\n" +
+                $"TP: {(takeProfit.HasValue ? takeProfit.Value.ToString(priceFormat, CultureInfo.CurrentCulture) : "nenastaven")}";
             if (MessageBox.Show(this, prompt, "Potvrzení demo obchodu", MessageBoxButtons.YesNo,
                     MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                 return;
@@ -299,15 +299,17 @@ public sealed class DemoTradeForm : Form
 
     private long GetVolume()
     {
-        if (_instrument.LotSize <= 0 || _instrument.MinVolume <= 0 || _instrument.StepVolume <= 0)
-            throw new InvalidOperationException("cTrader neposkytl platná metadata objemu tohoto instrumentu.");
+        if (_instrument.LotSize <= 0 || _instrument.MinVolume <= 0 ||
+            _instrument.MaxVolume < _instrument.MinVolume || _instrument.StepVolume <= 0)
+            throw new InvalidOperationException("cTrader neposkytl platná metadata minima, maxima a kroku objemu tohoto instrumentu.");
 
         decimal rawVolume = _nudLots.Value * _instrument.LotSize;
         if (rawVolume != decimal.Truncate(rawVolume) || rawVolume > long.MaxValue)
             throw new InvalidOperationException("Objem nelze přesně převést na jednotky cTrader API.");
         long volume = decimal.ToInt64(rawVolume);
-        if (volume < _instrument.MinVolume || (volume - _instrument.MinVolume) % _instrument.StepVolume != 0)
-            throw new InvalidOperationException("Objem neodpovídá minimálnímu objemu nebo kroku instrumentu.");
+        if (volume < _instrument.MinVolume || volume > _instrument.MaxVolume ||
+            (volume - _instrument.MinVolume) % _instrument.StepVolume != 0)
+            throw new InvalidOperationException("Objem neodpovídá rozsahu nebo kroku instrumentu.");
         return volume;
     }
 

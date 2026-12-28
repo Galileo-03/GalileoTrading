@@ -206,7 +206,7 @@ Požadované chování:
     zachovej.
 -   Každý instrument musí používat skutečné symbol ID a metadata z API.
 -   Nehardcoduj seznam instrumentů, jejich ID, obchodní specifikace ani
-    minimální objemy.
+    objemová metadata (minimum, maximum a krok).
 -   Umožni vyhledávání a filtrování katalogu.
 -   Při startu preferuj zobrazení oblíbených instrumentů; pokud žádné
     nejsou, zobraz všechny nebo nabídni výběr.
@@ -217,8 +217,8 @@ Požadované chování:
     odesílat obchodní příkazy.
 -   Ruční demo formulář pro MARKET BUY/SELL je experimentální vstupní krok;
     vyžaduje čerstvý spot quote, OAuth `SCOPE_TRADE`, účetní `FULL_ACCESS`,
-    platný objem podle API metadat, povinný Stop Loss a explicitní druhé
-    potvrzení. Není propojen s Auto ani se signály strategie; runtime
+    platný objem v rozsahu min/max a podle kroku API metadat, povinný Stop
+    Loss a explicitní druhé potvrzení. Není propojen s Auto ani se signály strategie; runtime
     otevření pozice musí být ověřeno uživatelem na demo účtu.
 
 ## 7. Objem, marže, SL a TP

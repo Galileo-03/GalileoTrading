@@ -37,6 +37,7 @@ public sealed class InstrumentConfig
     public int? PipPosition { get; set; }
     public decimal LotSizeUnits { get; set; }
     public long MinVolume { get; set; }
+    public long MaxVolume { get; set; }
     public long StepVolume { get; set; }
     public long LotSize { get; set; }
     public decimal? SwapLong { get; set; }
@@ -74,6 +75,7 @@ public sealed class InstrumentCatalogItem
     public int? SwapTimeMinutes { get; set; }
     public bool? ChargeSwapAtWeekends { get; set; }
     public long MinVolume { get; set; }
+    public long MaxVolume { get; set; }
     public long StepVolume { get; set; }
     public long LotSize { get; set; }
 }

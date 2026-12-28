@@ -145,6 +145,7 @@ public sealed class CTraderApi : IDisposable
                     SwapTimeMinutes = metadata?.HasSwapTime == true ? metadata.SwapTime : null,
                     ChargeSwapAtWeekends = metadata?.HasChargeSwapAtWeekends == true ? metadata.ChargeSwapAtWeekends : null,
                     MinVolume = metadata?.MinVolume ?? 0,
+                    MaxVolume = metadata?.HasMaxVolume == true ? metadata.MaxVolume : 0,
                     StepVolume = metadata?.StepVolume ?? 0,
                     LotSize = metadata?.LotSize ?? 0
                 };
@@ -338,10 +339,11 @@ public sealed class CTraderApi : IDisposable
         if (stopLoss <= 0m || takeProfit is <= 0m)
             throw new ArgumentOutOfRangeException(nameof(stopLoss), "Ceny SL a TP musí být kladné.");
         if (!_symbolDetailsById.TryGetValue(symbolId, out var symbol) || symbol.LotSize <= 0 ||
-            symbol.MinVolume <= 0 || symbol.StepVolume <= 0)
-            throw new InvalidOperationException("cTrader neposkytl platná objemová metadata tohoto instrumentu.");
-        if (volume < symbol.MinVolume || (volume - symbol.MinVolume) % symbol.StepVolume != 0)
-            throw new ArgumentOutOfRangeException(nameof(volume), "Objem neodpovídá minimu nebo kroku instrumentu.");
+            symbol.MinVolume <= 0 || !symbol.HasMaxVolume || symbol.MaxVolume < symbol.MinVolume || symbol.StepVolume <= 0)
+            throw new InvalidOperationException("cTrader neposkytl platná metadata minima, maxima a kroku objemu tohoto instrumentu.");
+        if (volume < symbol.MinVolume || volume > symbol.MaxVolume ||
+            (volume - symbol.MinVolume) % symbol.StepVolume != 0)
+            throw new ArgumentOutOfRangeException(nameof(volume), "Objem neodpovídá rozsahu nebo kroku instrumentu.");
 
         string clientOrderId = "GT" + Guid.NewGuid().ToString("N");
         var executionTask = client.OfType<ProtoOAExecutionEvent>()
