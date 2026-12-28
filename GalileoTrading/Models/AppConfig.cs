@@ -13,7 +13,7 @@ public sealed class AppConfig
     public int MainWindowLeft { get; set; }
     public int MainWindowTop { get; set; }
     public bool MainWindowMaximized { get; set; }
-    public Dictionary<string, string> GridColumnWidths { get; set; } = new();
+    public Dictionary<string, string> GridColumnWidths { get; set; } = [];
     public List<InstrumentConfig> Instruments { get; set; } = new();
 }
 
