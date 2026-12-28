@@ -12,22 +12,27 @@ public partial class BacktestForm : Form
     private readonly InstrumentConfig _instrument;
     private readonly decimal _freeMarginEur;
     private readonly decimal _accountLeverage;
+    private readonly Action _persistConfiguration;
     private readonly bool _swapFree;
     private IReadOnlyList<CandleRow> _candles = [];
     private SplitContainer? _mainSplit;
     private SplitContainer? _bottomSplit;
     private SplitContainer? _rightSplit;
+    private SplitContainer? _parameterStatusSplit;
     private CandleChartPanel? _chart;
+    private readonly Button _btnApplyOptimization = new() { Text = "Použít vybranou kombinaci", Enabled = false, AutoSize = true };
     private decimal _mainSplitRatio = 0.45m;
     private decimal _tradeSplitRatio = 0.45m;
     private decimal _chartSplitRatio = 0.35m;
+    private decimal _parameterStatusSplitRatio = 0.5m;
     private bool _splitterRatiosReady;
+    private bool _splitterSettingsLoaded;
     private bool _restoringSplitters;
     private bool _initializingStrategyControls;
     private int _lastSelectedStrategyIndex = -1;
 
     public BacktestForm(HistoryDatabase database, CTraderApi api, long accountId, InstrumentConfig instrument,
-        decimal freeMarginEur, decimal accountLeverage, bool swapFree)
+        decimal freeMarginEur, decimal accountLeverage, bool swapFree, Action persistConfiguration)
     {
         InitializeComponent();
         _database = database;
@@ -37,21 +42,24 @@ public partial class BacktestForm : Form
         _freeMarginEur = freeMarginEur;
         _accountLeverage = accountLeverage;
         _swapFree = swapFree;
+        _persistConfiguration = persistConfiguration ?? throw new ArgumentNullException(nameof(persistConfiguration));
 
         Text = $"Simulace strategie - {_instrument.Code}";
-        lblInstrument.Text = $"Instrument: {_instrument.Code} ({_instrument.Name})";
-        lblFreeMargin.Text = $"Počáteční kapitál simulace: {_freeMarginEur:N2} EUR; marži na obchod lze zadat přesně (volná marže není v SDK dostupná).";
+        lblInstrument.Text = $"Instrument: {_instrument.Code} ({_instrument.Name}); ruční spread {_instrument.SpreadPips:N1} pips";
+        lblFreeMargin.Text = $"Volný kapitál simulace: {_freeMarginEur:N2} EUR; marže na obchod se zadává jako procento tohoto kapitálu.";
         lblStatus.Text = $"Páka účtu: 1:{_accountLeverage:N2}; lot size: {_instrument.LotSizeUnits:N2}; " +
             (_swapFree ? "účet bez swapů" : $"swap LONG {_instrument.SwapLong?.ToString("N2") ?? "n/d"} / SHORT {_instrument.SwapShort?.ToString("N2") ?? "n/d"} {_instrument.SwapCalculationType}, 3× {_instrument.SwapRollover3Days?.ToString() ?? "n/d"}");
         dtpFromDate.Value = DateTime.Today.AddYears(-1);
+        dtpToDate.Value = DateTime.Today.AddDays(-1);
         ConfigureParameterControls();
         RestoreWindowSettings();
         ConfigureGrid(gridTrades);
         ConfigureGrid(gridOptimization);
         gridTrades.RowPrePaint += gridResults_RowPrePaint;
+        gridTrades.CellFormatting += gridTrades_CellFormatting;
         gridOptimization.RowPrePaint += gridResults_RowPrePaint;
         ConfigureLayout();
-        FormClosing += (_, _) => SaveWindowSettings();
+        FormClosing += BacktestForm_FormClosing;
         Shown += (_, _) =>
         {
             if (_instrument.StrategyParameters.TryGetValue("BacktestWindowMaximized", out var maximized) &&
@@ -93,8 +101,12 @@ public partial class BacktestForm : Form
         {
             SetBusy(true);
             lblStatus.Text = "Načítám historická M1 data...";
-            var from = dtpFromDate.Value.Date.ToUniversalTime();
-            var to = DateTime.UtcNow;
+            var fromDate = dtpFromDate.Value.Date;
+            var toDate = dtpToDate.Value.Date;
+            if (toDate < fromDate)
+                throw new InvalidOperationException("Datum simulace do nesmí být před datem od.");
+            var from = fromDate.ToUniversalTime();
+            var to = toDate.AddDays(1).AddTicks(-1).ToUniversalTime();
             var candles = await _database.LoadCandlesAsync(_accountId, _instrument.Id, "M1", from, to);
             _candles = candles;
 
@@ -111,12 +123,12 @@ public partial class BacktestForm : Form
             var parameters = new ReversalStrategyParameters
             {
                 StrategyType = cboStrategyType.SelectedIndex == 1 ? "ReversalEntry" : "TrendContinuation",
-                MarginPerTradeEur = nudMarginPercent.Value,
+                MarginPerTradeEur = _freeMarginEur * nudMarginPercent.Value / 100m,
                 EntryMoveEur = nudEntryMove.Value,
                 ReversalMoveEur = nudReversalMove.Value,
                 LookbackMinutes = (int)nudLookbackMinutes.Value,
-                SpreadPips = nudSpreadPrice.Value,
-                SpreadPrice = ConvertSpreadPipsToPrice(nudSpreadPrice.Value),
+                SpreadPips = _instrument.SpreadPips,
+                SpreadPrice = ConvertSpreadPipsToPrice(_instrument.SpreadPips),
                 EffectiveLeverage = effectiveLeverage,
                 SwapLong = _instrument.SwapLong,
                 SwapShort = _instrument.SwapShort,
@@ -144,10 +156,11 @@ public partial class BacktestForm : Form
                 SaveGridWidths(gridOptimization, "OptimizationColumnWidthsV2");
                 gridOptimization.DataSource = new BindingList<OptimizationRow>(optimized.Select(r => new OptimizationRow
                 {
-                    MarginPerTradeEur = r.Parameters.MarginPerTradeEur,
+                    Parameters = r.Parameters,
+                    MarginPercent = r.Parameters.MarginPerTradeEur / _freeMarginEur * 100m,
                     EntryMoveEur = r.Parameters.EntryMoveEur,
+                    ReversalMoveEur = r.Parameters.ReversalMoveEur,
                     LookbackMinutes = r.Parameters.LookbackMinutes,
-                    SpreadPips = r.Parameters.SpreadPips,
                     TakeProfitEur = r.Parameters.TakeProfitEur,
                     TrailingStopEur = r.Parameters.TrailingStopEur,
                     ConcurrentTrades = r.Parameters.ConcurrentTrades,
@@ -157,23 +170,31 @@ public partial class BacktestForm : Form
                     WinRatePercent = r.WinRatePercent,
                     MaximumDrawdownEur = r.MaximumDrawdownEur
                 }).ToList());
-                SetOptimizationColumn("MarginPerTradeEur", "Marže (EUR)");
-                SetOptimizationColumn("EntryMoveEur", "Vstupní pohyb (EUR)");
+                SetOptimizationColumn("MarginPercent", "Marže (% volného kapitálu)");
+                SetOptimizationColumn("EntryMoveEur", "První pohyb (EUR)");
+                SetOptimizationColumn(nameof(OptimizationRow.ReversalMoveEur), "Druhý pohyb (EUR)");
+                gridOptimization.Columns[nameof(OptimizationRow.ReversalMoveEur)]!.Visible = parameters.StrategyType == "ReversalEntry";
                 SetOptimizationColumn("LookbackMinutes", "Max. stáří ref. (min)");
-                SetOptimizationColumn("SpreadPips", "Spread (pips)");
                 ApplyGridFormatting(gridOptimization, ["EntryMoveEur", "TakeProfitEur", "TrailingStopEur", "NetProfitEur", "MaximumDrawdownEur"], "OptimizationColumnWidthsV2");
+                gridOptimization.SelectionChanged -= gridOptimization_SelectionChanged;
+                gridOptimization.SelectionChanged += gridOptimization_SelectionChanged;
+                _btnApplyOptimization.Enabled = gridOptimization.Rows.Count > 0;
+                lblStatus.Text = $"Optimalizace dokončena: otestováno {optimized.Count:N0} kombinací (limit {nudCombinationCount.Value:N0}); zobrazeny jsou všechny výsledky.";
 
                 var best = optimized[0];
-                nudMarginPercent.Value = Math.Clamp(best.Parameters.MarginPerTradeEur, nudMarginPercent.Minimum, nudMarginPercent.Maximum);
+                nudMarginPercent.Value = Math.Clamp(best.Parameters.MarginPerTradeEur / _freeMarginEur * 100m,
+                    nudMarginPercent.Minimum, nudMarginPercent.Maximum);
                 nudEntryMove.Value = best.Parameters.EntryMoveEur;
+                nudReversalMove.Value = best.Parameters.ReversalMoveEur;
                 nudLookbackMinutes.Value = best.Parameters.LookbackMinutes;
                 nudTakeProfit.Value = best.Parameters.TakeProfitEur;
                 nudTrailingStop.Value = best.Parameters.TrailingStopEur;
                 nudConcurrentTrades.Value = best.Parameters.ConcurrentTrades;
 
                 ShowResult(backtester.Run(candles, _freeMarginEur, best.Parameters));
+                lblResult.Text = $"Optimalizace: otestováno {optimized.Count:N0} kombinací; zobrazeno {optimized.Count:N0} výsledků.\n\n" + lblResult.Text;
                 lblStatus.Text = BuildSimulationStatus(candles.Count, best.Parameters) +
-                    $" Optimalizace: {nudCombinationCount.Value:N0} kombinací; {optimized.Count} výsledků.";
+                    $" Otestováno {optimized.Count:N0} kombinací; výsledky jsou seřazeny podle výnosu.";
             }
             else
             {
@@ -203,7 +224,7 @@ public partial class BacktestForm : Form
             $"Výnos: {result.ReturnPercent:N2} %\n" +
             $"Maximální pokles včetně otevřených pozic: {result.MaximumDrawdownEur:N2} EUR\n" +
             $"Swapy celkem: {result.Trades.Sum(trade => trade.SwapEur):N2} EUR\n" +
-            $"Marže na obchod: {result.Parameters.MarginPerTradeEur:N2} EUR; konzervativní páka instrumentu 1:{result.Parameters.EffectiveLeverage:N2} (účet 1:{_accountLeverage:N2})\n" +
+            $"Marže na obchod: {result.Parameters.MarginPerTradeEur:N2} EUR ({result.Parameters.MarginPerTradeEur / _freeMarginEur * 100m:N2} % volného kapitálu); konzervativní páka instrumentu 1:{result.Parameters.EffectiveLeverage:N2} (účet 1:{_accountLeverage:N2})\n" +
             $"Obchody otevřené na konci historie jsou oceněny poslední cenou (mark-to-market).\n" +
             $"Konečný kapitál včetně mark-to-market: {result.FinalFreeMarginEur:N2} EUR";
 
@@ -222,16 +243,17 @@ public partial class BacktestForm : Form
 
     private void ConfigureParameterControls()
     {
-        nudMarginPercent.Minimum = 0.01m; nudMarginPercent.Maximum = 100000m; nudMarginPercent.Increment = 0.01m; nudMarginPercent.DecimalPlaces = 2;
-        nudMarginPercent.Value = Math.Clamp(_instrument.MarginEur > 0m ? _instrument.MarginEur : 100m,
+        nudMarginPercent.Minimum = 0.01m; nudMarginPercent.Maximum = 100m; nudMarginPercent.Increment = 0.25m; nudMarginPercent.DecimalPlaces = 2;
+        nudMarginPercent.Value = Math.Clamp((_instrument.MarginEur > 0m ? _instrument.MarginEur : 100m) / _freeMarginEur * 100m,
             nudMarginPercent.Minimum, nudMarginPercent.Maximum);
         nudEntryMove.Minimum = 0.01m; nudEntryMove.Maximum = 100000m; nudEntryMove.Increment = 0.5m; nudEntryMove.DecimalPlaces = 2; nudEntryMove.Value = 5m;
         nudReversalMove.Minimum = 0.01m; nudReversalMove.Maximum = 100000m; nudReversalMove.Increment = 0.5m; nudReversalMove.DecimalPlaces = 2; nudReversalMove.Value = 4m;
         nudLookbackMinutes.Minimum = 1m; nudLookbackMinutes.Maximum = 1440m; nudLookbackMinutes.Increment = 1m; nudLookbackMinutes.DecimalPlaces = 0; nudLookbackMinutes.Value = 15m;
-        nudSpreadPrice.Minimum = 0m; nudSpreadPrice.Maximum = 100000m; nudSpreadPrice.Increment = 0.1m; nudSpreadPrice.DecimalPlaces = 1; nudSpreadPrice.Value = 0m;
         chkIncludePreviousTradePeriod.Checked = true;
         nudTakeProfit.Minimum = 0m; nudTakeProfit.Maximum = 100000m; nudTakeProfit.Increment = 1m; nudTakeProfit.DecimalPlaces = 0; nudTakeProfit.Value = 10m;
         nudTrailingStop.Minimum = 0m; nudTrailingStop.Maximum = 100000m; nudTrailingStop.Increment = 1m; nudTrailingStop.DecimalPlaces = 0; nudTrailingStop.Value = 5m;
+        dtpToDate.MaxDate = DateTime.Today;
+        dtpFromDate.MaxDate = DateTime.Today;
 
         _initializingStrategyControls = true;
         cboStrategyType.SelectedIndex = GetSetting("StrategyType") == "ReversalEntry" ? 1 : 0;
@@ -240,38 +262,40 @@ public partial class BacktestForm : Form
         if (_instrument.StrategyParameters.TryGetValue("HistoryFromDate", out var dateText) &&
             DateTime.TryParse(dateText, System.Globalization.CultureInfo.InvariantCulture, out var savedDate) &&
             savedDate >= dtpFromDate.MinDate && savedDate <= dtpFromDate.MaxDate) dtpFromDate.Value = savedDate;
+        if (_instrument.StrategyParameters.TryGetValue("HistoryToDate", out var toDateText) &&
+            DateTime.TryParse(toDateText, System.Globalization.CultureInfo.InvariantCulture, out var savedToDate) &&
+            savedToDate >= dtpToDate.MinDate && savedToDate <= dtpToDate.MaxDate) dtpToDate.Value = savedToDate;
     }
 
     private void LoadSelectedStrategyParameters()
     {
         bool useReversalStrategy = cboStrategyType.SelectedIndex == 1;
         string prefix = useReversalStrategy ? "Reversal" : "Trend";
-        nudMarginPercent.Value = Math.Clamp(_instrument.MarginEur > 0m ? _instrument.MarginEur : 100m,
-            nudMarginPercent.Minimum, nudMarginPercent.Maximum);
+        decimal defaultMarginPercent = (_instrument.MarginEur > 0m ? _instrument.MarginEur : 100m) / _freeMarginEur * 100m;
+        nudMarginPercent.Value = Math.Clamp(defaultMarginPercent, nudMarginPercent.Minimum, nudMarginPercent.Maximum);
         nudEntryMove.Value = 5m;
         nudReversalMove.Value = 4m;
         nudLookbackMinutes.Value = 15m;
-        nudSpreadPrice.Value = 0m;
         chkIncludePreviousTradePeriod.Checked = true;
         nudTakeProfit.Value = 10m;
         nudTrailingStop.Value = 5m;
         nudConcurrentTrades.Value = 1m;
         nudCombinationCount.Value = nudCombinationCount.Maximum;
 
-        if (_instrument.StrategyParameters.TryGetValue($"{prefix}.MarginPerTradeEur", out var marginText) &&
-            decimal.TryParse(marginText, System.Globalization.NumberStyles.Number,
-                System.Globalization.CultureInfo.InvariantCulture, out var savedMargin) &&
-            savedMargin >= nudMarginPercent.Minimum && savedMargin <= nudMarginPercent.Maximum)
-            nudMarginPercent.Value = savedMargin;
-        else if (!useReversalStrategy && _instrument.StrategyParameters.TryGetValue("Trend.MarginPercent", out var legacyMarginText) &&
-                 decimal.TryParse(legacyMarginText, System.Globalization.NumberStyles.Number,
-                     System.Globalization.CultureInfo.InvariantCulture, out var legacyPercent))
-            nudMarginPercent.Value = Math.Clamp(_freeMarginEur * legacyPercent / 100m,
+        if (_instrument.StrategyParameters.TryGetValue($"{prefix}.MarginPercent", out var percentText) &&
+            decimal.TryParse(percentText, System.Globalization.NumberStyles.Number,
+                System.Globalization.CultureInfo.InvariantCulture, out var savedPercent) &&
+            savedPercent >= nudMarginPercent.Minimum && savedPercent <= nudMarginPercent.Maximum)
+            nudMarginPercent.Value = savedPercent;
+        else if (_instrument.StrategyParameters.TryGetValue($"{prefix}.MarginPerTradeEur", out var marginText) &&
+                 decimal.TryParse(marginText, System.Globalization.NumberStyles.Number,
+                     System.Globalization.CultureInfo.InvariantCulture, out var savedMargin) && savedMargin > 0m)
+            nudMarginPercent.Value = Math.Clamp(savedMargin / _freeMarginEur * 100m,
                 nudMarginPercent.Minimum, nudMarginPercent.Maximum);
         TryLoadParameter($"{prefix}.EntryMoveEur", useReversalStrategy ? "" : "EntryMoveEur", nudEntryMove);
         TryLoadParameter("Reversal.ReversalMoveEur", "", nudReversalMove);
         TryLoadParameter($"{prefix}.LookbackMinutes", useReversalStrategy ? "" : "LookbackMinutes", nudLookbackMinutes);
-        LoadSpreadParameter(prefix);
+        MigrateLegacySpread();
         if (_instrument.StrategyParameters.TryGetValue($"{prefix}.IncludePreviousTradePeriod", out var includePrevious) &&
             bool.TryParse(includePrevious, out var includePreviousValue))
             chkIncludePreviousTradePeriod.Checked = includePreviousValue;
@@ -302,7 +326,8 @@ public partial class BacktestForm : Form
                   (missingOptionalSwapMetadata.Count == 0
                       ? ""
                       : $"; varování: chybí {string.Join(", ", missingOptionalSwapMetadata)}, použity výchozí hodnoty");
-        return $"Načteno svíček: {candleCount:N0}; marže na obchod {parameters.MarginPerTradeEur:N2} EUR; " +
+        return $"Načteno svíček: {candleCount:N0}; marže na obchod {parameters.MarginPerTradeEur:N2} EUR " +
+            $"({parameters.MarginPerTradeEur / _freeMarginEur * 100m:N2} % volného kapitálu); spread {_instrument.SpreadPips:N1} pips; " +
             $"konzervativní instrumentová páka 1:{parameters.EffectiveLeverage:N2} (páka účtu 1:{_accountLeverage:N2}); {swapInfo}. " +
             "Signály používají jen dokončené předchozí svíčky a reference začíná Open první svíčky; " +
             "trailing SL sleduje M1 High/Low (při dotyku ve stejné svíčce se předpokládá nejprve příznivý a potom nepříznivý extrém). " +
@@ -325,29 +350,25 @@ public partial class BacktestForm : Form
             control.Value = value;
     }
 
-    private void LoadSpreadParameter(string prefix)
+    private void MigrateLegacySpread()
     {
-        if (_instrument.StrategyParameters.TryGetValue($"{prefix}.SpreadPips", out var spreadPipsText) &&
-            decimal.TryParse(spreadPipsText, System.Globalization.NumberStyles.Number,
-                System.Globalization.CultureInfo.InvariantCulture, out var spreadPips) &&
-            spreadPips >= nudSpreadPrice.Minimum && spreadPips <= nudSpreadPrice.Maximum)
+        if (_instrument.SpreadPips > 0m) return;
+        foreach (string prefix in new[] { "Trend", "Reversal" })
         {
-            nudSpreadPrice.Value = spreadPips;
-            return;
-        }
-
-        if (_instrument.StrategyParameters.TryGetValue($"{prefix}.SpreadPrice", out var spreadPriceText) &&
-            decimal.TryParse(spreadPriceText, System.Globalization.NumberStyles.Number,
-                System.Globalization.CultureInfo.InvariantCulture, out var spreadPrice))
-        {
-            if (_instrument.PipPosition.HasValue)
+            if (_instrument.StrategyParameters.TryGetValue($"{prefix}.SpreadPips", out var pipsText) &&
+                decimal.TryParse(pipsText, System.Globalization.NumberStyles.Number,
+                    System.Globalization.CultureInfo.InvariantCulture, out var spreadPips) && spreadPips > 0m)
             {
-                decimal convertedPips = spreadPrice / GetPipSize();
-                nudSpreadPrice.Value = Math.Clamp(convertedPips, nudSpreadPrice.Minimum, nudSpreadPrice.Maximum);
+                _instrument.SpreadPips = spreadPips;
+                return;
             }
-            else
+            if (_instrument.PipPosition.HasValue &&
+                _instrument.StrategyParameters.TryGetValue($"{prefix}.SpreadPrice", out var priceText) &&
+                decimal.TryParse(priceText, System.Globalization.NumberStyles.Number,
+                    System.Globalization.CultureInfo.InvariantCulture, out var spreadPrice) && spreadPrice > 0m)
             {
-                lblStatus.Text = "Starší spread je uložen v ceně, ale cTrader neposkytl pozici pipu. Zadej spread ručně v pipech.";
+                _instrument.SpreadPips = spreadPrice / GetPipSize();
+                return;
             }
         }
     }
@@ -372,22 +393,21 @@ public partial class BacktestForm : Form
         SaveStrategyParameters(useReversalStrategy);
         _instrument.StrategyParameters["StrategyType"] = useReversalStrategy ? "ReversalEntry" : "TrendContinuation";
         _instrument.StrategyParameters["HistoryFromDate"] = dtpFromDate.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        _instrument.StrategyParameters["HistoryToDate"] = dtpToDate.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         _instrument.StrategyName = cboStrategyType.SelectedItem?.ToString() ?? "Pokračování v trendu";
     }
 
     private void SaveStrategyParameters(bool useReversalStrategy)
     {
         string prefix = useReversalStrategy ? "Reversal" : "Trend";
-        _instrument.StrategyParameters[$"{prefix}.MarginPerTradeEur"] = nudMarginPercent.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (!useReversalStrategy)
-            _instrument.StrategyParameters.Remove("Trend.MarginPercent");
+        _instrument.StrategyParameters[$"{prefix}.MarginPercent"] = nudMarginPercent.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _instrument.StrategyParameters.Remove($"{prefix}.MarginPerTradeEur");
         _instrument.StrategyParameters[$"{prefix}.EntryMoveEur"] = nudEntryMove.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (useReversalStrategy)
             _instrument.StrategyParameters["Reversal.ReversalMoveEur"] = nudReversalMove.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _instrument.StrategyParameters[$"{prefix}.LookbackMinutes"] = nudLookbackMinutes.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _instrument.StrategyParameters[$"{prefix}.SpreadPips"] = nudSpreadPrice.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (_instrument.PipPosition.HasValue)
-            _instrument.StrategyParameters.Remove($"{prefix}.SpreadPrice");
+        _instrument.StrategyParameters.Remove($"{prefix}.SpreadPips");
+        _instrument.StrategyParameters.Remove($"{prefix}.SpreadPrice");
         _instrument.StrategyParameters[$"{prefix}.IncludePreviousTradePeriod"] = chkIncludePreviousTradePeriod.Checked.ToString();
         _instrument.StrategyParameters[$"{prefix}.TakeProfitEur"] = nudTakeProfit.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _instrument.StrategyParameters[$"{prefix}.TrailingStopEur"] = nudTrailingStop.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -400,9 +420,9 @@ public partial class BacktestForm : Form
         _mainSplit = splitMain;
         _bottomSplit = splitResults;
         _rightSplit = splitOptimizationChart;
+        ConfigureParameterStatusSplitter();
         _chart = new CandleChartPanel { Dock = DockStyle.Fill };
         panelChart.Controls.Add(_chart);
-        groupParameters.Height = 430;
         panelParameterArea.AutoScroll = true;
         panelParameterArea.AutoScrollMinSize = new Size(0, groupParameters.Height);
 
@@ -422,14 +442,51 @@ public partial class BacktestForm : Form
         {
             if (!_restoringSplitters) ApplySplitterRatio(_rightSplit, _chartSplitRatio);
         };
+        _parameterStatusSplit!.SplitterMoved += (_, _) => SaveSplitterSettings();
+        _parameterStatusSplit.SizeChanged += (_, _) =>
+        {
+            if (!_restoringSplitters) ApplySplitterRatio(_parameterStatusSplit, _parameterStatusSplitRatio);
+        };
+    }
+
+    private void ConfigureParameterStatusSplitter()
+    {
+        tableTopArea.Controls.Clear();
+        tableTopArea.ColumnStyles.Clear();
+        tableTopArea.RowStyles.Clear();
+        tableTopArea.ColumnCount = 1;
+        tableTopArea.RowCount = 2;
+        tableTopArea.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        tableTopArea.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        tableTopArea.RowStyles.Add(new RowStyle(SizeType.Absolute, 48f));
+
+        _parameterStatusSplit = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            Orientation = Orientation.Vertical,
+            SplitterWidth = 6
+        };
+        _parameterStatusSplit.Panel1.Controls.Add(panelParameterArea);
+        _parameterStatusSplit.Panel2.Controls.Add(tableStatus);
+        tableTopArea.Controls.Add(_parameterStatusSplit, 0, 0);
+        tableTopArea.Controls.Add(panelActions, 0, 1);
+        tableTopArea.SetColumnSpan(panelActions, 1);
+        _btnApplyOptimization.Click += (_, _) => ApplySelectedOptimization();
+        panelActions.Controls.Add(_btnApplyOptimization);
     }
 
     private void RestoreSplitters()
     {
-        if (_mainSplit is null || _bottomSplit is null || _rightSplit is null) return;
+        if (_mainSplit is null || _bottomSplit is null || _rightSplit is null || _parameterStatusSplit is null) return;
         _mainSplitRatio = LoadSplitterRatio("BacktestTopSplitterRatioV2", "BacktestTopSplitterRatio", "BacktestTopSplitter", 0.45m);
         _tradeSplitRatio = LoadSplitterRatio("BacktestTradeSplitterRatioV2", "BacktestTradeSplitterRatio", "BacktestTradeSplitter", 0.45m);
         _chartSplitRatio = LoadSplitterRatio("BacktestChartSplitterRatioV2", "BacktestChartSplitterRatio", "BacktestChartSplitter", 0.35m);
+        _parameterStatusSplitRatio = LoadSplitterRatio("BacktestParameterStatusSplitterRatioV1", "", "", 0.5m);
+        if (_parameterStatusSplit.Width - _parameterStatusSplit.SplitterWidth >= 806)
+        {
+            _parameterStatusSplit.Panel1MinSize = 480;
+            _parameterStatusSplit.Panel2MinSize = 320;
+        }
         _splitterRatiosReady = true;
         _restoringSplitters = true;
         try
@@ -437,6 +494,7 @@ public partial class BacktestForm : Form
             ApplySplitterRatio(_mainSplit, _mainSplitRatio);
             ApplySplitterRatio(_bottomSplit, _tradeSplitRatio);
             ApplySplitterRatio(_rightSplit, _chartSplitRatio);
+            ApplySplitterRatio(_parameterStatusSplit, _parameterStatusSplitRatio);
             bool savedWindowWasMaximized = _instrument.StrategyParameters.TryGetValue("BacktestSplittersWindowMaximizedV2", out var savedMaximizedText) &&
                 bool.TryParse(savedMaximizedText, out var savedMaximized) && savedMaximized;
             if (savedWindowWasMaximized == (WindowState == FormWindowState.Maximized))
@@ -444,12 +502,14 @@ public partial class BacktestForm : Form
                 ApplySavedSplitterDistance(_mainSplit, "BacktestTopSplitterDistanceV2");
                 ApplySavedSplitterDistance(_bottomSplit, "BacktestTradeSplitterDistanceV2");
                 ApplySavedSplitterDistance(_rightSplit, "BacktestChartSplitterDistanceV2");
+                ApplySavedSplitterDistance(_parameterStatusSplit!, "BacktestParameterStatusSplitterDistanceV1");
             }
         }
         finally
         {
             _restoringSplitters = false;
         }
+        _splitterSettingsLoaded = true;
     }
 
     private decimal LoadSplitterRatio(string ratioKey, string previousRatioKey, string legacyDistanceKey, decimal fallback)
@@ -505,16 +565,19 @@ public partial class BacktestForm : Form
 
     private void SaveSplitterSettings()
     {
-        if (_restoringSplitters || _mainSplit is null || _bottomSplit is null || _rightSplit is null) return;
+        if (!_splitterSettingsLoaded || _restoringSplitters || _mainSplit is null || _bottomSplit is null || _rightSplit is null || _parameterStatusSplit is null) return;
         _mainSplitRatio = GetSplitterRatio(_mainSplit);
         _tradeSplitRatio = GetSplitterRatio(_bottomSplit);
         _chartSplitRatio = GetSplitterRatio(_rightSplit);
+        _parameterStatusSplitRatio = GetSplitterRatio(_parameterStatusSplit);
         _instrument.StrategyParameters["BacktestTopSplitterRatioV2"] = _mainSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _instrument.StrategyParameters["BacktestTradeSplitterRatioV2"] = _tradeSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _instrument.StrategyParameters["BacktestChartSplitterRatioV2"] = _chartSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _instrument.StrategyParameters["BacktestTopSplitterDistanceV2"] = _mainSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _instrument.StrategyParameters["BacktestTradeSplitterDistanceV2"] = _bottomSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _instrument.StrategyParameters["BacktestChartSplitterDistanceV2"] = _rightSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _instrument.StrategyParameters["BacktestParameterStatusSplitterRatioV1"] = _parameterStatusSplitRatio.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _instrument.StrategyParameters["BacktestParameterStatusSplitterDistanceV1"] = _parameterStatusSplit.SplitterDistance.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _instrument.StrategyParameters["BacktestSplittersWindowMaximizedV2"] =
             (WindowState == FormWindowState.Maximized).ToString();
     }
@@ -555,6 +618,21 @@ public partial class BacktestForm : Form
     private string? GetSetting(string key) =>
         _instrument.StrategyParameters.TryGetValue(key, out var value) ? value : null;
 
+    private void BacktestForm_FormClosing(object? sender, FormClosingEventArgs e)
+    {
+        try
+        {
+            SaveWindowSettings();
+            _persistConfiguration();
+        }
+        catch (Exception ex)
+        {
+            e.Cancel = true;
+            MessageBox.Show(this, ex.Message, "Uložení nastavení simulace se nezdařilo",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
     private void SaveWindowSettings()
     {
         SaveParameters();
@@ -586,14 +664,15 @@ public partial class BacktestForm : Form
                 bool instrumentPrice = column.DataPropertyName is nameof(BacktestTrade.EntryPrice) or
                     nameof(BacktestTrade.ExitPrice) or nameof(BacktestTrade.EntryMarketPrice) or
                     nameof(BacktestTrade.ExitMarketPrice) or nameof(BacktestTrade.EntryReferencePrice) or
-                    nameof(BacktestTrade.ReversalReferencePrice) or nameof(BacktestTrade.ExitReferencePrice) or
-                    nameof(BacktestTrade.TrailingReferencePrice);
+                    nameof(BacktestTrade.ReversalReferencePrice) or nameof(BacktestTrade.TrailingPeakPrice) or
+                    nameof(BacktestTrade.ExitReferencePrice) or nameof(BacktestTrade.TrailingReferencePrice);
                 int priceDigits = _instrument.Digits > 0 ? Math.Clamp(_instrument.Digits, 0, 8) : 5;
                 column.DefaultCellStyle.Format = instrumentPrice ? $"N{priceDigits}" : "N2";
             }
 
-            if (column.DataPropertyName is nameof(BacktestTrade.EntryReferenceTimeUtc) or
-                nameof(BacktestTrade.ReversalReferenceTimeUtc) or nameof(BacktestTrade.TrailingPeakTimeUtc))
+            if (column.DataPropertyName is nameof(BacktestTrade.EntryTimeUtc) or nameof(BacktestTrade.ExitTimeUtc) or
+                nameof(BacktestTrade.EntryReferenceTimeUtc) or nameof(BacktestTrade.ReversalReferenceTimeUtc) or
+                nameof(BacktestTrade.TrailingPeakTimeUtc))
                 column.DefaultCellStyle.Format = "dd.MM.yyyy HH:mm";
             if (column.DataPropertyName == nameof(BacktestTrade.EntryReferenceTimeUtc))
             {
@@ -635,6 +714,11 @@ public partial class BacktestForm : Form
 
     private void ConfigureTradeColumns()
     {
+        SetTradeColumn(nameof(BacktestTrade.EntryTimeUtc), "Vstup (lokální čas)");
+        SetTradeColumn(nameof(BacktestTrade.ExitTimeUtc), "Výstup (lokální čas)");
+        SetTradeColumn(nameof(BacktestTrade.EntryReferenceTimeUtc), "Čas 1. reference (lokální)");
+        SetTradeColumn(nameof(BacktestTrade.ReversalReferenceTimeUtc), "Čas 2. reference (lokální)");
+        SetTradeColumn(nameof(BacktestTrade.TrailingPeakTimeUtc), "Čas maxima SL (lokální)");
         SetTradeColumn(nameof(BacktestTrade.EntryEur), "Entry move (EUR)");
         SetTradeColumn(nameof(BacktestTrade.SpreadPips), "Spread (pips)").Visible = false;
         SetTradeColumn(nameof(BacktestTrade.SpreadEur), "Spread (EUR)").Visible = true;
@@ -648,6 +732,7 @@ public partial class BacktestForm : Form
         SetTradeColumn(nameof(BacktestTrade.ReversalReferencePrice), "Reference 2. pohybu").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.ReversalReferenceTimeUtc), "Čas 2. reference").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.TrailingPeakTimeUtc), "Čas maxima trailing SL").Visible = true;
+        SetTradeColumn(nameof(BacktestTrade.TrailingPeakPrice), "Cena maxima trailing SL").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.ExitReferencePrice), "Exit reference").Visible = false;
         SetTradeColumn(nameof(BacktestTrade.TrailingReferencePrice), "Trailing SL reference (H/L)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.MaximumProfitEur), "Nejvyšší průběžný zisk (EUR)").Visible = true;
@@ -676,7 +761,8 @@ public partial class BacktestForm : Form
         gridTrades.Columns[nameof(BacktestTrade.ReversalReferencePrice)]!.DisplayIndex = 6;
         gridTrades.Columns[nameof(BacktestTrade.ReversalReferenceTimeUtc)]!.DisplayIndex = 7;
         gridTrades.Columns[nameof(BacktestTrade.TrailingPeakTimeUtc)]!.DisplayIndex = 8;
-        gridTrades.Columns[nameof(BacktestTrade.EntryEur)]!.DisplayIndex = 9;
+        gridTrades.Columns[nameof(BacktestTrade.TrailingPeakPrice)]!.DisplayIndex = 9;
+        gridTrades.Columns[nameof(BacktestTrade.EntryEur)]!.DisplayIndex = 10;
     }
 
     private DataGridViewColumn SetTradeColumn(string name, string headerText)
@@ -694,7 +780,7 @@ public partial class BacktestForm : Form
         lblReversalMove.Visible = !isTrendStrategy;
         nudReversalMove.Visible = !isTrendStrategy;
         btnRun.Enabled = isSupportedStrategy && !UseWaitCursor;
-        btnOptimize.Enabled = isTrendStrategy && !UseWaitCursor;
+        btnOptimize.Enabled = isSupportedStrategy && !UseWaitCursor;
         if (_initializingStrategyControls)
         {
             _lastSelectedStrategyIndex = cboStrategyType.SelectedIndex;
@@ -712,6 +798,40 @@ public partial class BacktestForm : Form
     {
         if (gridTrades.CurrentRow?.DataBoundItem is BacktestTrade trade)
             _chart?.HighlightTrade(trade);
+    }
+
+    private static void gridTrades_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
+    {
+        if (e.Value is not DateTime utcTime) return;
+        e.Value = utcTime.ToLocalTime();
+        e.FormattingApplied = true;
+    }
+
+    private void gridOptimization_SelectionChanged(object? sender, EventArgs e)
+    {
+        _btnApplyOptimization.Enabled = gridOptimization.CurrentRow?.DataBoundItem is OptimizationRow;
+    }
+
+    private void ApplySelectedOptimization()
+    {
+        if (gridOptimization.CurrentRow?.DataBoundItem is not OptimizationRow row)
+            return;
+
+        ReversalStrategyParameters parameters = row.Parameters;
+        _initializingStrategyControls = true;
+        cboStrategyType.SelectedIndex = parameters.StrategyType == "ReversalEntry" ? 1 : 0;
+        nudMarginPercent.Value = Math.Clamp(parameters.MarginPerTradeEur / _freeMarginEur * 100m,
+            nudMarginPercent.Minimum, nudMarginPercent.Maximum);
+        nudEntryMove.Value = Math.Clamp(parameters.EntryMoveEur, nudEntryMove.Minimum, nudEntryMove.Maximum);
+        nudReversalMove.Value = Math.Clamp(parameters.ReversalMoveEur, nudReversalMove.Minimum, nudReversalMove.Maximum);
+        nudLookbackMinutes.Value = Math.Clamp(parameters.LookbackMinutes, (int)nudLookbackMinutes.Minimum, (int)nudLookbackMinutes.Maximum);
+        nudTakeProfit.Value = Math.Clamp(parameters.TakeProfitEur, nudTakeProfit.Minimum, nudTakeProfit.Maximum);
+        nudTrailingStop.Value = Math.Clamp(parameters.TrailingStopEur, nudTrailingStop.Minimum, nudTrailingStop.Maximum);
+        nudConcurrentTrades.Value = Math.Clamp(parameters.ConcurrentTrades, (int)nudConcurrentTrades.Minimum, (int)nudConcurrentTrades.Maximum);
+        _initializingStrategyControls = false;
+        _lastSelectedStrategyIndex = cboStrategyType.SelectedIndex;
+        SaveParameters();
+        lblStatus.Text = "Vybraná kombinace byla nastavena do parametrů simulace. Spusťte simulaci pro její ověření.";
     }
 
     private static void gridResults_RowPrePaint(object? sender, DataGridViewRowPrePaintEventArgs e)
@@ -732,7 +852,7 @@ public partial class BacktestForm : Form
     {
         bool strategySupported = cboStrategyType.SelectedIndex is 0 or 1;
         btnRun.Enabled = !busy && strategySupported;
-        btnOptimize.Enabled = !busy && cboStrategyType.SelectedIndex == 0;
+        btnOptimize.Enabled = !busy && strategySupported;
         UseWaitCursor = busy;
     }
 
@@ -751,10 +871,12 @@ public partial class BacktestForm : Form
 
     private sealed class OptimizationRow
     {
-        public decimal MarginPerTradeEur { get; set; }
+        [Browsable(false)]
+        public ReversalStrategyParameters Parameters { get; set; } = new();
+        public decimal MarginPercent { get; set; }
         public decimal EntryMoveEur { get; set; }
+        public decimal ReversalMoveEur { get; set; }
         public int LookbackMinutes { get; set; }
-        public decimal SpreadPips { get; set; }
         public decimal TakeProfitEur { get; set; }
         public decimal TrailingStopEur { get; set; }
         public int ConcurrentTrades { get; set; }

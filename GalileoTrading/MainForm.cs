@@ -258,6 +258,8 @@ public partial class MainForm : Form
     {
         var favorites = _config.Instruments.Where(i => i.Favorite).ToList();
         gridFavorites.DataSource = new BindingList<InstrumentConfig>(favorites);
+        gridFavorites.Columns["FavoriteSpreadPips"]!.ToolTipText =
+            "cTrader nevrací pevný spread v metadatech instrumentu. Zadej ručně typický spread v pipech; historický spread se nemění v čase.";
         gridFavorites.Refresh();
     }
 
@@ -284,10 +286,13 @@ public partial class MainForm : Form
                 return;
             }
 
-            decimal startingFreeMargin = _accountSummary?.FreeMargin ?? _accountSummary?.Balance ?? 10000m;
+            decimal freeMargin = _accountSummary?.FreeMargin ?? 0m;
+            decimal startingFreeMargin = freeMargin > 0m
+                ? freeMargin
+                : _accountSummary?.Balance is decimal balance && balance > 0m ? balance : 10000m;
             decimal accountLeverage = _accountSummary?.Leverage ?? 0m;
             bool swapFree = _accountSummary?.SwapFree ?? false;
-            using var dialog = new BacktestForm(_database, _api, _api.AccountId, item, startingFreeMargin, accountLeverage, swapFree);
+            using var dialog = new BacktestForm(_database, _api, _api.AccountId, item, startingFreeMargin, accountLeverage, swapFree, SaveConfig);
             dialog.ShowDialog(this);
             SaveConfig();
         }
@@ -303,6 +308,20 @@ public partial class MainForm : Form
                 Log($"Strategie '{item.StrategyName}' nastavena pro {item.Code}. Automatické obchodování není implementované.");
             }
         }
+    }
+
+    private void gridFavorites_CellValidating(object? sender, DataGridViewCellValidatingEventArgs e)
+    {
+        if (e.RowIndex < 0 || gridFavorites.Columns[e.ColumnIndex].Name != "FavoriteSpreadPips") return;
+        if (decimal.TryParse(Convert.ToString(e.FormattedValue), System.Globalization.NumberStyles.Number,
+                System.Globalization.CultureInfo.CurrentCulture, out var spreadPips) && spreadPips >= 0m)
+        {
+            gridFavorites.Rows[e.RowIndex].ErrorText = "";
+            return;
+        }
+
+        e.Cancel = true;
+        gridFavorites.Rows[e.RowIndex].ErrorText = "Spread musí být nezáporné číslo v pipech.";
     }
 
     private void gridFavorites_CurrentCellDirtyStateChanged(object? sender, EventArgs e)

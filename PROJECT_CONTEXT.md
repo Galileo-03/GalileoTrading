@@ -284,14 +284,18 @@ extrému alespoň o „Druhý pohyb pro vstup (EUR)“. Při prvním pohybu dol�
 nahoru otevře BUY; při prvním pohybu nahoru a návratu dolů otevře SELL. Obě fáze
 musí nastat v rámci maximálního stáří od původní referenční svíčky. Prahy se
 převádějí na EUR při zadané marži a páce a při signalizaci se odečítá zadaný
-spread. Obě strategie sdílejí řízení výstupů Take Profit a trailing SL v EUR
+spread. Marže se zadává jako procento volného kapitálu simulace a před výpočtem
+se převádí na částku EUR. Obě strategie sdílejí řízení výstupů Take Profit a trailing SL v EUR
+
 (hodnota 0 vypne daný výstup). Trailing SL je kladná vzdálenost od nejlepšího
 čistého P/L od okamžiku otevření pozice; výchozí maximum je P/L po započtení
 vstupního spreadu. Stop může uzavřít obchod i ve ztrátě, pokud pokles od maxima
 dosáhne zadané vzdálenosti.
-Marže se zadává jako pevná částka EUR na obchod; starší procentní konfigurace
-se migruje podle počátečního kapitálu. Aktivní pozice rezervují marži a dostupná
-marže zohledňuje i průběžný nerealizovaný P/L. SDK 1.4.4 přímo nevrací free
+Marže se zadává jako procento volného kapitálu simulace a pro výpočet se
+převádí na částku EUR; starší částky marže se migrují na procento podle volného
+kapitálu. Aktivní pozice rezervují marži a dostupná marže zohledňuje i průběžný
+nerealizovaný P/L.
+SDK 1.4.4 přímo nevrací free
 margin, proto UI označuje počáteční kapitál a výsledek se nesmí vydávat za přesný
 tickový výsledek. Otevřené pozice na konci historie se zahrnou poslední cenou
 (mark-to-market) a drawdown počítá i jejich průběžný P/L. Po startu historie i
@@ -301,7 +305,7 @@ okno. BUY minimum a SELL maximum se udržují nezávisle v klouzavém okně.
 Obě počáteční reference se zakládají na Open první svíčky; reference pro signál
 používá pouze dokončené předchozí svíčky, aby High/Low aktuální svíčky nemohlo
 zpětně vytvořit signál. TP i trailing SL se vyhodnocují z M1 High/Low a výstupní cena odpovídá přesné ceně limitu. V každé svíčce se nejprve aktualizuje dosavadní nejlepší P/L z příznivého extrému, poté se ověří trailing SL proti nepříznivému extrému a nakonec TP; při zásahu obou limitů v jedné M1 svíčce má přednost SL. Toto konzervativní pravidlo řeší nejisté pořadí intrabar pohybů. Trailing SL je aktivní od vstupu: nejlepší P/L se inicializuje na P/L po započtení vstupního spreadu a reference ceny se posouvá při novém maximu. Obchod se uzavře, pokud pokles od nejlepšího P/L dosáhne kladně zadané vzdálenosti trailing SL; tím lze omezit ztrátu i před dosažením zisku. Výstup se provede za vypočtenou cenu stopu.
-Grid zobrazuje cenu i čas první vstupní reference, u strategie obratu také cenu a čas druhé reference (extrému před vstupem), čas maxima P/L použitého při uzavření na trailing SL, referenci trailing stopu a nejvyšší průběžný zisk a ztrátu. V grafu je první reference oranžová a druhá fialová; čas maxima trailing SL je v gridu modře zvýrazněn. Duplicitní výstupní hodnota v EUR je nahrazena jediným čistým výsledkem obchodu.
+Grid zobrazuje cenu i čas první vstupní reference, u strategie obratu také cenu a čas druhé reference (extrému před vstupem), čas a cenu nejlepšího P/L použitého při uzavření na trailing SL, referenci trailing stopu a nejvyšší průběžný zisk a ztrátu. V grafu je první reference oranžová, druhá fialová a maximum trailing SL modře označené s cenovým popiskem; čas maxima trailing SL je v gridu modře zvýrazněn. Duplicitní výstupní hodnota v EUR je nahrazena jediným čistým výsledkem obchodu.
 Páka účtu se z API zobrazí samostatně. Účetní i dynamické páky cTraderu jsou
 v API vyjádřeny v setinách (např. hodnota 2500 znamená 25:1); obě se před
 porovnáním převádějí na běžný poměr. U instrumentu s dynamickým leverage
@@ -309,11 +313,14 @@ profilem používá backtest nejnižší hodnotu tierů omezenou pákou účtu, 
 konzervativní ochrana proti nadhodnocení, nikoli přesný výpočet tieru pro
 konkrétní objem. Spread se zadává ručně v pipech (cTrader jej typicky zobrazuje
 v pipech); při připojení se načítá `PipPosition` a spread se pro simulaci
-převádí na cenu instrumentu. Historické M1 bary neobsahují historický bid/ask
-spread, takže zadaná hodnota je pevný předpoklad, nikoli živá ani historická
-kotace. Backtest aplikuje polovinu spreadu při vstupu a výstupu; grid obchodů
-zobrazuje odhad nákladu celého spreadu v EUR vedle swapu, zatímco optimalizace
-stále uvádí zadané pips. Grid obsahuje ceny instrumentu i ceny exekuce. Pokud je limit
+převádí na cenu instrumentu. cTrader Open API metadata instrumentu neposkytují
+pevný spread; aktuální bid/ask lze získat jen jako živé spot kotace a tato aplikace
+neodebírá jejich stream ani nemá historický bid/ask. Proto se typický spread
+zadává ručně v pipech ve sloupci instrumentu na záložce Oblíbené a simulace jej
+odtud načítá; jde o pevný předpoklad, nikoli historickou kotaci. Backtest aplikuje
+polovinu spreadu při vstupu a výstupu; grid obchodů
+zobrazuje odhad nákladu celého spreadu v EUR vedle swapu. Grid obsahuje ceny
+instrumentu i ceny exekuce. Pokud je limit
 souběžných obchodů plný, signálový extrém se nespotřebuje a lze jej otevřít po
 uvolnění slotu, pokud podmínka stále platí. Použitý extrém se eviduje podle
 konkrétní M1 svíčky a směru otevřeného obchodu. Historická M1 data se ukládají
@@ -322,14 +329,37 @@ bez obchodních příkazů.
 
 Konfigurace obsahuje konkrétní datum začátku historie. Nové instrumenty
 začínají stahovat od tohoto data; existující instrumenty se načítají pouze
-a od nejnovějšího uloženého M1 bodu. Formulář backtestu ukládá parametry k
-konkrétnímu oblíbenému instrumentu a nabízí počet souběžných obchodů. Výchozí
+a od nejnovějšího uloženého M1 bodu. Formulář backtestu ukládá datum simulace od/do
+a načítá včetně celého koncového dne; pro reprodukovatelné srovnání je nutné
+ponechat stejný interval i stejný uložený rozsah M1 dat. Parametry a interval
+strategie se ukládají ke konkrétnímu oblíbenému instrumentu; formulář nabízí
+počet souběžných obchodů. Výchozí
 hodnota je jeden otevřený obchod. Typ strategie je uložen jako identifikátor
 strategie; podporováno je pokračování v trendu a vstup po obratu. Parametry jsou
-ukládány odděleně pod prefixem příslušné strategie.
+ukládány odděleně pod prefixem příslušné strategie. Optimalizace je deterministická
+pro stejné svíčky a nastavení a provádí vyčerpávající prohledání pevné mřížky
+kandidátů, nikoli odhad hodnot učením:
+marže je 50/100/150 % aktuální hodnoty (oříznutá volným kapitálem), počet
+souběžných obchodů 1/2/3, první pohyb 2/5/10 EUR, stáří reference 5/15/60 min,
+TP 5/10/20 EUR a trailing SL 2/5/10 EUR. Pro vstup po obratu se navíc testuje
+druhý pohyb 2/4/8 EUR, tedy až 2187 kombinací; trendová strategie má až 729.
+Je-li nastaven nižší limit, kandidáti se vzorkují rovnoměrně přes celou mřížku;
+hodnota 729 je součin šesti tříprvkových parametrů trendové strategie, nikoli
+počet optimalizačních iterací odhadovaných algoritmem. Hodnoty nad počtem
+kandidátů nepřidají nové kombinace; pro širší hledání je třeba rozšířit mřížku.
+V každé simulaci zůstávají spread, páka, swapy a nastavení reference pevné.
+Formulář má dvousloupcové parametry nastavené v Designeru a oddělovací splitter před souhrnem výsledku.
+Časové údaje v gridu se převádějí z UTC na lokální čas stejně jako popisky grafu.
+Výsledky jsou řazeny podle výnosu a následně úspěšnosti a zobrazují všechny
+otestované kombinace. Vybraný řádek lze tlačítkem přenést do parametrů simulace.
+
 Hlavní i backtestové okno ukládají
-pozici, velikost a příznak maximalizace. Backtest ukládá pozice všech splitterů
-a šířky obchodních/optimalizačních sloupců; hlavní okno ukládá šířky sloupců
+pozici, velikost a příznak maximalizace. Backtest ukládá poměry i pixelové pozice všech splitterů při zavření dialogu a
+konfiguraci ihned persistuje; při obnově použije uloženou pozici pro stejné
+maximalizované/normalizované okno, jinak uložený poměr. Ukládá také šířky
+obchodních/optimalizačních sloupců; dělící poměr parametrů a textového výsledku
+se také ukládá. Hlavní okno ukládá šířky sloupců
+
 instrumentů, oblíbených, otevřených obchodů i historie. Před opakovanou simulací
 se uloží aktuální šířky obchodního/optimalizačního gridu, takže jejich uživatelské
 změny po otevření formuláře nejsou výpočtem simulace přepsány. Splittery a oba

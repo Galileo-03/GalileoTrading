@@ -47,6 +47,7 @@ public sealed class InstrumentConfig
     public bool Watch { get; set; }
     public bool AutoTrading { get; set; }
     public decimal MarginEur { get; set; } = 100m;
+    public decimal SpreadPips { get; set; }
     public decimal StopLossEur { get; set; } = 5m;
     public decimal TakeProfitEur { get; set; } = 10m;
     public string StrategyName { get; set; } = "";

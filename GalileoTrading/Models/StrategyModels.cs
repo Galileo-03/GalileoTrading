@@ -54,6 +54,7 @@ public sealed class BacktestTrade
     public decimal? ReversalReferencePrice { get; set; }
     public DateTime? ReversalReferenceTimeUtc { get; set; }
     public DateTime? TrailingPeakTimeUtc { get; set; }
+    public decimal? TrailingPeakPrice { get; set; }
     public decimal EntryMovePercent { get; set; }
     public decimal EntryChangePercent { get; set; }
     public string EntryReason { get; set; } = "";

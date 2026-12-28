@@ -406,6 +406,7 @@ partial class MainForm
         gridFavorites.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
         gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteCode", HeaderText = "Kód", DataPropertyName = "Code", ReadOnly = true, Width = 85 });
         gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteName", HeaderText = "Název", DataPropertyName = "Name", ReadOnly = true, Width = 120 });
+        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteSpreadPips", HeaderText = "Spread (pips, ruční)", DataPropertyName = "SpreadPips", ReadOnly = false, Width = 110, DefaultCellStyle = new DataGridViewCellStyle { Format = "N1" } });
         gridFavorites.Columns.Add(new DataGridViewCheckBoxColumn { Name = "FavoriteWatch", HeaderText = "Sledovat", DataPropertyName = "Watch", Width = 70 });
         gridFavorites.Columns.Add(new DataGridViewCheckBoxColumn { Name = "FavoriteAuto", HeaderText = "Auto", DataPropertyName = "AutoTrading", Width = 60 });
 
@@ -415,6 +416,7 @@ partial class MainForm
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "RemoveFavorite", HeaderText = "Oblíbené", Text = "Odebrat", UseColumnTextForButtonValue = true, Width = 90 });
         gridFavorites.CellContentClick += gridFavorites_CellContentClick;
         gridFavorites.CellValueChanged += gridFavorites_CellValueChanged;
+        gridFavorites.CellValidating += gridFavorites_CellValidating;
         gridFavorites.CurrentCellDirtyStateChanged += gridFavorites_CurrentCellDirtyStateChanged;
         tabFavorites.Controls.Add(chkGlobalAutoTrading);
         tabFavorites.Controls.Add(gridFavorites);

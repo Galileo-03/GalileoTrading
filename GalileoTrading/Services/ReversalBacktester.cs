@@ -98,7 +98,9 @@ public sealed class ReversalBacktester
                 {
                     trade.PeakProfit = currentPeakProfit;
                     trade.PeakProfitTimeUtc = candle.TimeUtc;
-                    trade.TrailingReferencePrice = favorablePnl >= pnl ? favorableMarketPrice : close;
+                    trade.PeakProfitPrice = favorablePnl >= pnl ? favorableMarketPrice : close;
+                    trade.TrailingReferencePrice = trade.PeakProfitPrice;
+
                 }
 
                 string? reason = null;
@@ -169,6 +171,7 @@ public sealed class ReversalBacktester
                     ReversalReferencePrice = trade.ReversalReferenceTimeUtc.HasValue ? trade.ReversalReference : null,
                     ReversalReferenceTimeUtc = trade.ReversalReferenceTimeUtc,
                     TrailingPeakTimeUtc = reason == "Trailing SL" ? trade.PeakProfitTimeUtc : null,
+                    TrailingPeakPrice = reason == "Trailing SL" ? trade.PeakProfitPrice : null,
                     EntryMovePercent = trade.EntryMovePercent,
                     EntryChangePercent = trade.EntryChangePercent,
                     EntryReason = trade.EntryReason,
@@ -312,6 +315,7 @@ public sealed class ReversalBacktester
                 CurrentProfit = initialProfit,
                 PeakProfit = initialProfit,
                 PeakProfitTimeUtc = candle.TimeUtc,
+                PeakProfitPrice = close,
                 MaximumProfitEur = Math.Max(0m, initialProfit),
                 MaximumLossEur = Math.Max(0m, -initialProfit),
                 TrailingReferencePrice = close
@@ -355,6 +359,7 @@ public sealed class ReversalBacktester
                 ReversalReferencePrice = trade.ReversalReferenceTimeUtc.HasValue ? trade.ReversalReference : null,
                 ReversalReferenceTimeUtc = trade.ReversalReferenceTimeUtc,
                 TrailingPeakTimeUtc = null,
+                TrailingPeakPrice = null,
                 EntryMovePercent = trade.EntryMovePercent,
                 EntryChangePercent = trade.EntryChangePercent,
                 EntryReason = trade.EntryReason,
@@ -551,6 +556,7 @@ public sealed class ReversalBacktester
         public decimal AccruedSwapEur { get; set; }
         public decimal PeakProfit { get; set; }
         public DateTime PeakProfitTimeUtc { get; set; }
+        public decimal PeakProfitPrice { get; set; }
         public decimal TrailingReferencePrice { get; set; }
         public decimal MaximumProfitEur { get; set; }
         public decimal MaximumLossEur { get; set; }
@@ -560,38 +566,44 @@ public sealed class ReversalBacktester
         IEnumerable<CandleRow> candles,
         decimal startingFreeMarginEur,
         ReversalStrategyParameters baseParameters,
-        int maximumCombinations = 729)
+        int maximumCombinations = 2187)
     {
+        ArgumentNullException.ThrowIfNull(candles);
+        ArgumentNullException.ThrowIfNull(baseParameters);
+        CandleRow[] candleSnapshot = candles.ToArray();
         if (baseParameters.MarginPerTradeEur > startingFreeMarginEur)
-            throw new ArgumentOutOfRangeException(nameof(baseParameters), "Marže na obchod převyšuje počáteční kapitál simulace.");
+            throw new ArgumentOutOfRangeException(nameof(baseParameters), "Marže na obchod převyšuje počáteční kapitál.");
+
         var marginValues = new[]
         {
             Math.Max(0.01m, baseParameters.MarginPerTradeEur * 0.5m),
             baseParameters.MarginPerTradeEur,
             Math.Min(startingFreeMarginEur, baseParameters.MarginPerTradeEur * 1.5m)
         }.Distinct().ToArray();
-        var concurrentValues = new[] { 1, 2, 3 };
-        var entryValues = new[] { 2m, 5m, 10m };
-        var lookbackValues = new[] { 5, 15, 60 };
-        var takeProfitValues = new[] { 5m, 10m, 20m };
-        var trailingValues = new[] { 2m, 5m, 10m };
-        var results = new List<BacktestResult>();
-        int combinations = 0;
+        int[] concurrentValues = [1, 2, 3];
+        decimal[] entryValues = [2m, 5m, 10m];
+        int[] lookbackValues = [5, 15, 60];
+        decimal[] takeProfitValues = [5m, 10m, 20m];
+        decimal[] trailingValues = [2m, 5m, 10m];
+        decimal[] reversalValues = baseParameters.StrategyType == "ReversalEntry"
+            ? [2m, 4m, 8m]
+            : [baseParameters.ReversalMoveEur];
 
-        foreach (var margin in marginValues)
-        foreach (var concurrent in concurrentValues)
-        foreach (var entry in entryValues)
-        foreach (var lookback in lookbackValues)
-        foreach (var tp in takeProfitValues)
-        foreach (var trailing in trailingValues)
-        {
-            if (combinations >= Math.Max(1, maximumCombinations)) break;
-            combinations++;
-            results.Add(Run(candles, startingFreeMarginEur, new ReversalStrategyParameters
+        var candidates = (
+            from margin in marginValues
+            from concurrent in concurrentValues
+            from entry in entryValues
+            from lookback in lookbackValues
+            from tp in takeProfitValues
+            from trailing in trailingValues
+            from reversal in reversalValues
+            select new ReversalStrategyParameters
             {
+                StrategyType = baseParameters.StrategyType,
                 MarginPerTradeEur = margin,
                 ConcurrentTrades = concurrent,
                 EntryMoveEur = entry,
+                ReversalMoveEur = reversal,
                 LookbackMinutes = lookback,
                 SpreadPrice = baseParameters.SpreadPrice,
                 SpreadPips = baseParameters.SpreadPips,
@@ -612,13 +624,20 @@ public sealed class ReversalBacktester
                 IncludePreviousTradePeriod = baseParameters.IncludePreviousTradePeriod,
                 TakeProfitEur = tp,
                 TrailingStopEur = trailing
-            }));
+            }).ToArray();
+
+        int combinationLimit = Math.Clamp(maximumCombinations, 1, candidates.Length);
+        IEnumerable<ReversalStrategyParameters> selectedCandidates = candidates;
+        if (combinationLimit < candidates.Length)
+        {
+            selectedCandidates = Enumerable.Range(0, combinationLimit)
+                .Select(index => candidates[(int)((long)index * (candidates.Length - 1) / Math.Max(1, combinationLimit - 1))]);
         }
 
-        return results
-            .OrderByDescending(r => r.ReturnPercent)
-            .ThenByDescending(r => r.WinRatePercent)
-            .Take(10)
+        return selectedCandidates
+            .Select(candidate => Run(candleSnapshot, startingFreeMarginEur, candidate))
+            .OrderByDescending(result => result.ReturnPercent)
+            .ThenByDescending(result => result.WinRatePercent)
             .ToArray();
     }
 }

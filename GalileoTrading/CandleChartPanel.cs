@@ -209,6 +209,12 @@ public sealed class CandleChartPanel : Panel
                 DrawEntryReference(e.Graphics, plot, step, startIndex, _stride, sampledCount,
                     FindCandleIndex(_selectedTrade.ReversalReferenceTimeUtc.Value, 0),
                     _selectedTrade.ReversalReferencePrice.GetValueOrDefault(), min, range, Color.MediumPurple);
+            if (_selectedTrade.ExitReason == "Trailing SL" && _selectedTrade.TrailingPeakTimeUtc.HasValue &&
+                _selectedTrade.TrailingPeakPrice.HasValue)
+                DrawEntryReference(e.Graphics, plot, step, startIndex, _stride, sampledCount,
+                    FindCandleIndex(_selectedTrade.TrailingPeakTimeUtc.Value, 0),
+                    _selectedTrade.TrailingPeakPrice.Value, min, range, Color.DodgerBlue,
+                    $"MAX {_selectedTrade.TrailingPeakPrice.Value:0.####}");
         }
 
         if (!_mouseInside) return;
@@ -374,6 +380,15 @@ public sealed class CandleChartPanel : Panel
             requiredStart = Math.Min(requiredStart, reversalReferenceIndex);
             requiredEnd = Math.Max(requiredEnd, reversalReferenceIndex);
         }
+        if (_selectedTrade.TrailingPeakTimeUtc.HasValue)
+        {
+            int peakIndex = FindCandleIndex(_selectedTrade.TrailingPeakTimeUtc.Value, 0);
+            if (peakIndex >= 0)
+            {
+                requiredStart = Math.Min(requiredStart, peakIndex);
+                requiredEnd = Math.Max(requiredEnd, peakIndex);
+            }
+        }
         if (requiredStart >= _windowStart && requiredEnd < visibleEnd) return;
 
         int tradeLength = requiredEnd - requiredStart + 1;
@@ -394,7 +409,7 @@ public sealed class CandleChartPanel : Panel
 
     private static void DrawEntryReference(
         Graphics graphics, Rectangle plot, float step, int startIndex, int stride, int sampledCount,
-        int dataIndex, decimal referencePrice, decimal min, decimal range, Color color)
+        int dataIndex, decimal referencePrice, decimal min, decimal range, Color color, string? label = null)
     {
         if (dataIndex < startIndex || dataIndex >= startIndex + sampledCount * stride) return;
         int sampled = Math.Clamp((dataIndex - startIndex) / stride, 0, sampledCount - 1);
@@ -404,6 +419,8 @@ public sealed class CandleChartPanel : Panel
         using var brush = new SolidBrush(color);
         graphics.DrawLine(pen, x, plot.Top, x, plot.Bottom);
         graphics.FillEllipse(brush, x - 4f, y - 4f, 8f, 8f);
+        if (label is not null)
+            graphics.DrawString(label, SystemFonts.MessageBoxFont, brush, Math.Min(plot.Right - 80f, x + 5f), Math.Max(plot.Top, y - 18f));
     }
 
     private readonly record struct ChartSample(int Index, decimal Low, decimal High, decimal Close);
