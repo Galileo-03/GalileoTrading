@@ -83,9 +83,10 @@ dny. V logu se objevoval demo login `5983376`, account ID `49801496` a
 symbol ID `41`. **Tyto hodnoty jsou pouze historické výsledky testu.
 Nikdy je nehardcoduj.** Vždy používej hodnoty získané z API.
 
-Načítání otevřených pozic nebylo uživatelem zatím výslovně potvrzeno
-jako funkční. Předpokládej tedy, že je nutné aktuální implementaci
-prozkoumat a ověřit.
+Otevřené pozice se načítají přes `ProtoOAReconcileRes` po přihlášení a
+ručně ze záložky Otevřené obchody. Aktuální cena se zobrazuje z cTrader
+spot streamu; přímé P/L není SDK 1.4.4 dostupné a aplikace jej neodhaduje.
+Tuto funkcionalitu je stále třeba ověřit proti živému demo účtu.
 
 ### Přihlašovací údaje a OAuth
 
@@ -223,8 +224,12 @@ Požadované chování:
      min/max a podle kroku API metadat, povinný Stop Loss a explicitní
      potvrzení. Poloautomatický monitor vyžaduje stejné obchodní oprávnění,
      demo účet, EUR účet a úplná objemová metadata.
--   Monitor nepřistupuje k otevřeným pozicím ani je automaticky nezavírá.
-     SL/TP návrhy jsou orientační odhad z marže a efektivní páky, nikoli
+-   Monitor načítá otevřené pozice před návrhem, počítá limit souběžných
+     pozic pro instrument a po potvrzení znovu kontroluje limit i odhad
+     marže oproti zůstatku sníženému o již použitou marži. API požadavek
+     limit kontroluje znovu bezprostředně před příkazem. Monitor pozice
+     automaticky nezavírá.
+-   SL/TP návrhy jsou orientační odhad z marže a efektivní páky, nikoli
      přesný brokerový výpočet peněžního rizika; jejich skutečné provedení
      i otevření pozice musí být ověřeno uživatelem na demo účtu.
 
@@ -239,9 +244,10 @@ EUR. Nejde o nominální hodnotu pozice.
      konkrétnímu instrumentu a brokerovi. Ruční formulář i monitor převádí
      loty pomocí `LotSize` a validuje `MinVolume`/`MaxVolume`/`StepVolume`.
      Reálné zadání objemu a příkazu je třeba ověřit na demo účtu.
--   Monitor používá uživatelem zvolený objem; z marže automaticky neurčuje
-     počet lotů. Marže je parametr strategie/backtestu, nikoli garance
-     skutečné marže, SL nebo TP brokerem.
+-   Monitor při prvním spuštění odhaduje marži pro platné objemy v rozsahu
+     instrumentu a volí největší objem, jehož konzervativní BUY/SELL marže
+     nepřekračuje strategickou marži; ruční volbu lotů ukládá do konfigurace.
+     Odhad se před návrhem a po potvrzení ověřuje pro konkrétní směr.
 -   Nepředpokládej univerzální páku ani univerzální velikost lotu.
 
 SL a TP se zadávají v peněžní hodnotě EUR, například: - SL = 5 EUR; - TP
@@ -456,9 +462,11 @@ SL/TP; - aktuální P/L.
 
 Požadavky: - ruční tlačítko Refresh; - později lze doplnit aktualizaci
 přes API eventy; - rozlišovat pozici od pending orderu; - zobrazit stav
-načítání a chyby; - ověřit správný účet a prostředí (demo/live). Přehled
-otevřených pozic zůstává read-only; ruční demo MARKET order je dostupný jen
-samostatným formulářem z Oblíbených a vyžaduje explicitní potvrzení.
+načítání a chyby; - ověřit správný účet a prostředí (demo/live). Přehled otevřených pozic zůstává read-only a načítá se po přihlášení
+nebo tlačítkem Obnovit. Aktuální cena je z cTrader spot streamu; P/L se
+nezobrazuje, protože jej SDK 1.4.4 přímo neposkytuje. Ruční demo MARKET
+order je dostupný samostatným formulářem z Oblíbených a vyžaduje explicitní
+potvrzení.
 
 ### 10.5 Konfigurace
 

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Reactive.Linq;
@@ -20,6 +21,7 @@ public sealed class CTraderApi : IDisposable
     private decimal _accountLeverage;
     private readonly Dictionary<long, ProtoOASymbol> _symbolDetailsById = new();
     private readonly Dictionary<long, decimal> _effectiveLeverageBySymbol = new();
+    private readonly SemaphoreSlim _orderGate = new(1, 1);
     private string _accessToken = "";
 
     public long AccountId => _accountId;
@@ -202,13 +204,7 @@ public sealed class CTraderApi : IDisposable
         }, ProtoOAPayloadType.ProtoOaTraderReq);
         var traderResponse = await traderTask.WaitAsync(TimeSpan.FromSeconds(20));
 
-        var reconcileTask = _client.OfType<ProtoOAReconcileRes>()
-            .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
-        await _client.SendMessage(new ProtoOAReconcileReq
-        {
-            CtidTraderAccountId = _accountId
-        }, ProtoOAPayloadType.ProtoOaReconcileReq);
-        var reconcileResponse = await reconcileTask.WaitAsync(TimeSpan.FromSeconds(20));
+        var reconcileResponse = await LoadReconcileAsync();
 
         var assetsTask = _client.OfType<ProtoOAAssetListRes>()
             .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
@@ -265,6 +261,70 @@ public sealed class CTraderApi : IDisposable
             SwapFree = trader.SwapFree,
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
+    }
+
+    public async Task<IReadOnlyList<OpenPosition>> LoadOpenPositionsAsync()
+    {
+        var response = await LoadReconcileAsync();
+        var symbolsById = Symbols.ToDictionary(symbol => symbol.Id, symbol => symbol.Code);
+        return response.Position.Select(position =>
+        {
+            var trade = position.TradeData;
+            string symbolCode = symbolsById.TryGetValue(trade.SymbolId, out string? code)
+                ? code
+                : trade.SymbolId.ToString(CultureInfo.InvariantCulture);
+            DateTimeOffset openedAt = trade.HasOpenTimestamp
+                ? DateTimeOffset.FromUnixTimeMilliseconds(trade.OpenTimestamp)
+                : DateTimeOffset.MinValue;
+            return new OpenPosition(
+                position.PositionId,
+                trade.SymbolId,
+                symbolCode,
+                trade.TradeSide == ProtoOATradeSide.Buy ? "BUY" : "SELL",
+                trade.Volume,
+                (decimal)position.Price,
+                position.HasStopLoss ? (decimal)position.StopLoss : null,
+                position.HasTakeProfit ? (decimal)position.TakeProfit : null,
+                position.HasUsedMargin ? position.UsedMargin * Scale(position.MoneyDigits) : 0m,
+                openedAt);
+        }).ToArray();
+    }
+
+    public async Task<IReadOnlyList<ExpectedMargin>> GetExpectedMarginsAsync(long symbolId,
+        IReadOnlyList<long> volumes)
+    {
+        var client = _client;
+        if (client is null || _accountId == 0)
+            throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
+        if (volumes.Count == 0 || volumes.Any(volume => volume <= 0))
+            throw new ArgumentException("Pro odhad marže je třeba zadat kladné objemy.", nameof(volumes));
+        if (!_symbolDetailsById.ContainsKey(symbolId))
+            throw new InvalidOperationException($"cTrader neposkytl metadata instrumentu ID {symbolId}.");
+
+        var responseTask = client.OfType<ProtoOAExpectedMarginRes>()
+            .Where(response => response.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+        var request = new ProtoOAExpectedMarginReq { CtidTraderAccountId = _accountId, SymbolId = symbolId };
+        request.Volume.AddRange(volumes.Distinct());
+        await client.SendMessage(request, ProtoOAPayloadType.ProtoOaExpectedMarginReq);
+        var response = await responseTask.WaitAsync(TimeSpan.FromSeconds(20));
+        decimal scale = Scale(response.MoneyDigits);
+        return response.Margin.Select(margin => new ExpectedMargin(
+            margin.Volume,
+            margin.BuyMargin * scale,
+            margin.SellMargin * scale)).ToArray();
+    }
+
+    private async Task<ProtoOAReconcileRes> LoadReconcileAsync()
+    {
+        var client = _client;
+        if (client is null || _accountId == 0)
+            throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
+
+        var responseTask = client.OfType<ProtoOAReconcileRes>()
+            .Where(response => response.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+        await client.SendMessage(new ProtoOAReconcileReq { CtidTraderAccountId = _accountId },
+            ProtoOAPayloadType.ProtoOaReconcileReq);
+        return await responseTask.WaitAsync(TimeSpan.FromSeconds(20));
     }
 
     private static decimal Scale(uint moneyDigits)
@@ -325,6 +385,45 @@ public sealed class CTraderApi : IDisposable
     }
 
     public async Task<DemoTradeReceipt> PlaceMarketOrderAsync(long symbolId, bool buy, long volume,
+        decimal stopLoss, decimal? takeProfit, int? maxConcurrentPositions = null,
+        decimal? accountCapitalEur = null)
+    {
+        if (maxConcurrentPositions is < 1)
+            throw new ArgumentOutOfRangeException(nameof(maxConcurrentPositions));
+        if (accountCapitalEur is <= 0m)
+            throw new ArgumentOutOfRangeException(nameof(accountCapitalEur));
+        if (!maxConcurrentPositions.HasValue && !accountCapitalEur.HasValue)
+            return await PlaceMarketOrderCoreAsync(symbolId, buy, volume, stopLoss, takeProfit);
+
+        await _orderGate.WaitAsync();
+        try
+        {
+            var activePositions = await LoadOpenPositionsAsync();
+            if (maxConcurrentPositions.HasValue)
+            {
+                int activeForSymbol = activePositions.Count(position => position.SymbolId == symbolId);
+                if (activeForSymbol >= maxConcurrentPositions.Value)
+                    throw new InvalidOperationException($"Počet otevřených pozic ({activeForSymbol}) již dosáhl limitu {maxConcurrentPositions.Value} pro tento instrument.");
+            }
+            if (accountCapitalEur is decimal capital)
+            {
+                var expectedMargins = await GetExpectedMarginsAsync(symbolId, [volume]);
+                var expectedMargin = expectedMargins.FirstOrDefault(margin => margin.Volume == volume)
+                    ?? throw new InvalidOperationException("cTrader nevrátil odhad marže před odesláním příkazu.");
+                decimal requiredMargin = buy ? expectedMargin.BuyMargin : expectedMargin.SellMargin;
+                decimal availableCapital = Math.Max(0m, capital - activePositions.Sum(position => position.UsedMargin));
+                if (requiredMargin <= 0m || requiredMargin > availableCapital)
+                    throw new InvalidOperationException($"Odhadovaná marže {requiredMargin:N2} EUR převyšuje dostupný kapitál po odečtení otevřených pozic ({availableCapital:N2} EUR); příkaz nebyl odeslán.");
+            }
+            return await PlaceMarketOrderCoreAsync(symbolId, buy, volume, stopLoss, takeProfit);
+        }
+        finally
+        {
+            _orderGate.Release();
+        }
+    }
+
+    private async Task<DemoTradeReceipt> PlaceMarketOrderCoreAsync(long symbolId, bool buy, long volume,
         decimal stopLoss, decimal? takeProfit)
     {
         var client = _client;

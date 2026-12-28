@@ -260,10 +260,13 @@ public sealed class CandleChartPanel : Panel
             var startCandle = _candles[Math.Min(_candles.Count - 1, _samples[startSample].Index)];
             int endSample = Math.Clamp((int)((end.X - plot.Left) / step), 0, sampledCount - 1);
             var endCandle = _candles[Math.Min(_candles.Count - 1, _samples[endSample].Index)];
-            decimal? estimate = EstimateProfit(startPrice, endPrice);
+            TimeSpan elapsed = endCandle.TimeUtc - startCandle.TimeUtc;
+            decimal? buyEstimate = EstimateProfit("BUY", startPrice, endPrice);
+            decimal? sellEstimate = EstimateProfit("SELL", startPrice, endPrice);
             text = $"{startCandle.TimeUtc.ToLocalTime():dd.MM HH:mm} → {endCandle.TimeUtc.ToLocalTime():dd.MM HH:mm}\n" +
+                   $"Časový rozdíl: {FormatElapsed(elapsed)}\n" +
                    $"Cena: {startPrice:N2} → {endPrice:N2} ({endPrice - startPrice:+0.00;-0.00;0.00})\n" +
-                   $"Pohyb v EUR: {FormatEstimate(estimate)} EUR";
+                   $"Pohyb BUY: {FormatEstimate(buyEstimate)} EUR | SELL: {FormatEstimate(sellEstimate)} EUR";
         }
         else
         {
@@ -288,17 +291,30 @@ public sealed class CandleChartPanel : Panel
     private static decimal PriceAtY(int y, Rectangle plot, decimal min, decimal range) =>
         min + range * (plot.Bottom - y) / plot.Height;
 
-    private decimal? EstimateProfit(decimal startPrice, decimal endPrice)
+    private decimal? EstimateProfit(string side, decimal startPrice, decimal endPrice)
     {
         if (_measurementParameters is null || startPrice <= 0m || endPrice <= 0m)
             return null;
 
-        decimal grossProfit = TradeEconomicsCalculator.CalculatePriceProfit(
-            "BUY", _measurementMarginEur, _measurementParameters.EffectiveLeverage, startPrice, startPrice, endPrice);
-        return Math.Abs(grossProfit);
+        decimal halfSpread = _measurementParameters.SpreadPrice / 2m;
+        decimal entryExecution = side == "BUY" ? startPrice + halfSpread : startPrice - halfSpread;
+        decimal exitExecution = side == "BUY" ? endPrice - halfSpread : endPrice + halfSpread;
+        if (entryExecution <= 0m || exitExecution <= 0m)
+            return null;
+        return TradeEconomicsCalculator.CalculatePriceProfit(
+            side, _measurementMarginEur, _measurementParameters.EffectiveLeverage, startPrice, entryExecution, exitExecution);
     }
 
-    private static string FormatEstimate(decimal? estimate) => estimate.HasValue ? estimate.Value.ToString("N2") : "—";
+    private static string FormatEstimate(decimal? estimate) => estimate.HasValue ? estimate.Value.ToString("+N2;-N2;0.00") : "—";
+
+    private static string FormatElapsed(TimeSpan elapsed)
+    {
+        string sign = elapsed < TimeSpan.Zero ? "-" : "+";
+        TimeSpan absolute = elapsed.Duration();
+        return absolute.TotalDays >= 1
+            ? $"{sign}{(int)absolute.TotalDays}d {absolute.Hours:00}:{absolute.Minutes:00}"
+            : $"{sign}{(int)absolute.TotalHours:00}:{absolute.Minutes:00}";
+    }
 
     private int FindCandleIndex(DateTime timeUtc, int startIndex)
     {

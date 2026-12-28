@@ -9,6 +9,7 @@ partial class TradeMonitorForm
     private Label lblInstrumentInfo = null!;
     private Label lblQuoteTitle = null!;
     private Label lblQuote = null!;
+    private Label lblStrategyProgress = null!;
     private Label lblVolumeTitle = null!;
     private Label lblVolumeRange = null!;
     private GroupBox grpParameters = null!;
@@ -29,6 +30,9 @@ partial class TradeMonitorForm
     private NumericUpDown nudTakeProfit = null!;
     private Label lblVolume = null!;
     private NumericUpDown nudLots = null!;
+    private Label lblConcurrentTrades = null!;
+    private NumericUpDown nudConcurrentTrades = null!;
+    private Label lblMarginSizing = null!;
     private CheckBox chkIncludePreviousTradePeriod = null!;
     private CandleChartPanel chartLive = null!;
     private Label lblStatus = null!;
@@ -51,6 +55,7 @@ partial class TradeMonitorForm
         lblInstrumentInfo = new Label();
         lblQuoteTitle = new Label();
         lblQuote = new Label();
+        lblStrategyProgress = new Label();
         lblVolumeTitle = new Label();
         lblVolumeRange = new Label();
         grpParameters = new GroupBox();
@@ -71,6 +76,9 @@ partial class TradeMonitorForm
         nudTakeProfit = new NumericUpDown();
         lblVolume = new Label();
         nudLots = new NumericUpDown();
+        lblConcurrentTrades = new Label();
+        nudConcurrentTrades = new NumericUpDown();
+        lblMarginSizing = new Label();
         chkIncludePreviousTradePeriod = new CheckBox();
         chartLive = new CandleChartPanel();
         lblStatus = new Label();
@@ -88,6 +96,7 @@ partial class TradeMonitorForm
         ((System.ComponentModel.ISupportInitialize)nudStopLoss).BeginInit();
         ((System.ComponentModel.ISupportInitialize)nudTakeProfit).BeginInit();
         ((System.ComponentModel.ISupportInitialize)nudLots).BeginInit();
+        ((System.ComponentModel.ISupportInitialize)nudConcurrentTrades).BeginInit();
         panelButtons.SuspendLayout();
         SuspendLayout();
         // 
@@ -98,24 +107,27 @@ partial class TradeMonitorForm
         layoutMain.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
         layoutMain.Controls.Add(lblInstrumentInfo, 0, 0);
         layoutMain.Controls.Add(lblQuote, 1, 1);
-        layoutMain.Controls.Add(lblVolumeRange, 1, 2);
-        layoutMain.Controls.Add(grpParameters, 0, 3);
-        layoutMain.Controls.Add(chartLive, 0, 4);
-        layoutMain.Controls.Add(lblStatus, 0, 5);
-        layoutMain.Controls.Add(panelButtons, 0, 6);
+        layoutMain.Controls.Add(lblStrategyProgress, 0, 2);
+        layoutMain.Controls.Add(lblVolumeRange, 1, 3);
+        layoutMain.Controls.Add(grpParameters, 0, 4);
+        layoutMain.Controls.Add(chartLive, 0, 5);
+        layoutMain.Controls.Add(lblStatus, 0, 6);
+        layoutMain.Controls.Add(panelButtons, 0, 7);
         layoutMain.Controls.Add(lblQuoteTitle, 0, 1);
-        layoutMain.Controls.Add(lblVolumeTitle, 0, 2);
+        layoutMain.Controls.Add(lblVolumeTitle, 0, 3);
         layoutMain.Dock = DockStyle.Fill;
         layoutMain.Padding = new Padding(12);
-        layoutMain.RowCount = 7;
+        layoutMain.RowCount = 8;
         layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));
         layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
+        layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 52F));
         layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
-        layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 170F));
+        layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 202F));
         layoutMain.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
         layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
         layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 44F));
         layoutMain.SetColumnSpan(lblInstrumentInfo, 2);
+        layoutMain.SetColumnSpan(lblStrategyProgress, 2);
         layoutMain.SetColumnSpan(grpParameters, 2);
         layoutMain.SetColumnSpan(chartLive, 2);
         layoutMain.SetColumnSpan(lblStatus, 2);
@@ -132,6 +144,9 @@ partial class TradeMonitorForm
         lblQuote.Dock = DockStyle.Fill;
         lblQuote.Text = "Čekám na spot stream…";
         lblQuote.TextAlign = ContentAlignment.MiddleLeft;
+        lblStrategyProgress.Dock = DockStyle.Fill;
+        lblStrategyProgress.Text = "Čekám na M1 data; BUY/SELL průběh se počítá z posledního lookback okna.";
+        lblStrategyProgress.TextAlign = ContentAlignment.MiddleLeft;
         lblVolumeTitle.Dock = DockStyle.Fill;
         lblVolumeTitle.Text = "Objemové limity:";
         lblVolumeTitle.TextAlign = ContentAlignment.MiddleLeft;
@@ -169,14 +184,19 @@ partial class TradeMonitorForm
         layoutParameters.Controls.Add(lblVolume, 2, 3);
         layoutParameters.Controls.Add(nudLots, 3, 3);
         layoutParameters.Controls.Add(chkIncludePreviousTradePeriod, 0, 4);
+        layoutParameters.Controls.Add(lblConcurrentTrades, 0, 5);
+        layoutParameters.Controls.Add(nudConcurrentTrades, 1, 5);
+        layoutParameters.Controls.Add(lblMarginSizing, 2, 5);
         layoutParameters.Dock = DockStyle.Fill;
-        layoutParameters.RowCount = 5;
-        layoutParameters.RowStyles.Add(new RowStyle(SizeType.Percent, 20F));
-        layoutParameters.RowStyles.Add(new RowStyle(SizeType.Percent, 20F));
-        layoutParameters.RowStyles.Add(new RowStyle(SizeType.Percent, 20F));
-        layoutParameters.RowStyles.Add(new RowStyle(SizeType.Percent, 20F));
-        layoutParameters.RowStyles.Add(new RowStyle(SizeType.Percent, 20F));
+        layoutParameters.RowCount = 6;
+        layoutParameters.RowStyles.Add(new RowStyle(SizeType.Percent, 16.66F));
+        layoutParameters.RowStyles.Add(new RowStyle(SizeType.Percent, 16.66F));
+        layoutParameters.RowStyles.Add(new RowStyle(SizeType.Percent, 16.66F));
+        layoutParameters.RowStyles.Add(new RowStyle(SizeType.Percent, 16.66F));
+        layoutParameters.RowStyles.Add(new RowStyle(SizeType.Percent, 16.66F));
+        layoutParameters.RowStyles.Add(new RowStyle(SizeType.Percent, 16.70F));
         layoutParameters.SetColumnSpan(chkIncludePreviousTradePeriod, 4);
+        layoutParameters.SetColumnSpan(lblMarginSizing, 2);
         // 
         // strategy inputs
         // 
@@ -218,6 +238,14 @@ partial class TradeMonitorForm
         chkIncludePreviousTradePeriod.AutoSize = true;
         chkIncludePreviousTradePeriod.Text = "Zahrnout předchozí obchodní období do reference";
         chkIncludePreviousTradePeriod.TextAlign = ContentAlignment.MiddleLeft;
+        lblConcurrentTrades.Dock = DockStyle.Fill;
+        lblConcurrentTrades.Text = "Souběžné obchody:";
+        lblConcurrentTrades.TextAlign = ContentAlignment.MiddleLeft;
+        nudConcurrentTrades.Dock = DockStyle.Fill;
+        nudConcurrentTrades.ThousandsSeparator = true;
+        lblMarginSizing.Dock = DockStyle.Fill;
+        lblMarginSizing.Text = "Marže pro objem se načítá z cTraderu.";
+        lblMarginSizing.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // chartLive
         // 
@@ -273,6 +301,7 @@ partial class TradeMonitorForm
         ((System.ComponentModel.ISupportInitialize)nudStopLoss).EndInit();
         ((System.ComponentModel.ISupportInitialize)nudTakeProfit).EndInit();
         ((System.ComponentModel.ISupportInitialize)nudLots).EndInit();
+        ((System.ComponentModel.ISupportInitialize)nudConcurrentTrades).EndInit();
         panelButtons.ResumeLayout(false);
         panelButtons.PerformLayout();
         ResumeLayout(false);

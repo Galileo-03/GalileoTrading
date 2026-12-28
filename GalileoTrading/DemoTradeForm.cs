@@ -9,6 +9,7 @@ public sealed partial class DemoTradeForm : Form
     private CTraderApi? _api;
     private InstrumentConfig? _instrument;
     private Action<string>? _log;
+    private Action? _persist;
     private IDisposable? _spotSubscription;
     private decimal? _bid;
     private decimal? _ask;
@@ -24,14 +25,16 @@ public sealed partial class DemoTradeForm : Form
         InitializeComponent();
     }
 
-    public DemoTradeForm(CTraderApi api, InstrumentConfig instrument, Action<string> log) : this()
+    public DemoTradeForm(CTraderApi api, InstrumentConfig instrument, Action<string> log, Action persist) : this()
     {
         _api = api ?? throw new ArgumentNullException(nameof(api));
         _instrument = instrument ?? throw new ArgumentNullException(nameof(instrument));
         _log = log ?? throw new ArgumentNullException(nameof(log));
+        _persist = persist ?? throw new ArgumentNullException(nameof(persist));
         Text = $"Demo obchod - {instrument.Code}";
         lblInstrument.Text = $"{instrument.Code} — {instrument.Name}";
         InitializeVolumeControl();
+        nudLots.ValueChanged += nudLots_ValueChanged;
     }
 
     private async void btnBuy_Click(object? sender, EventArgs e) => await PlaceOrderAsync(buy: true);
@@ -60,12 +63,14 @@ public sealed partial class DemoTradeForm : Form
             return;
         }
 
+        long alignedMaxVolume = instrument.MinVolume +
+            (instrument.MaxVolume - instrument.MinVolume) / instrument.StepVolume * instrument.StepVolume;
         decimal minLots = instrument.MinVolume / (decimal)instrument.LotSize;
-        decimal maxLots = instrument.MaxVolume / (decimal)instrument.LotSize;
+        decimal maxLots = alignedMaxVolume / (decimal)instrument.LotSize;
         decimal stepLots = instrument.StepVolume / (decimal)instrument.LotSize;
         if (minLots <= 0m || maxLots < minLots || stepLots <= 0m ||
             minLots * instrument.LotSize != instrument.MinVolume ||
-            maxLots * instrument.LotSize != instrument.MaxVolume ||
+            maxLots * instrument.LotSize != alignedMaxVolume ||
             stepLots * instrument.LotSize != instrument.StepVolume)
         {
             nudLots.Enabled = false;
@@ -79,7 +84,13 @@ public sealed partial class DemoTradeForm : Form
         nudLots.Maximum = maxLots;
         nudLots.Minimum = minLots;
         nudLots.Increment = stepLots;
-        nudLots.Value = minLots;
+        decimal preferredLots = instrument.PreferredTradeLots ?? minLots;
+        decimal rawPreferredVolume = preferredLots * instrument.LotSize;
+        nudLots.Value = rawPreferredVolume == decimal.Truncate(rawPreferredVolume) &&
+            rawPreferredVolume >= instrument.MinVolume && rawPreferredVolume <= alignedMaxVolume &&
+            (decimal.ToInt64(rawPreferredVolume) - instrument.MinVolume) % instrument.StepVolume == 0
+                ? preferredLots
+                : minLots;
         _volumeMetadataValid = true;
         lblMinLots.Text = minLots.ToString("G29", CultureInfo.CurrentCulture);
         lblMaxLots.Text = maxLots.ToString("G29", CultureInfo.CurrentCulture);
@@ -87,6 +98,14 @@ public sealed partial class DemoTradeForm : Form
     }
 
     private static int GetDecimalPlaces(decimal value) => (decimal.GetBits(value)[3] >> 16) & 0x7F;
+
+    private void nudLots_ValueChanged(object? sender, EventArgs e)
+    {
+        if (_instrument is null || !_volumeMetadataValid)
+            return;
+        _instrument.PreferredTradeLots = nudLots.Value;
+        _persist?.Invoke();
+    }
 
     private async void DemoTradeForm_Shown(object? sender, EventArgs e)
     {
@@ -257,6 +276,11 @@ public sealed partial class DemoTradeForm : Form
     private async void DemoTradeForm_FormClosed(object? sender, FormClosedEventArgs e)
     {
         _closing = true;
+        if (_instrument is not null && _volumeMetadataValid)
+        {
+            _instrument.PreferredTradeLots = nudLots.Value;
+            _persist?.Invoke();
+        }
         _spotSubscription?.Dispose();
         var api = _api;
         var instrument = _instrument;

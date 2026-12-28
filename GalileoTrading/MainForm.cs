@@ -12,6 +12,10 @@ public partial class MainForm : Form
     private AppConfig _config;
     private AccountSummary? _accountSummary;
     private IReadOnlyList<InstrumentCatalogItem> _catalogItems = [];
+    private IReadOnlyList<OpenPosition> _openPositions = [];
+    private readonly Dictionary<long, SpotQuote> _positionQuotes = [];
+    private readonly Dictionary<long, IDisposable> _positionSpotSubscriptions = [];
+    private bool _refreshingPositions;
 
     public MainForm()
     {
@@ -36,7 +40,10 @@ public partial class MainForm : Form
         ApplyGridWidths(gridCandles, "gridCandles");
         ApplyGridWidths(gridInstruments, "gridInstruments");
         ApplyGridWidths(gridFavorites, "gridFavorites");
+        ApplyGridDisplayOrder(gridFavorites, "gridFavorites");
         ApplyGridWidths(gridPositions, "gridPositions");
+        gridFavorites.ColumnWidthChanged += gridFavorites_ColumnLayoutChanged;
+        gridFavorites.ColumnDisplayIndexChanged += gridFavorites_ColumnLayoutChanged;
         SetConnected(false);
         Load += MainForm_Load;
     }
@@ -111,6 +118,7 @@ public partial class MainForm : Form
             SetConnected(true);
             RefreshInstrumentGrid();
             await RefreshAccountAsync();
+            await RefreshPositionsAsync();
             await BackfillWatchedHistoryAsync();
             Log("Přihlášení dokončeno. Poloautomatické návrhy vyžadují Globální povolení, Auto a Schvalovat.");
 
@@ -279,7 +287,7 @@ public partial class MainForm : Form
         gridFavorites.Refresh();
     }
 
-    private void gridFavorites_CellContentClick(object? sender, DataGridViewCellEventArgs e)
+    private async void gridFavorites_CellContentClick(object? sender, DataGridViewCellEventArgs e)
     {
         if (e.RowIndex < 0 || gridFavorites.Rows[e.RowIndex].DataBoundItem is not InstrumentConfig item)
             return;
@@ -321,8 +329,9 @@ public partial class MainForm : Form
                 return;
             }
 
-            using var dialog = new DemoTradeForm(_api, item, Log);
+            using var dialog = new DemoTradeForm(_api, item, Log, SaveConfig);
             dialog.ShowDialog(this);
+            await RefreshPositionsAsync();
         }
         else if (columnName == "MonitorAction")
         {
@@ -333,12 +342,13 @@ public partial class MainForm : Form
                 return;
             }
 
-            decimal capital = _accountSummary.FreeMargin ?? _accountSummary.Balance;
+            decimal capital = _accountSummary.Balance;
             using var dialog = new TradeMonitorForm(_api, _database, item,
                 _config.GlobalAutoTradingEnabled, _accountSummary.DepositCurrency, capital,
                 _accountSummary.SwapFree, Log, SaveConfig);
             dialog.ShowDialog(this);
             RefreshFavoritesGrid();
+            await RefreshPositionsAsync();
         }
         else if (columnName == "StrategyAction")
         {
@@ -383,6 +393,126 @@ public partial class MainForm : Form
     private async void btnRefreshAccount_Click(object? sender, EventArgs e)
     {
         await RefreshAccountAsync();
+    }
+
+    private async void btnRefreshPositions_Click(object? sender, EventArgs e)
+    {
+        await RefreshPositionsAsync();
+    }
+
+    private async Task RefreshPositionsAsync()
+    {
+        if (_api.AccountId == 0 || _refreshingPositions)
+            return;
+
+        _refreshingPositions = true;
+        btnRefreshPositions.Enabled = false;
+        try
+        {
+            var positions = await _api.LoadOpenPositionsAsync();
+            _openPositions = positions;
+            _positionQuotes.Clear();
+            gridPositions.Rows.Clear();
+            foreach (var position in positions.OrderBy(position => position.SymbolCode, StringComparer.OrdinalIgnoreCase)
+                         .ThenBy(position => position.PositionId))
+            {
+                var symbol = _api.Symbols.FirstOrDefault(item => item.Id == position.SymbolId);
+                decimal lots = symbol?.LotSize > 0
+                    ? position.Volume / (decimal)symbol.LotSize
+                    : 0m;
+                int digits = Math.Clamp(symbol?.Digits ?? 2, 0, 8);
+                string currency = _accountSummary?.DepositCurrency ?? "";
+                gridPositions.Rows.Add(
+                    position.PositionId,
+                    position.SymbolCode,
+                    position.Side,
+                    symbol?.LotSize > 0 ? lots.ToString("G29", System.Globalization.CultureInfo.CurrentCulture) : $"{position.Volume:N0} units",
+                    position.EntryPrice.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture),
+                    FormatPositionQuote(position, digits),
+                    "P/L není poskytován API",
+                    $"{position.UsedMargin:N2} {currency}",
+                    position.StopLoss?.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture) ?? "—",
+                    position.TakeProfit?.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture) ?? "—",
+                    position.OpenedAtUtc == DateTimeOffset.MinValue
+                        ? "—"
+                        : position.OpenedAtUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss", System.Globalization.CultureInfo.CurrentCulture));
+            }
+            await RefreshPositionSpotSubscriptionsAsync(positions);
+            Log($"Načteno otevřených pozic: {positions.Count}.");
+        }
+        catch (Exception ex)
+        {
+            Log("CHYBA otevřených pozic: " + ex.Message);
+            ShowError("Načtení otevřených obchodů se nezdařilo", ex);
+        }
+        finally
+        {
+            _refreshingPositions = false;
+            btnRefreshPositions.Enabled = _api.AccountId != 0 && btnConnect.Enabled;
+        }
+    }
+
+    private string FormatPositionQuote(OpenPosition position, int digits)
+    {
+        if (!_positionQuotes.TryGetValue(position.SymbolId, out var quote))
+            return "Čekám na kotaci";
+        decimal? closingPrice = position.Side == "BUY" ? quote.Bid : quote.Ask;
+        return closingPrice.HasValue
+            ? closingPrice.Value.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture)
+            : "Čekám na kotaci";
+    }
+
+    private async Task RefreshPositionSpotSubscriptionsAsync(IReadOnlyList<OpenPosition> positions)
+    {
+        foreach (var subscription in _positionSpotSubscriptions.ToArray())
+        {
+            subscription.Value.Dispose();
+            _positionSpotSubscriptions.Remove(subscription.Key);
+            try
+            {
+                await _api.UnsubscribeSpotsAsync(subscription.Key);
+            }
+            catch (Exception ex)
+            {
+                Log($"CHYBA odhlášení kotace pro otevřené pozice {subscription.Key}: {ex.Message}");
+            }
+        }
+
+        foreach (long symbolId in positions.Select(position => position.SymbolId).Distinct())
+        {
+            try
+            {
+                var subscription = await _api.SubscribeSpotsAsync(symbolId, quote => ApplyPositionQuote(symbolId, quote));
+                _positionSpotSubscriptions.Add(symbolId, subscription);
+            }
+            catch (Exception ex)
+            {
+                Log($"CHYBA načtení aktuální ceny otevřené pozice {symbolId}: {ex.Message}");
+            }
+        }
+    }
+
+    private void ApplyPositionQuote(long symbolId, SpotQuote quote)
+    {
+        if (IsDisposed || !IsHandleCreated)
+            return;
+        if (InvokeRequired)
+        {
+            BeginInvoke((Action)(() => ApplyPositionQuote(symbolId, quote)));
+            return;
+        }
+
+        _positionQuotes[symbolId] = quote;
+        foreach (DataGridViewRow row in gridPositions.Rows)
+        {
+            if (row.Cells["PositionId"].Value is not long positionId)
+                continue;
+            var position = _openPositions.FirstOrDefault(item => item.PositionId == positionId);
+            if (position is null)
+                continue;
+            int digits = Math.Clamp(_api.Symbols.FirstOrDefault(item => item.Id == symbolId)?.Digits ?? 2, 0, 8);
+            row.Cells["CurrentPrice"].Value = FormatPositionQuote(position, digits);
+        }
     }
 
     private async Task BackfillWatchedHistoryAsync()
@@ -500,6 +630,8 @@ public partial class MainForm : Form
         SaveGridWidths(gridCandles, "gridCandles");
         SaveGridWidths(gridInstruments, "gridInstruments");
         SaveGridWidths(gridFavorites, "gridFavorites");
+        _config.GridColumnDisplayOrders["gridFavorites"] = string.Join(";", gridFavorites.Columns.Cast<DataGridViewColumn>()
+            .Select(column => $"{column.Name}={column.DisplayIndex}"));
         SaveGridWidths(gridPositions, "gridPositions");
         if (gridInstruments.DataSource is BindingList<InstrumentConfig> rows)
             _config.Instruments = rows.ToList();
@@ -542,6 +674,32 @@ public partial class MainForm : Form
         if (grid.Columns.Count == 0) return;
         _config.GridColumnWidths[key] = string.Join(";", grid.Columns.Cast<DataGridViewColumn>()
             .Select(column => $"{column.Name}={column.Width}"));
+        if (key == "gridFavorites")
+            _config.GridColumnDisplayOrders[key] = string.Join(";", grid.Columns.Cast<DataGridViewColumn>()
+                .Select(column => $"{column.Name}={column.DisplayIndex}"));
+    }
+
+    private void ApplyGridDisplayOrder(DataGridView grid, string key)
+    {
+        if (!_config.GridColumnDisplayOrders.TryGetValue(key, out string? serialized) ||
+            string.IsNullOrWhiteSpace(serialized))
+            return;
+
+        var displayOrders = serialized.Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => part.Split('=', 2))
+            .Where(part => part.Length == 2 && int.TryParse(part[1], out _))
+            .Select(part => (Name: part[0], Index: int.Parse(part[1], System.Globalization.CultureInfo.InvariantCulture)))
+            .OrderBy(item => item.Index);
+        foreach (var item in displayOrders)
+        {
+            if (grid.Columns.Contains(item.Name) && item.Index >= 0 && item.Index < grid.Columns.Count)
+                grid.Columns[item.Name]!.DisplayIndex = item.Index;
+        }
+    }
+
+    private void gridFavorites_ColumnLayoutChanged(object? sender, DataGridViewColumnEventArgs e)
+    {
+        SaveConfig();
     }
 
     private void ApplyGridWidths(DataGridView grid, string key)
@@ -580,6 +738,7 @@ public partial class MainForm : Form
         lblStatus.ForeColor = connected ? Color.DarkGreen : Color.Firebrick;
         btnLoadHistory.Enabled = connected;
         btnRefreshAccount.Enabled = connected;
+        btnRefreshPositions.Enabled = connected;
     }
 
     private void SetBusy(bool busy)
@@ -589,6 +748,7 @@ public partial class MainForm : Form
         btnSave.Enabled = !busy;
         btnLoadHistory.Enabled = !busy && _api.AccountId != 0;
         btnRefreshAccount.Enabled = !busy && _api.AccountId != 0;
+        btnRefreshPositions.Enabled = !busy && _api.AccountId != 0 && !_refreshingPositions;
         UseWaitCursor = busy;
     }
 
@@ -611,6 +771,10 @@ public partial class MainForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        foreach (var subscription in _positionSpotSubscriptions.Values)
+            subscription.Dispose();
+        _positionSpotSubscriptions.Clear();
+        _positionQuotes.Clear();
         _api.Dispose();
         base.OnFormClosed(e);
     }

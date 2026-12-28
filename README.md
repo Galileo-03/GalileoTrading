@@ -87,14 +87,16 @@ DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným �
 
 - Záměrně pouze demo server; live server není použit.
 - Ruční demo MARKET BUY/SELL je dostupný z oblíbených instrumentů. Před odesláním vyžaduje čerstvou kotaci, úplná objemová metadata min/max/krok, Stop Loss a explicitní potvrzení.
-- **Sledovat obchody** spustí základní M1 signálový monitor pouze při zapnutém Globálním povolení, Auto a Schvalovat pro instrument. Monitor využívá spot stream cTraderu, vyhodnocuje dokončené M1 svíčky a u každého nového vstupního signálu čeká na výslovné potvrzení; odmítnutí pokračuje ve sledování. Příkazy zůstávají demo-only.
+- **Sledovat obchody** spustí základní M1 signálový monitor pouze při zapnutém Globálním povolení, Auto a Schvalovat pro instrument; samotné Auto ani přihlášení po startu aplikace monitor nespouští. Monitor využívá spot stream cTraderu, vyhodnocuje dokončené M1 svíčky, zobrazuje živý náhled BUY i SELL a u každého nového vstupního signálu čeká na výslovné potvrzení; odmítnutí pokračuje ve sledování. Příkazy zůstávají demo-only.
+- Počet souběžných pozic se omezuje podle nastavení strategie. Monitor převádí cílovou marži na šarži pomocí cTrader odhadu marže BUY/SELL v mezích min/max/kroku instrumentu, uloží zvolený objem a před i po potvrzení kontroluje použitou marži otevřených pozic.
+- Oblíbené ukládají pořadí a šířky sloupců. Záložka Otevřené obchody načítá živé pozice po přihlášení a ručně; aktuální cena se aktualizuje spot streamem. API v tomto SDK neposkytuje přímé P/L pozic, proto se neodhaduje.
 - Návrhové SL/TP v monitoru jsou pouze orientační odhad odvozený z marže a efektivní páky; nezaručují skutečnou peněžní ztrátu/zisk podle specifikace instrumentu. Automatické uzavírání pozic není součástí tohoto základu.
 - Načítá se pouze M1 historie za poslední 3 dny a pouze pro XAUUSD/GOLD.
 - Svíčky se ukládají do SQLite s časem UTC. V tabulce se zobrazuje posledních 300 načtených svíček.
 - API poskytuje OHLC trend bary, nikoliv skutečný tick-by-tick průběh. Tick volume je počet ticků v dané svíčce, nikoliv burzovní objem.
 - Přesnost zpětné simulace SL/TP z M1 svíček bude omezená: pokud se SL i TP vejdou do rozsahu jedné svíčky, z OHLC samotného nelze určit, která úroveň byla dosažena první.
 - Záložka Účet načítá balance, použitou marži, měnu účtu, bonusy, páku a další základní údaje. SDK 1.4.4 neexponuje direktní zprávy equity/free margin/margin level/unrealizovaný P/L; tyto hodnoty nejsou zobrazovány jako nula.
-- Záložka Otevřené obchody zatím načítání živých pozic neprovádí; ruční demo MARKET obchod se potvrzuje v samostatném formuláři.
+- Záložka Otevřené obchody zobrazuje pozice vrácené reconcile API včetně vstupních a ochranných cen, použitou marži a aktuální kotaci. Aktuální zisk/ztráta pozice není SDK 1.4.4 přímo dostupná, proto ji aplikace neprezentuje jako vypočtenou hodnotu.
 
 ## Oficiální dokumentace
 
@@ -109,7 +111,7 @@ DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným �
 - Instrumenty: katalog ID a kódů/názvů instrumentů z cTraderu, rychlé filtrování a přidání do oblíbených.
 - Oblíbené: filtrováno pouze oblíbené instrumenty, min/max/krok šarže, Sledovat/Auto/Schvalovat, parametry strategie, ruční demo MARKET obchod a okno poloautomatického sledování signálů.
 - Účet: načtení základních finančních údajů z `ProtoOATraderRes`, `ProtoOAReconcileRes` a `ProtoOAAssetListRes`; ruční tlačítko Refresh.
-- Otevřené obchody: připravená tabulka; načítání a správa živých pozic není součástí aktuálního monitoru.
+- Otevřené obchody: živé pozice se načítají po přihlášení nebo tlačítkem Obnovit; aktuální kotace se průběžně obnovuje přes spot stream. Správa ani automatické uzavírání pozic zatím nejsou součástí aplikace.
 - Konfigurace: OAuth údaje a načtení historických M1 dat.
 
 Konfigurace se ukládá vedle EXE, pokud je složka zapisovatelná. Při instalaci do chráněné složky (např. Program Files) se automaticky použije `%LOCALAPPDATA%\GalileoTrading`. To funguje i při publikování jako single-file EXE.

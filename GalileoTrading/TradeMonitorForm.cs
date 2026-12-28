@@ -9,6 +9,7 @@ public sealed partial class TradeMonitorForm : Form
     private readonly ReversalBacktester _backtester = new();
     private readonly List<CandleRow> _candles = [];
     private readonly HashSet<(DateTime EntryTimeUtc, string Side)> _seenSignals = [];
+    private readonly Dictionary<long, ExpectedMargin> _expectedMargins = [];
     private CTraderApi? _api;
     private HistoryDatabase? _database;
     private InstrumentConfig? _instrument;
@@ -29,6 +30,8 @@ public sealed partial class TradeMonitorForm : Form
     private bool _handlingSignal;
     private bool _evaluationRequested;
     private bool _loadingStrategySettings;
+    private bool _settingLots;
+    private bool _sizeLotsFromMargin = true;
     private int _loadedStrategyIndex = -1;
     private bool _closing;
 
@@ -57,6 +60,7 @@ public sealed partial class TradeMonitorForm : Form
         lblVolumeRange.Text = FormatVolumeRange(instrument);
         ConfigureVolumeControl(instrument);
         LoadStrategySettings(instrument);
+        nudLots.ValueChanged += nudLots_ValueChanged;
     }
 
     private string _accountCurrency = "";
@@ -92,6 +96,11 @@ public sealed partial class TradeMonitorForm : Form
         nudTakeProfit.Increment = 1m;
         nudTakeProfit.DecimalPlaces = 2;
         nudTakeProfit.Value = 10m;
+        nudConcurrentTrades.Minimum = 1m;
+        nudConcurrentTrades.Maximum = 20m;
+        nudConcurrentTrades.Increment = 1m;
+        nudConcurrentTrades.DecimalPlaces = 0;
+        nudConcurrentTrades.Value = 1m;
         btnMonitor.Enabled = false;
         cboStrategy.SelectedIndex = 0;
     }
@@ -105,12 +114,14 @@ public sealed partial class TradeMonitorForm : Form
             return;
         }
 
+        long alignedMaxVolume = instrument.MinVolume +
+            (instrument.MaxVolume - instrument.MinVolume) / instrument.StepVolume * instrument.StepVolume;
         decimal minLots = instrument.MinVolume / (decimal)instrument.LotSize;
-        decimal maxLots = instrument.MaxVolume / (decimal)instrument.LotSize;
+        decimal maxLots = alignedMaxVolume / (decimal)instrument.LotSize;
         decimal stepLots = instrument.StepVolume / (decimal)instrument.LotSize;
         if (minLots <= 0m || maxLots < minLots || stepLots <= 0m ||
             minLots * instrument.LotSize != instrument.MinVolume ||
-            maxLots * instrument.LotSize != instrument.MaxVolume ||
+            maxLots * instrument.LotSize != alignedMaxVolume ||
             stepLots * instrument.LotSize != instrument.StepVolume)
         {
             nudLots.Enabled = false;
@@ -122,7 +133,16 @@ public sealed partial class TradeMonitorForm : Form
         nudLots.Maximum = maxLots;
         nudLots.Minimum = minLots;
         nudLots.Increment = stepLots;
-        nudLots.Value = minLots;
+        if (instrument.PreferredTradeLots is decimal preferredLots && TryGetVolume(instrument, preferredLots, out _))
+        {
+            nudLots.Value = preferredLots;
+            _sizeLotsFromMargin = false;
+        }
+        else
+        {
+            nudLots.Value = minLots;
+            _sizeLotsFromMargin = true;
+        }
     }
 
     private void LoadStrategySettings(InstrumentConfig instrument)
@@ -156,6 +176,7 @@ public sealed partial class TradeMonitorForm : Form
         SetNumericValue(nudMargin, margin);
         SetNumericValue(nudStopLoss, instrument.StopLossEur > 0m ? instrument.StopLossEur : 5m);
         SetNumericValue(nudTakeProfit, GetDecimalSetting(instrument, $"{prefix}.TakeProfitEur", instrument.TakeProfitEur > 0m ? instrument.TakeProfitEur : 10m));
+        SetNumericValue(nudConcurrentTrades, GetDecimalSetting(instrument, $"{prefix}.ConcurrentTrades", 1m));
         string includePrevious = GetSetting(instrument, $"{prefix}.IncludePreviousTradePeriod",
             GetSetting(instrument, "IncludePreviousTradePeriod", "true"));
         chkIncludePreviousTradePeriod.Checked = bool.TryParse(includePrevious, out bool include) && include;
@@ -293,7 +314,9 @@ public sealed partial class TradeMonitorForm : Form
         try
         {
             _effectiveLeverage = await api.GetEffectiveLeverageAsync(instrument.Id);
+            await InitializeVolumeSizingAsync(api, instrument);
             _strategyParameters = BuildStrategyParameters(instrument);
+            chartLive.SetMeasurementContext(_strategyParameters, _strategyParameters.MarginPerTradeEur);
             DateTimeOffset to = DateTimeOffset.UtcNow;
             DateTimeOffset from = to.AddMinutes(-Math.Max(120, (int)nudLookback.Value + 5));
             var history = await database.LoadCandlesAsync(api.AccountId, instrument.Id, "M1",
@@ -334,6 +357,7 @@ public sealed partial class TradeMonitorForm : Form
             _spotSubscription = subscription;
             monitorTimer.Start();
             btnMonitor.Text = "Pozastavit sledování";
+            grpParameters.Enabled = false;
             lblStatus.Text = $"Sleduji dokončené M1 svíčky. Strategie: {GetStrategyName()}; signál vyžaduje vaše potvrzení.";
             _log?.Invoke($"Sledování {instrument.Code} spuštěno; rozhodování pouze podle dokončených M1 svíček.");
         }
@@ -341,6 +365,7 @@ public sealed partial class TradeMonitorForm : Form
         {
             _monitoring = false;
             monitorTimer.Stop();
+            grpParameters.Enabled = true;
             throw;
         }
         finally
@@ -348,6 +373,109 @@ public sealed partial class TradeMonitorForm : Form
             UseWaitCursor = false;
             btnMonitor.Enabled = true;
         }
+    }
+
+    private async Task InitializeVolumeSizingAsync(CTraderApi api, InstrumentConfig instrument)
+    {
+        var volumes = BuildVolumeSamples(instrument);
+        var estimates = await api.GetExpectedMarginsAsync(instrument.Id, volumes);
+        _expectedMargins.Clear();
+        foreach (var estimate in estimates)
+        {
+            if (estimate.Volume > 0 && !_expectedMargins.ContainsKey(estimate.Volume))
+                _expectedMargins.Add(estimate.Volume, estimate);
+        }
+        if (_expectedMargins.Count == 0)
+            throw new InvalidOperationException("cTrader nevrátil odhady marže pro platné objemy instrumentu.");
+
+        if (_sizeLotsFromMargin)
+        {
+            decimal targetMargin = nudMargin.Value;
+            var withinMargin = _expectedMargins.Values
+                .Where(estimate => Math.Max(estimate.BuyMargin, estimate.SellMargin) <= targetMargin)
+                .OrderByDescending(estimate => estimate.Volume)
+                .FirstOrDefault();
+            long selectedVolume = withinMargin?.Volume ?? _expectedMargins.Values.MinBy(estimate => estimate.Volume)!.Volume;
+            if (!TrySetLotsFromVolume(instrument, selectedVolume))
+                throw new InvalidOperationException("Objem vypočtený z marže nelze převést na platný počet lotů.");
+
+            instrument.PreferredTradeLots = nudLots.Value;
+            _sizeLotsFromMargin = false;
+            _persist?.Invoke();
+            if (withinMargin is null)
+                _log?.Invoke($"Marže strategie {targetMargin:N2} EUR je pod minimální marží instrumentu; zvoleno minimum {nudLots.Value:G29} lotu.");
+        }
+
+        UpdateSizingLabel();
+    }
+
+    private static IReadOnlyList<long> BuildVolumeSamples(InstrumentConfig instrument)
+    {
+        long steps = (instrument.MaxVolume - instrument.MinVolume) / instrument.StepVolume;
+        int intervals = (int)Math.Min(128L, steps);
+        var volumes = new SortedSet<long> { instrument.MinVolume };
+        for (int i = 1; i <= intervals; i++)
+        {
+            long stepIndex = (long)((decimal)steps * i / intervals);
+            volumes.Add(instrument.MinVolume + stepIndex * instrument.StepVolume);
+        }
+        volumes.Add(instrument.MinVolume + steps * instrument.StepVolume);
+        if (instrument.PreferredTradeLots is decimal preferredLots && TryGetVolume(instrument, preferredLots, out long preferredVolume))
+            volumes.Add(preferredVolume);
+        return volumes.ToArray();
+    }
+
+    private bool TrySetLotsFromVolume(InstrumentConfig instrument, long volume)
+    {
+        if (instrument.LotSize <= 0)
+            return false;
+        decimal lots = volume / (decimal)instrument.LotSize;
+        if (lots < nudLots.Minimum || lots > nudLots.Maximum)
+            return false;
+        _settingLots = true;
+        try
+        {
+            nudLots.Value = lots;
+        }
+        finally
+        {
+            _settingLots = false;
+        }
+        return true;
+    }
+
+    private void nudLots_ValueChanged(object? sender, EventArgs e)
+    {
+        var instrument = _instrument;
+        if (_settingLots || instrument is null || !TryGetVolume(instrument, nudLots.Value, out _))
+            return;
+
+        _sizeLotsFromMargin = false;
+        instrument.PreferredTradeLots = nudLots.Value;
+        UpdateSizingLabel();
+        _persist?.Invoke();
+    }
+
+    private void UpdateSizingLabel()
+    {
+        var instrument = _instrument;
+        if (instrument is null || !TryGetVolume(instrument, nudLots.Value, out long selectedVolume))
+        {
+            lblMarginSizing.Text = "Odhad marže cTrader není dostupný.";
+            return;
+        }
+
+        var nearest = _expectedMargins.Values
+            .OrderBy(estimate => Math.Abs(estimate.Volume - selectedVolume))
+            .FirstOrDefault();
+        if (nearest is null)
+        {
+            lblMarginSizing.Text = "Odhad marže cTrader není dostupný.";
+            return;
+        }
+
+        decimal conservativeMargin = Math.Max(nearest.BuyMargin, nearest.SellMargin);
+        lblMarginSizing.Text = $"Odhad marže pro {nudLots.Value:G29} lotu: {conservativeMargin:N2} EUR (BUY/SELL; strategie {nudMargin.Value:N2} EUR)";
     }
 
     private ReversalStrategyParameters BuildStrategyParameters(InstrumentConfig instrument)
@@ -379,7 +507,7 @@ public sealed partial class TradeMonitorForm : Form
             TakeProfitEur = nudTakeProfit.Value,
             TrailingStopEur = GetDecimalSetting(instrument,
                 $"{(cboStrategy.SelectedIndex == 1 ? "Reversal" : "Trend")}.TrailingStopEur", 5m),
-            ConcurrentTrades = 1
+            ConcurrentTrades = (int)nudConcurrentTrades.Value
         };
     }
 
@@ -440,6 +568,7 @@ public sealed partial class TradeMonitorForm : Form
                 _liveCandle.Close = price.Value;
                 _liveCandle.TickVolume++;
             }
+            UpdateStrategyProgress(price.Value, quote.ReceivedAtUtc.UtcDateTime);
         }
         catch (Exception ex)
         {
@@ -450,6 +579,54 @@ public sealed partial class TradeMonitorForm : Form
                 MessageBox.Show(this, ex.Message, "Vyhodnocení obchodního signálu selhalo",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private void UpdateStrategyProgress(decimal currentPrice, DateTime quoteTimeUtc)
+    {
+        var parameters = _strategyParameters;
+        if (parameters is null || _candles.Count == 0 || currentPrice <= 0m)
+            return;
+
+        DateTime currentMinute = FloorToMinute(quoteTimeUtc);
+        DateTime referenceStart = currentMinute.AddMinutes(-parameters.LookbackMinutes);
+        var referenceCandles = _candles
+            .Where(candle => candle.TimeUtc >= referenceStart && candle.TimeUtc < currentMinute)
+            .ToArray();
+        if (referenceCandles.Length == 0)
+        {
+            lblStrategyProgress.Text = "Čekám na dokončené M1 svíčky pro výpočet referenčního minima a maxima.";
+            return;
+        }
+
+        decimal low = referenceCandles.Min(candle => candle.Low);
+        decimal high = referenceCandles.Max(candle => candle.High);
+        decimal upMove = CalculateLiveMoveEur(currentPrice, low, parameters, isUpward: true);
+        decimal downMove = CalculateLiveMoveEur(currentPrice, high, parameters, isUpward: false);
+        decimal priceFromLow = currentPrice - low;
+        decimal priceFromHigh = high - currentPrice;
+        string strategy = parameters.StrategyType == "ReversalEntry" ? "Obrat" : "Trend";
+        string reversalHint = parameters.StrategyType == "ReversalEntry"
+            ? $" | po 1. pohybu čeká návrat {parameters.ReversalMoveEur:N2} EUR"
+            : "";
+        lblStrategyProgress.Text =
+            $"{strategy} — živý náhled (vstup se potvrzuje po uzavření M1): " +
+            $"BUY od min {low.ToString($"N{Math.Clamp(_instrument?.Digits ?? 2, 0, 8)}", CultureInfo.CurrentCulture)} " +
+            $"(Δ ceny {priceFromLow:+0.####;-0.####;0}, potenciál {upMove:N2}/{parameters.EntryMoveEur:N2} EUR); " +
+            $"SELL od max {high.ToString($"N{Math.Clamp(_instrument?.Digits ?? 2, 0, 8)}", CultureInfo.CurrentCulture)} " +
+            $"(Δ ceny {priceFromHigh:+0.####;-0.####;0}, potenciál {downMove:N2}/{parameters.EntryMoveEur:N2} EUR){reversalHint}";
+    }
+
+    private static decimal CalculateLiveMoveEur(decimal price, decimal reference,
+        ReversalStrategyParameters parameters, bool isUpward)
+    {
+        if (price <= 0m || reference <= 0m)
+            return 0m;
+        decimal favorablePriceMove = isUpward
+            ? price - reference - parameters.SpreadPrice
+            : reference - price - parameters.SpreadPrice;
+        return favorablePriceMove <= 0m
+            ? 0m
+            : parameters.MarginPerTradeEur * parameters.EffectiveLeverage * favorablePriceMove / reference;
     }
 
     private static CandleRow NewLiveCandle(DateTime minuteUtc, decimal price) => new()
@@ -522,6 +699,16 @@ public sealed partial class TradeMonitorForm : Form
     {
         var api = _api ?? throw new InvalidOperationException("cTrader není připojen.");
         var instrument = _instrument ?? throw new InvalidOperationException("Instrument není vybraný.");
+        int maxConcurrent = (int)nudConcurrentTrades.Value;
+        var activePositions = await api.LoadOpenPositionsAsync();
+        int activeForInstrument = activePositions.Count(position => position.SymbolId == instrument.Id);
+        if (activeForInstrument >= maxConcurrent)
+        {
+            lblStatus.Text = $"Signál {signal.Side} přeskočen: {activeForInstrument}/{maxConcurrent} souběžných pozic je již otevřeno.";
+            _log?.Invoke($"Signál {signal.Side} pro {instrument.Code} přeskočen kvůli limitu souběžných pozic ({activeForInstrument}/{maxConcurrent}).");
+            return;
+        }
+        decimal availableCapital = Math.Max(0m, _startingCapitalEur - activePositions.Sum(position => position.UsedMargin));
         if (!_bid.HasValue || !_ask.HasValue ||
             DateTimeOffset.UtcNow - _lastQuoteAtUtc > TimeSpan.FromSeconds(15))
         {
@@ -530,8 +717,14 @@ public sealed partial class TradeMonitorForm : Form
         }
 
         long volume = GetVolume(instrument);
+        var expectedMargins = await api.GetExpectedMarginsAsync(instrument.Id, [volume]);
+        var expectedMargin = expectedMargins.FirstOrDefault(margin => margin.Volume == volume)
+            ?? throw new InvalidOperationException("cTrader nevrátil odhad marže pro zvolený objem.");
+        decimal estimatedRequiredMargin = signal.Side == "BUY" ? expectedMargin.BuyMargin : expectedMargin.SellMargin;
+        if (estimatedRequiredMargin <= 0m || estimatedRequiredMargin > availableCapital)
+            throw new InvalidOperationException($"Odhadovaná marže {estimatedRequiredMargin:N2} EUR pro tento objem převyšuje dostupný kapitál po odečtení otevřených pozic ({availableCapital:N2} EUR).");
         decimal marketPrice = signal.Side == "BUY" ? _ask.Value : _bid.Value;
-        decimal pricePerEur = marketPrice / (nudMargin.Value * _effectiveLeverage);
+        decimal pricePerEur = marketPrice / (estimatedRequiredMargin * _effectiveLeverage);
         decimal stopDistance = nudStopLoss.Value * pricePerEur;
         decimal targetDistance = nudTakeProfit.Value * pricePerEur;
         int digits = Math.Clamp(instrument.Digits, 0, 8);
@@ -549,6 +742,8 @@ public sealed partial class TradeMonitorForm : Form
         decimal lots = volume / (decimal)instrument.LotSize;
         string prompt = $"Strategie: {GetStrategyName()}\nSignál: {signal.Side} — {signal.EntryReason}\n\n" +
             $"Instrument: {instrument.Code}\nObjem: {lots:G29} lotu ({volume:N0} API units)\n" +
+            $"Odhad marže cTrader: {estimatedRequiredMargin:N2} EUR (strategie žádá {nudMargin.Value:N2} EUR)\n" +
+            $"Dostupný kapitál po odečtení otevřených pozic: {availableCapital:N2} EUR\n" +
             $"Bid / ask: {_bid.Value.ToString(priceFormat, CultureInfo.CurrentCulture)} / {_ask.Value.ToString(priceFormat, CultureInfo.CurrentCulture)}\n" +
             $"Orientační SL: {stopLoss.ToString(priceFormat, CultureInfo.CurrentCulture)} ({nudStopLoss.Value:N2} EUR)\n" +
             $"Orientační TP: {takeProfit.ToString(priceFormat, CultureInfo.CurrentCulture)} ({nudTakeProfit.Value:N2} EUR)\n" +
@@ -563,6 +758,17 @@ public sealed partial class TradeMonitorForm : Form
             return;
         }
 
+        var positionsAtConfirmation = await api.LoadOpenPositionsAsync();
+        int currentInstrumentPositions = positionsAtConfirmation.Count(position => position.SymbolId == instrument.Id);
+        if (currentInstrumentPositions >= maxConcurrent)
+            throw new InvalidOperationException($"Počet otevřených pozic ({currentInstrumentPositions}) během potvrzování dosáhl limitu {maxConcurrent}; příkaz nebyl odeslán.");
+        var confirmedMargins = await api.GetExpectedMarginsAsync(instrument.Id, [volume]);
+        var confirmedMargin = confirmedMargins.FirstOrDefault(margin => margin.Volume == volume)
+            ?? throw new InvalidOperationException("cTrader nevrátil aktuální odhad marže po potvrzení.");
+        decimal confirmedRequiredMargin = signal.Side == "BUY" ? confirmedMargin.BuyMargin : confirmedMargin.SellMargin;
+        decimal confirmedAvailableCapital = Math.Max(0m, _startingCapitalEur - positionsAtConfirmation.Sum(position => position.UsedMargin));
+        if (confirmedRequiredMargin <= 0m || confirmedRequiredMargin > confirmedAvailableCapital)
+            throw new InvalidOperationException($"Aktuální odhad marže {confirmedRequiredMargin:N2} EUR překračuje dostupný kapitál po odečtení otevřených pozic ({confirmedAvailableCapital:N2} EUR); příkaz nebyl odeslán.");
         if (!_bid.HasValue || !_ask.HasValue ||
             DateTimeOffset.UtcNow - _lastQuoteAtUtc > TimeSpan.FromSeconds(15))
             throw new InvalidOperationException("Kotace při potvrzení již není aktuální. Návrh nebyl odeslán.");
@@ -571,7 +777,8 @@ public sealed partial class TradeMonitorForm : Form
             throw new InvalidOperationException("Cena se při potvrzování změnila a navržené SL/TP již nejsou bezpečně na správné straně trhu.");
 
         lblStatus.Text = "Návrh schválen; čekám na potvrzení cTraderu…";
-        var receipt = await api.PlaceMarketOrderAsync(instrument.Id, signal.Side == "BUY", volume, stopLoss, takeProfit);
+        var receipt = await api.PlaceMarketOrderAsync(instrument.Id, signal.Side == "BUY", volume, stopLoss, takeProfit,
+            maxConcurrentPositions: maxConcurrent, accountCapitalEur: _startingCapitalEur);
         lblStatus.Text = $"Demo pozice {receipt.PositionId} otevřena; sledování čeká na další signál.";
         _log?.Invoke($"DEMO pozice otevřena ze signálu: {instrument.Code} {signal.Side}, ID {receipt.PositionId}, objem {receipt.ExecutedVolume:N0}.");
         MessageBox.Show(this,
@@ -581,14 +788,26 @@ public sealed partial class TradeMonitorForm : Form
 
     private long GetVolume(InstrumentConfig instrument)
     {
-        decimal rawVolume = nudLots.Value * instrument.LotSize;
-        if (rawVolume != decimal.Truncate(rawVolume) || rawVolume > long.MaxValue)
-            throw new InvalidOperationException("Objem nelze přesně převést na jednotky cTrader API.");
-        long volume = decimal.ToInt64(rawVolume);
-        if (volume < instrument.MinVolume || volume > instrument.MaxVolume ||
-            (volume - instrument.MinVolume) % instrument.StepVolume != 0)
+        if (!TryGetVolume(instrument, nudLots.Value, out long volume))
             throw new InvalidOperationException("Objem neodpovídá minimu, maximu nebo kroku instrumentu.");
         return volume;
+    }
+
+    private static bool TryGetVolume(InstrumentConfig instrument, decimal lots, out long volume)
+    {
+        volume = 0;
+        if (instrument.LotSize <= 0 || instrument.MinVolume <= 0 ||
+            instrument.MaxVolume < instrument.MinVolume || instrument.StepVolume <= 0)
+            return false;
+
+        decimal rawVolume = lots * instrument.LotSize;
+        if (rawVolume != decimal.Truncate(rawVolume) || rawVolume > long.MaxValue)
+            return false;
+        volume = decimal.ToInt64(rawVolume);
+        long alignedMaxVolume = instrument.MinVolume +
+            (instrument.MaxVolume - instrument.MinVolume) / instrument.StepVolume * instrument.StepVolume;
+        return volume >= instrument.MinVolume && volume <= alignedMaxVolume &&
+            (volume - instrument.MinVolume) % instrument.StepVolume == 0;
     }
 
     private void monitorTimer_Tick(object? sender, EventArgs e)
@@ -609,6 +828,7 @@ public sealed partial class TradeMonitorForm : Form
         {
             btnMonitor.Text = "Spustit sledování";
             btnMonitor.Enabled = true;
+            grpParameters.Enabled = true;
             lblStatus.Text = "Sledování pozastaveno.";
         }
 
@@ -667,6 +887,7 @@ public sealed partial class TradeMonitorForm : Form
         instrument.StrategyParameters[$"{prefix}.LookbackMinutes"] = nudLookback.Value.ToString(CultureInfo.InvariantCulture);
         instrument.StrategyParameters[$"{prefix}.TakeProfitEur"] = nudTakeProfit.Value.ToString(CultureInfo.InvariantCulture);
         instrument.StrategyParameters[$"{prefix}.TrailingStopEur"] = GetDecimalSetting(instrument, $"{prefix}.TrailingStopEur", 5m).ToString(CultureInfo.InvariantCulture);
+        instrument.StrategyParameters[$"{prefix}.ConcurrentTrades"] = nudConcurrentTrades.Value.ToString(CultureInfo.InvariantCulture);
         instrument.StrategyParameters[$"{prefix}.IncludePreviousTradePeriod"] = chkIncludePreviousTradePeriod.Checked.ToString();
     }
 
@@ -677,8 +898,10 @@ public sealed partial class TradeMonitorForm : Form
         if (instrument.LotSize <= 0 || instrument.MinVolume <= 0 ||
             instrument.MaxVolume < instrument.MinVolume || instrument.StepVolume <= 0)
             return "Objemová metadata min/max/krok nejsou dostupná.";
+        long alignedMaxVolume = instrument.MinVolume +
+            (instrument.MaxVolume - instrument.MinVolume) / instrument.StepVolume * instrument.StepVolume;
         return $"Min {instrument.MinVolume / (decimal)instrument.LotSize:G29} lotu | " +
-            $"Max {instrument.MaxVolume / (decimal)instrument.LotSize:G29} lotu | " +
+            $"Max {alignedMaxVolume / (decimal)instrument.LotSize:G29} lotu | " +
             $"Krok {instrument.StepVolume / (decimal)instrument.LotSize:G29} lotu";
     }
 

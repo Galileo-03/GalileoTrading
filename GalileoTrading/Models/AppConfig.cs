@@ -14,6 +14,7 @@ public sealed class AppConfig
     public int MainWindowTop { get; set; }
     public bool MainWindowMaximized { get; set; }
     public Dictionary<string, string> GridColumnWidths { get; set; } = [];
+    public Dictionary<string, string> GridColumnDisplayOrders { get; set; } = [];
     public List<InstrumentConfig> Instruments { get; set; } = new();
 }
 
@@ -43,7 +44,9 @@ public sealed class InstrumentConfig
     [System.Text.Json.Serialization.JsonIgnore]
     public decimal? MinLots => HasValidVolumeMetadata ? MinVolume / (decimal)LotSize : null;
     [System.Text.Json.Serialization.JsonIgnore]
-    public decimal? MaxLots => HasValidVolumeMetadata ? MaxVolume / (decimal)LotSize : null;
+    public decimal? MaxLots => HasValidVolumeMetadata
+        ? (MinVolume + (MaxVolume - MinVolume) / StepVolume * StepVolume) / (decimal)LotSize
+        : null;
     [System.Text.Json.Serialization.JsonIgnore]
     public decimal? StepLots => HasValidVolumeMetadata ? StepVolume / (decimal)LotSize : null;
     [System.Text.Json.Serialization.JsonIgnore]
@@ -60,6 +63,7 @@ public sealed class InstrumentConfig
     public bool AutoTrading { get; set; }
     public bool TradeApprovalEnabled { get; set; }
     public decimal MarginEur { get; set; } = 100m;
+    public decimal? PreferredTradeLots { get; set; }
     public decimal SpreadPips { get; set; }
     public decimal StopLossEur { get; set; } = 5m;
     public decimal TakeProfitEur { get; set; } = 10m;
@@ -90,7 +94,9 @@ public sealed class InstrumentCatalogItem
     [System.Text.Json.Serialization.JsonIgnore]
     public decimal? MinLots => HasValidVolumeMetadata ? MinVolume / (decimal)LotSize : null;
     [System.Text.Json.Serialization.JsonIgnore]
-    public decimal? MaxLots => HasValidVolumeMetadata ? MaxVolume / (decimal)LotSize : null;
+    public decimal? MaxLots => HasValidVolumeMetadata
+        ? (MinVolume + (MaxVolume - MinVolume) / StepVolume * StepVolume) / (decimal)LotSize
+        : null;
     [System.Text.Json.Serialization.JsonIgnore]
     public decimal? StepLots => HasValidVolumeMetadata ? StepVolume / (decimal)LotSize : null;
     [System.Text.Json.Serialization.JsonIgnore]
