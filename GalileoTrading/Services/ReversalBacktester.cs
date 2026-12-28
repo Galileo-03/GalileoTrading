@@ -570,7 +570,9 @@ public sealed class ReversalBacktester
         IEnumerable<CandleRow> candles,
         decimal startingFreeMarginEur,
         ReversalStrategyParameters baseParameters,
-        int maximumCombinations = 2187)
+        int maximumCombinations = 2187,
+        IReadOnlyList<decimal>? validLotMarginsEur = null,
+        decimal? requestedMarginEur = null)
     {
         ArgumentNullException.ThrowIfNull(candles);
         ArgumentNullException.ThrowIfNull(baseParameters);
@@ -578,12 +580,37 @@ public sealed class ReversalBacktester
         if (baseParameters.MarginPerTradeEur > startingFreeMarginEur)
             throw new ArgumentOutOfRangeException(nameof(baseParameters), "Marže na obchod převyšuje počáteční kapitál.");
 
-        var marginValues = new[]
+        decimal targetMargin = requestedMarginEur ?? baseParameters.MarginPerTradeEur;
+        decimal[] marginValues;
+        if (validLotMarginsEur is { Count: > 0 })
         {
-            Math.Max(0.01m, baseParameters.MarginPerTradeEur * 0.5m),
-            baseParameters.MarginPerTradeEur,
-            Math.Min(startingFreeMarginEur, baseParameters.MarginPerTradeEur * 1.5m)
-        }.Distinct().ToArray();
+            decimal[] availableMargins = validLotMarginsEur
+                .Where(margin => margin > 0m && margin <= startingFreeMarginEur)
+                .Distinct()
+                .Order()
+                .ToArray();
+            if (availableMargins.Length == 0)
+                throw new InvalidOperationException("Žádný platný objem šarže nemá odhad marže v rámci kapitálu simulace.");
+            decimal[] targets =
+            [
+                Math.Max(0.01m, targetMargin * 0.5m),
+                targetMargin,
+                Math.Min(startingFreeMarginEur, targetMargin * 1.5m)
+            ];
+            marginValues = targets.Select(target =>
+                    availableMargins.Where(margin => margin <= target).DefaultIfEmpty(availableMargins[0]).Max())
+                .Distinct()
+                .ToArray();
+        }
+        else
+        {
+            marginValues = new[]
+            {
+                Math.Max(0.01m, baseParameters.MarginPerTradeEur * 0.5m),
+                baseParameters.MarginPerTradeEur,
+                Math.Min(startingFreeMarginEur, baseParameters.MarginPerTradeEur * 1.5m)
+            }.Distinct().ToArray();
+        }
         int[] concurrentValues = [1, 2, 3];
         decimal[] entryValues = [2m, 5m, 10m];
         int[] lookbackValues = [5, 15, 60];

@@ -598,8 +598,10 @@ public sealed partial class TradeMonitorForm : Form
             return;
         }
 
-        decimal low = referenceCandles.Min(candle => candle.Low);
-        decimal high = referenceCandles.Max(candle => candle.High);
+        var lowestCandle = referenceCandles.MinBy(candle => candle.Low)!;
+        var highestCandle = referenceCandles.MaxBy(candle => candle.High)!;
+        decimal low = lowestCandle.Low;
+        decimal high = highestCandle.High;
         decimal upMove = CalculateLiveMoveEur(currentPrice, low, parameters, isUpward: true);
         decimal downMove = CalculateLiveMoveEur(currentPrice, high, parameters, isUpward: false);
         decimal priceFromLow = currentPrice - low;
@@ -611,9 +613,9 @@ public sealed partial class TradeMonitorForm : Form
         lblStrategyProgress.Text =
             $"{strategy} — živý náhled (vstup se potvrzuje po uzavření M1): " +
             $"BUY od min {low.ToString($"N{Math.Clamp(_instrument?.Digits ?? 2, 0, 8)}", CultureInfo.CurrentCulture)} " +
-            $"(Δ ceny {priceFromLow:+0.####;-0.####;0}, potenciál {upMove:N2}/{parameters.EntryMoveEur:N2} EUR); " +
+            $"({lowestCandle.TimeUtc.ToLocalTime():dd.MM HH:mm}; Δ ceny {priceFromLow:+0.####;-0.####;0}, potenciál {upMove:N2}/{parameters.EntryMoveEur:N2} EUR); " +
             $"SELL od max {high.ToString($"N{Math.Clamp(_instrument?.Digits ?? 2, 0, 8)}", CultureInfo.CurrentCulture)} " +
-            $"(Δ ceny {priceFromHigh:+0.####;-0.####;0}, potenciál {downMove:N2}/{parameters.EntryMoveEur:N2} EUR){reversalHint}";
+            $"({highestCandle.TimeUtc.ToLocalTime():dd.MM HH:mm}; Δ ceny {priceFromHigh:+0.####;-0.####;0}, potenciál {downMove:N2}/{parameters.EntryMoveEur:N2} EUR){reversalHint}";
     }
 
     private static decimal CalculateLiveMoveEur(decimal price, decimal reference,

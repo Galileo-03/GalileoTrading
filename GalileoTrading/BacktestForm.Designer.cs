@@ -275,7 +275,7 @@ partial class BacktestForm
         groupParameters.Dock = DockStyle.Top;
         groupParameters.Location = new Point(0, 0);
         groupParameters.Name = "groupParameters";
-        groupParameters.Size = new Size(711, 280);
+        groupParameters.Size = new Size(711, 306);
         groupParameters.TabIndex = 11;
         groupParameters.TabStop = false;
         groupParameters.Text = "Parametry simulace";
@@ -317,14 +317,14 @@ partial class BacktestForm
         tableParameters.Padding = new Padding(8);
         tableParameters.RowCount = 8;
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 26F));
-        tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 26F));
+        tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 50F));
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
         tableParameters.RowStyles.Add(new RowStyle(SizeType.Absolute, 32F));
-        tableParameters.Size = new Size(705, 258);
+        tableParameters.Size = new Size(705, 284);
         tableParameters.TabIndex = 0;
         // 
         // lblStrategyType
@@ -355,7 +355,7 @@ partial class BacktestForm
         lblMarginPercent.Name = "lblMarginPercent";
         lblMarginPercent.Size = new Size(200, 32);
         lblMarginPercent.TabIndex = 4;
-        lblMarginPercent.Text = "Marže na obchod (% volného kapitálu)";
+        lblMarginPercent.Text = "Marže na obchod (% kapitálu simulace)";
         lblMarginPercent.TextAlign = ContentAlignment.MiddleLeft;
         // 
         // lblEntryMove

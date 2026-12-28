@@ -15,6 +15,7 @@ public sealed class AppConfig
     public bool MainWindowMaximized { get; set; }
     public Dictionary<string, string> GridColumnWidths { get; set; } = [];
     public Dictionary<string, string> GridColumnDisplayOrders { get; set; } = [];
+    public Dictionary<string, int> GridColumnHeaderHeights { get; set; } = [];
     public List<InstrumentConfig> Instruments { get; set; } = new();
 }
 

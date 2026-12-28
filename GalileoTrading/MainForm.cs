@@ -18,6 +18,7 @@ public partial class MainForm : Form
     private bool _refreshingPositions;
     private bool _gridLayoutInitialized;
     private bool _applyingGridLayout;
+    private bool _mainWindowSettingsReady;
 
     public MainForm()
     {
@@ -34,24 +35,30 @@ public partial class MainForm : Form
         chkGlobalAutoTrading.Checked = _config.GlobalAutoTradingEnabled;
         gridInstruments.DataSource = new BindingList<InstrumentCatalogItem>([]);
         RefreshFavoritesGrid();
-        ConfigureGrid(gridCandles);
         ConfigureGrid(gridInstruments);
         ConfigureGrid(gridFavorites);
         ConfigureGrid(gridPositions);
         RestoreMainWindowSettings();
-        ApplyGridWidths(gridCandles, "gridCandles");
-        ApplyGridWidths(gridInstruments, "gridInstruments");
-        ApplyGridWidths(gridFavorites, "gridFavorites");
-        ApplyGridDisplayOrder(gridFavorites, "gridFavorites");
-        ApplyGridWidths(gridPositions, "gridPositions");
-        ApplyGridDisplayOrder(gridPositions, "gridPositions");
+        RestoreGridLayout(gridInstruments, "gridInstruments");
+        RestoreGridLayout(gridFavorites, "gridFavorites");
+        RestoreGridLayout(gridPositions, "gridPositions");
         _gridLayoutInitialized = true;
-        gridFavorites.ColumnWidthChanged += Grid_ColumnLayoutChanged;
-        gridFavorites.ColumnDisplayIndexChanged += Grid_ColumnLayoutChanged;
-        gridPositions.ColumnWidthChanged += Grid_ColumnLayoutChanged;
-        gridPositions.ColumnDisplayIndexChanged += Grid_ColumnLayoutChanged;
+        foreach (var grid in new[] { gridInstruments, gridFavorites, gridPositions })
+        {
+            grid.ColumnWidthChanged += Grid_ColumnLayoutChanged;
+            grid.ColumnDisplayIndexChanged += Grid_ColumnLayoutChanged;
+            grid.ColumnHeadersHeightChanged += Grid_ColumnHeadersHeightChanged;
+        }
         SetConnected(false);
         Load += MainForm_Load;
+        Shown += MainForm_Shown;
+    }
+
+    private void MainForm_Shown(object? sender, EventArgs e)
+    {
+        if (_config.MainWindowMaximized)
+            WindowState = FormWindowState.Maximized;
+        _mainWindowSettingsReady = true;
     }
 
     private async void MainForm_Load(object? sender, EventArgs e)
@@ -207,7 +214,18 @@ public partial class MainForm : Form
                 i.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                 i.Description.Contains(filter, StringComparison.OrdinalIgnoreCase));
         }
-        gridInstruments.DataSource = new BindingList<InstrumentCatalogItem>(items.ToList());
+        bool wasApplyingLayout = _applyingGridLayout;
+        _applyingGridLayout = true;
+        try
+        {
+            gridInstruments.DataSource = new BindingList<InstrumentCatalogItem>(items.ToList());
+            if (_gridLayoutInitialized)
+                RestoreGridLayout(gridInstruments, "gridInstruments");
+        }
+        finally
+        {
+            _applyingGridLayout = wasApplyingLayout;
+        }
     }
 
     private void txtInstrumentFilter_TextChanged(object? sender, EventArgs e)
@@ -284,15 +302,24 @@ public partial class MainForm : Form
     private void RefreshFavoritesGrid()
     {
         var favorites = _config.Instruments.Where(i => i.Favorite).ToList();
-        gridFavorites.DataSource = new BindingList<InstrumentConfig>(favorites);
-        gridFavorites.Columns["FavoriteSpreadPips"]!.ToolTipText =
-            "cTrader nevrací pevný spread v metadatech instrumentu. Zadej ručně typický spread v pipech; historický spread se nemění v čase.";
-        gridFavorites.Columns["FavoriteMinLots"]!.ToolTipText = "Minimum šarže převedené z objemových metadat cTraderu.";
-        gridFavorites.Columns["FavoriteMaxLots"]!.ToolTipText = "Maximum šarže převedené z objemových metadat cTraderu.";
-        gridFavorites.Columns["FavoriteStepLots"]!.ToolTipText = "Krok šarže převedený z objemových metadat cTraderu.";
-        if (_gridLayoutInitialized)
-            RestoreGridLayout(gridFavorites, "gridFavorites");
-        gridFavorites.Refresh();
+        bool wasApplyingLayout = _applyingGridLayout;
+        _applyingGridLayout = true;
+        try
+        {
+            gridFavorites.DataSource = new BindingList<InstrumentConfig>(favorites);
+            gridFavorites.Columns["FavoriteSpreadPips"]!.ToolTipText =
+                "cTrader nevrací pevný spread v metadatech instrumentu. Zadej ručně typický spread v pipech; historický spread se nemění v čase.";
+            gridFavorites.Columns["FavoriteMinLots"]!.ToolTipText = "Minimum šarže převedené z objemových metadat cTraderu.";
+            gridFavorites.Columns["FavoriteMaxLots"]!.ToolTipText = "Maximum šarže převedené z objemových metadat cTraderu.";
+            gridFavorites.Columns["FavoriteStepLots"]!.ToolTipText = "Krok šarže převedený z objemových metadat cTraderu.";
+            if (_gridLayoutInitialized)
+                RestoreGridLayout(gridFavorites, "gridFavorites");
+            gridFavorites.Refresh();
+        }
+        finally
+        {
+            _applyingGridLayout = wasApplyingLayout;
+        }
     }
 
     private async void gridFavorites_CellContentClick(object? sender, DataGridViewCellEventArgs e)
@@ -637,10 +664,12 @@ public partial class MainForm : Form
         SaveMainWindowSettings();
         if (_gridLayoutInitialized)
         {
-            SaveGridWidths(gridCandles, "gridCandles");
             SaveGridWidths(gridInstruments, "gridInstruments");
             SaveGridWidths(gridFavorites, "gridFavorites");
             SaveGridWidths(gridPositions, "gridPositions");
+            SaveGridHeaderHeight(gridInstruments, "gridInstruments");
+            SaveGridHeaderHeight(gridFavorites, "gridFavorites");
+            SaveGridHeaderHeight(gridPositions, "gridPositions");
         }
         if (gridInstruments.DataSource is BindingList<InstrumentConfig> rows)
             _config.Instruments = rows.ToList();
@@ -655,6 +684,8 @@ public partial class MainForm : Form
 
     private void SaveMainWindowSettings()
     {
+        if (!_mainWindowSettingsReady)
+            return;
         var normalBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
         _config.MainWindowWidth = normalBounds.Width;
         _config.MainWindowHeight = normalBounds.Height;
@@ -674,8 +705,6 @@ public partial class MainForm : Form
             StartPosition = FormStartPosition.Manual;
             Location = new Point(_config.MainWindowLeft, _config.MainWindowTop);
         }
-        if (_config.MainWindowMaximized)
-            Shown += (_, _) => WindowState = FormWindowState.Maximized;
     }
 
     private void SaveGridWidths(DataGridView grid, string key)
@@ -686,6 +715,13 @@ public partial class MainForm : Form
             .Select(column => $"{column.Name}={column.Width}"));
         _config.GridColumnDisplayOrders[key] = string.Join(";", grid.Columns.Cast<DataGridViewColumn>()
             .Select(column => $"{column.Name}={column.DisplayIndex}"));
+    }
+
+    private void SaveGridHeaderHeight(DataGridView grid, string key)
+    {
+        if (!_gridLayoutInitialized || _applyingGridLayout)
+            return;
+        _config.GridColumnHeaderHeights[key] = grid.ColumnHeadersHeight;
     }
 
     private void ApplyGridDisplayOrder(DataGridView grid, string key)
@@ -712,17 +748,29 @@ public partial class MainForm : Form
             SaveConfig();
     }
 
+    private void Grid_ColumnHeadersHeightChanged(object? sender, EventArgs e)
+    {
+        if (_gridLayoutInitialized && !_applyingGridLayout && sender is DataGridView grid)
+        {
+            SaveGridHeaderHeight(grid, grid.Name);
+            SaveConfig();
+        }
+    }
+
     private void RestoreGridLayout(DataGridView grid, string key)
     {
+        bool wasApplyingLayout = _applyingGridLayout;
         _applyingGridLayout = true;
         try
         {
             ApplyGridWidths(grid, key);
             ApplyGridDisplayOrder(grid, key);
+            if (_config.GridColumnHeaderHeights.TryGetValue(key, out int headerHeight) && headerHeight > 0)
+                grid.ColumnHeadersHeight = headerHeight;
         }
         finally
         {
-            _applyingGridLayout = false;
+            _applyingGridLayout = wasApplyingLayout;
         }
     }
 

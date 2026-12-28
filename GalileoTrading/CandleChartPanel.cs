@@ -261,12 +261,10 @@ public sealed class CandleChartPanel : Panel
             int endSample = Math.Clamp((int)((end.X - plot.Left) / step), 0, sampledCount - 1);
             var endCandle = _candles[Math.Min(_candles.Count - 1, _samples[endSample].Index)];
             TimeSpan elapsed = endCandle.TimeUtc - startCandle.TimeUtc;
-            decimal? buyEstimate = EstimateProfit("BUY", startPrice, endPrice);
-            decimal? sellEstimate = EstimateProfit("SELL", startPrice, endPrice);
-            text = $"{startCandle.TimeUtc.ToLocalTime():dd.MM HH:mm} → {endCandle.TimeUtc.ToLocalTime():dd.MM HH:mm}\n" +
-                   $"Časový rozdíl: {FormatElapsed(elapsed)}\n" +
+            decimal? movementEur = EstimateRawMovement(startPrice, endPrice);
+            text = $"{startCandle.TimeUtc.ToLocalTime():dd.MM HH:mm} → {endCandle.TimeUtc.ToLocalTime():dd.MM HH:mm} ({FormatElapsed(elapsed)})\n" +
                    $"Cena: {startPrice:N2} → {endPrice:N2} ({endPrice - startPrice:+0.00;-0.00;0.00})\n" +
-                   $"Pohyb BUY: {FormatEstimate(buyEstimate)} EUR | SELL: {FormatEstimate(sellEstimate)} EUR";
+                   $"Pohyb: {FormatEstimate(movementEur)} EUR (bez spreadu a swapu)";
         }
         else
         {
@@ -291,21 +289,16 @@ public sealed class CandleChartPanel : Panel
     private static decimal PriceAtY(int y, Rectangle plot, decimal min, decimal range) =>
         min + range * (plot.Bottom - y) / plot.Height;
 
-    private decimal? EstimateProfit(string side, decimal startPrice, decimal endPrice)
+    private decimal? EstimateRawMovement(decimal startPrice, decimal endPrice)
     {
         if (_measurementParameters is null || startPrice <= 0m || endPrice <= 0m)
             return null;
-
-        decimal halfSpread = _measurementParameters.SpreadPrice / 2m;
-        decimal entryExecution = side == "BUY" ? startPrice + halfSpread : startPrice - halfSpread;
-        decimal exitExecution = side == "BUY" ? endPrice - halfSpread : endPrice + halfSpread;
-        if (entryExecution <= 0m || exitExecution <= 0m)
-            return null;
-        return TradeEconomicsCalculator.CalculatePriceProfit(
-            side, _measurementMarginEur, _measurementParameters.EffectiveLeverage, startPrice, entryExecution, exitExecution);
+        return _measurementMarginEur * _measurementParameters.EffectiveLeverage * (endPrice - startPrice) / startPrice;
     }
 
-    private static string FormatEstimate(decimal? estimate) => estimate.HasValue ? estimate.Value.ToString("+N2;-N2;0.00") : "—";
+    private static string FormatEstimate(decimal? estimate) => estimate.HasValue
+        ? estimate.Value.ToString("+0.00;-0.00;0.00", System.Globalization.CultureInfo.CurrentCulture)
+        : "—";
 
     private static string FormatElapsed(TimeSpan elapsed)
     {

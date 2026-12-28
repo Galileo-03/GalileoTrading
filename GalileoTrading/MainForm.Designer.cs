@@ -39,8 +39,6 @@ partial class MainForm
     private Button btnLoadHistory = null!;
     private Panel panelStatus = null!;
     private Label lblStatus = null!;
-    private GroupBox groupHistory = null!;
-    private DataGridView gridCandles = null!;
     private GroupBox groupLog = null!;
     private TextBox txtLog = null!;
 
@@ -73,8 +71,6 @@ partial class MainForm
         btnLoadHistory = new Button();
         panelStatus = new Panel();
         lblStatus = new Label();
-        groupHistory = new GroupBox();
-        gridCandles = new DataGridView();
         groupLog = new GroupBox();
         txtLog = new TextBox();
         tabMain.SuspendLayout();
@@ -83,8 +79,6 @@ partial class MainForm
         layoutCredentials.SuspendLayout();
         panelButtons.SuspendLayout();
         panelStatus.SuspendLayout();
-        groupHistory.SuspendLayout();
-        ((System.ComponentModel.ISupportInitialize)gridCandles).BeginInit();
         groupLog.SuspendLayout();
         SuspendLayout();
         // 
@@ -115,17 +109,15 @@ partial class MainForm
         layoutMain.Controls.Add(layoutCredentials, 0, 0);
         layoutMain.Controls.Add(panelButtons, 0, 1);
         layoutMain.Controls.Add(panelStatus, 0, 2);
-        layoutMain.Controls.Add(groupHistory, 0, 3);
-        layoutMain.Controls.Add(groupLog, 0, 4);
+        layoutMain.Controls.Add(groupLog, 0, 3);
         layoutMain.Dock = DockStyle.Fill;
         layoutMain.Location = new Point(12, 12);
         layoutMain.Name = "layoutMain";
-        layoutMain.RowCount = 5;
+        layoutMain.RowCount = 4;
         layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 112F));
         layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 48F));
         layoutMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
-        layoutMain.RowStyles.Add(new RowStyle(SizeType.Percent, 58F));
-        layoutMain.RowStyles.Add(new RowStyle(SizeType.Percent, 42F));
+        layoutMain.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
         layoutMain.Size = new Size(1002, 669);
         layoutMain.TabIndex = 0;
         // 
@@ -298,41 +290,15 @@ partial class MainForm
         lblStatus.TabIndex = 0;
         lblStatus.Text = "Nepřipojeno";
         // 
-        // groupHistory
-        // 
-        groupHistory.Controls.Add(gridCandles);
-        groupHistory.Dock = DockStyle.Fill;
-        groupHistory.Location = new Point(3, 201);
-        groupHistory.Name = "groupHistory";
-        groupHistory.Padding = new Padding(8);
-        groupHistory.Size = new Size(996, 266);
-        groupHistory.TabIndex = 3;
-        groupHistory.TabStop = false;
-        groupHistory.Text = "Načtená historická data – XAUUSD / M1";
-        // 
-        // gridCandles
-        // 
-        gridCandles.AllowUserToAddRows = false;
-        gridCandles.AllowUserToDeleteRows = false;
-        gridCandles.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        gridCandles.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-        gridCandles.Dock = DockStyle.Fill;
-        gridCandles.Location = new Point(8, 24);
-        gridCandles.Name = "gridCandles";
-        gridCandles.ReadOnly = true;
-        gridCandles.RowHeadersWidth = 51;
-        gridCandles.Size = new Size(980, 234);
-        gridCandles.TabIndex = 0;
-        // 
         // groupLog
         // 
         groupLog.Controls.Add(txtLog);
         groupLog.Dock = DockStyle.Fill;
-        groupLog.Location = new Point(3, 473);
+        groupLog.Location = new Point(3, 201);
         groupLog.Name = "groupLog";
         groupLog.Padding = new Padding(8);
-        groupLog.Size = new Size(996, 193);
-        groupLog.TabIndex = 4;
+        groupLog.Size = new Size(996, 465);
+        groupLog.TabIndex = 3;
         groupLog.TabStop = false;
         groupLog.Text = "Průběh a diagnostika";
         // 
@@ -345,7 +311,7 @@ partial class MainForm
         txtLog.Name = "txtLog";
         txtLog.ReadOnly = true;
         txtLog.ScrollBars = ScrollBars.Vertical;
-        txtLog.Size = new Size(980, 161);
+        txtLog.Size = new Size(980, 433);
         txtLog.TabIndex = 0;
         // Additional application tabs
         tabInstruments = new TabPage("Instrumenty");
@@ -512,8 +478,6 @@ partial class MainForm
         panelButtons.ResumeLayout(false);
         panelStatus.ResumeLayout(false);
         panelStatus.PerformLayout();
-        groupHistory.ResumeLayout(false);
-        ((System.ComponentModel.ISupportInitialize)gridCandles).EndInit();
         groupLog.ResumeLayout(false);
         groupLog.PerformLayout();
         ResumeLayout(false);

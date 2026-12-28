@@ -59,8 +59,10 @@ partial class StrategyDialog
         btnCancel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
         btnCancel.Click += btnCancel_Click;
 
+        AcceptButton = btnSave;
         AutoScaleDimensions = new SizeF(7F, 15F);
         AutoScaleMode = AutoScaleMode.Font;
+        CancelButton = btnCancel;
         ClientSize = new Size(482, 412);
         MinimumSize = new Size(400, 360);
         Controls.Add(lblStrategyName);

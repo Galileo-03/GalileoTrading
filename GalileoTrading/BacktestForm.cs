@@ -31,11 +31,14 @@ public partial class BacktestForm : Form
     private bool _restoringSplitters;
     private bool _initializingStrategyControls;
     private int _lastSelectedStrategyIndex = -1;
+    private IReadOnlyList<LotMarginOption> _lotMarginOptions = [];
 
     public BacktestForm(HistoryDatabase database, CTraderApi api, long accountId, InstrumentConfig instrument,
         AppConfig appConfig, decimal freeMarginEur, decimal accountLeverage, bool swapFree, Action persistConfiguration)
     {
         InitializeComponent();
+        KeyPreview = true;
+        KeyDown += BacktestForm_KeyDown;
         _database = database;
         _api = api;
         _accountId = accountId;
@@ -48,7 +51,7 @@ public partial class BacktestForm : Form
 
         Text = $"Simulace strategie - {_instrument.Code}";
         lblInstrument.Text = $"Instrument: {_instrument.Code} ({_instrument.Name}); ruční spread {_instrument.SpreadPips:N1} pips";
-        lblFreeMargin.Text = $"Volný kapitál simulace: {_freeMarginEur:N2} EUR; marže na obchod se zadává jako procento tohoto kapitálu.";
+        lblFreeMargin.Text = $"Kapitál simulace: {_freeMarginEur:N2} EUR; marže v procentech se převede na objem v mezích šarže {_instrument.MinLots?.ToString("G29") ?? "n/d"}–{_instrument.MaxLots?.ToString("G29") ?? "n/d"} lotů, krok {_instrument.StepLots?.ToString("G29") ?? "n/d"}.";
         lblStatus.Text = $"Páka účtu: 1:{_accountLeverage:N2}; lot size: {_instrument.LotSizeUnits:N2}; " +
             (_swapFree ? "účet bez swapů" : $"swap LONG {_instrument.SwapLong?.ToString("N2") ?? "n/d"} / SHORT {_instrument.SwapShort?.ToString("N2") ?? "n/d"} {_instrument.SwapCalculationType}, 3× {_instrument.SwapRollover3Days?.ToString() ?? "n/d"}");
         dtpFromDate.Value = DateTime.Today.AddYears(-1);
@@ -120,11 +123,15 @@ public partial class BacktestForm : Form
             }
 
             SaveParameters();
+            decimal requestedMarginEur = _freeMarginEur * nudMarginPercent.Value / 100m;
+            _lotMarginOptions = await LoadLotMarginOptionsAsync();
+            var selectedSizing = await SelectLotMarginAsync(requestedMarginEur);
+            UpdateLotSizingHeader(requestedMarginEur, nudMarginPercent.Value, selectedSizing);
             decimal effectiveLeverage = await _api.GetEffectiveLeverageAsync(_instrument.Id);
             var parameters = new ReversalStrategyParameters
             {
                 StrategyType = cboStrategyType.SelectedIndex == 1 ? "ReversalEntry" : "TrendContinuation",
-                MarginPerTradeEur = _freeMarginEur * nudMarginPercent.Value / 100m,
+                MarginPerTradeEur = selectedSizing.MarginEur,
                 EntryMoveEur = nudEntryMove.Value,
                 ReversalMoveEur = nudReversalMove.Value,
                 LookbackMinutes = (int)nudLookbackMinutes.Value,
@@ -153,12 +160,19 @@ public partial class BacktestForm : Form
 
             if (optimize)
             {
-                var optimized = backtester.Optimize(candles, _freeMarginEur, parameters, (int)nudCombinationCount.Value);
+                var validLotMargins = _lotMarginOptions.Select(option => option.MarginEur)
+                    .Where(margin => margin <= _freeMarginEur)
+                    .Distinct()
+                    .ToArray();
+                var optimized = backtester.Optimize(candles, _freeMarginEur, parameters,
+                    (int)nudCombinationCount.Value, validLotMargins, requestedMarginEur);
                 SaveGridWidths(gridOptimization, "OptimizationColumnWidthsV2");
                 gridOptimization.DataSource = new BindingList<OptimizationRow>(optimized.Select(r => new OptimizationRow
                 {
                     Parameters = r.Parameters,
                     MarginPercent = r.Parameters.MarginPerTradeEur / _freeMarginEur * 100m,
+                    MarginEur = r.Parameters.MarginPerTradeEur,
+                    Lots = GetLotsForMargin(r.Parameters.MarginPerTradeEur),
                     EntryMoveEur = r.Parameters.EntryMoveEur,
                     ReversalMoveEur = r.Parameters.ReversalMoveEur,
                     LookbackMinutes = r.Parameters.LookbackMinutes,
@@ -171,12 +185,15 @@ public partial class BacktestForm : Form
                     WinRatePercent = r.WinRatePercent,
                     MaximumDrawdownEur = r.MaximumDrawdownEur
                 }).ToList());
-                SetOptimizationColumn("MarginPercent", "Marže (% volného kapitálu)");
+                SetOptimizationColumn(nameof(OptimizationRow.MarginPercent), "Marže (% kapitálu)");
+                SetOptimizationColumn(nameof(OptimizationRow.MarginEur), "Odhad marže cTrader (EUR)");
+                SetOptimizationColumn(nameof(OptimizationRow.Lots), "Šarže (loty)");
+                gridOptimization.Columns[nameof(OptimizationRow.Lots)]!.DefaultCellStyle.Format = "0.##########";
                 SetOptimizationColumn("EntryMoveEur", "První pohyb (EUR)");
                 SetOptimizationColumn(nameof(OptimizationRow.ReversalMoveEur), "Druhý pohyb (EUR)");
                 gridOptimization.Columns[nameof(OptimizationRow.ReversalMoveEur)]!.Visible = parameters.StrategyType == "ReversalEntry";
                 SetOptimizationColumn("LookbackMinutes", "Max. stáří ref. (min)");
-                ApplyGridFormatting(gridOptimization, ["EntryMoveEur", "TakeProfitEur", "TrailingStopEur", "NetProfitEur", "MaximumDrawdownEur"], "OptimizationColumnWidthsV2");
+                ApplyGridFormatting(gridOptimization, [nameof(OptimizationRow.MarginEur), "EntryMoveEur", "TakeProfitEur", "TrailingStopEur", "NetProfitEur", "MaximumDrawdownEur"], "OptimizationColumnWidthsV2");
                 gridOptimization.SelectionChanged -= gridOptimization_SelectionChanged;
                 gridOptimization.SelectionChanged += gridOptimization_SelectionChanged;
                 _btnApplyOptimization.Enabled = gridOptimization.Rows.Count > 0;
@@ -191,6 +208,9 @@ public partial class BacktestForm : Form
                 nudTakeProfit.Value = best.Parameters.TakeProfitEur;
                 nudTrailingStop.Value = best.Parameters.TrailingStopEur;
                 nudConcurrentTrades.Value = best.Parameters.ConcurrentTrades;
+                UpdateLotSizingHeader(best.Parameters.MarginPerTradeEur,
+                    best.Parameters.MarginPerTradeEur / _freeMarginEur * 100m,
+                    GetSizingForMargin(best.Parameters.MarginPerTradeEur));
 
                 ShowResult(backtester.Run(candles, _freeMarginEur, best.Parameters));
                 lblResult.Text = $"Optimalizace: otestováno {optimized.Count:N0} kombinací; zobrazeno {optimized.Count:N0} výsledků.\n\n" + lblResult.Text;
@@ -214,6 +234,114 @@ public partial class BacktestForm : Form
         }
     }
 
+    private async Task<IReadOnlyList<LotMarginOption>> LoadLotMarginOptionsAsync()
+    {
+        if (_instrument.LotSize <= 0 || _instrument.MinVolume <= 0 ||
+            _instrument.MaxVolume < _instrument.MinVolume || _instrument.StepVolume <= 0)
+            throw new InvalidOperationException("Pro simulaci chybí objemová metadata šarže min/max/krok.");
+
+        long alignedMaxVolume = _instrument.MinVolume +
+            (_instrument.MaxVolume - _instrument.MinVolume) / _instrument.StepVolume * _instrument.StepVolume;
+        long steps = (alignedMaxVolume - _instrument.MinVolume) / _instrument.StepVolume;
+        int intervals = (int)Math.Min(128L, steps);
+        var volumes = new SortedSet<long> { _instrument.MinVolume, alignedMaxVolume };
+        for (int i = 1; i <= intervals; i++)
+        {
+            long stepIndex = (long)((decimal)steps * i / intervals);
+            volumes.Add(_instrument.MinVolume + stepIndex * _instrument.StepVolume);
+        }
+
+        var estimates = await _api.GetExpectedMarginsAsync(_instrument.Id, volumes.ToArray());
+        var options = estimates
+            .Where(estimate => estimate.Volume >= _instrument.MinVolume && estimate.Volume <= alignedMaxVolume &&
+                (estimate.Volume - _instrument.MinVolume) % _instrument.StepVolume == 0)
+            .Select(estimate => new LotMarginOption(estimate.Volume,
+                estimate.Volume / (decimal)_instrument.LotSize,
+                Math.Max(estimate.BuyMargin, estimate.SellMargin)))
+            .Where(option => option.MarginEur > 0m)
+            .GroupBy(option => option.Volume)
+            .Select(group => group.First())
+            .OrderBy(option => option.Volume)
+            .ToArray();
+        if (options.Length == 0 || !options.Any(option => option.Volume == _instrument.MinVolume))
+            throw new InvalidOperationException("cTrader neposkytl platný odhad marže pro minimální šarži instrumentu.");
+        return options;
+    }
+
+    private async Task<LotMarginOption> SelectLotMarginAsync(decimal requestedMarginEur)
+    {
+        var options = _lotMarginOptions.ToList();
+        long alignedMaxVolume = _instrument.MinVolume +
+            (_instrument.MaxVolume - _instrument.MinVolume) / _instrument.StepVolume * _instrument.StepVolume;
+        long stepCount = (alignedMaxVolume - _instrument.MinVolume) / _instrument.StepVolume;
+        if (stepCount > 128)
+        {
+            var lower = options.Where(option => option.MarginEur <= requestedMarginEur)
+                .OrderBy(option => option.Volume).LastOrDefault();
+            var upper = options.Where(option => option.MarginEur > requestedMarginEur &&
+                    (lower is null || option.Volume > lower.Volume))
+                .OrderBy(option => option.Volume).FirstOrDefault();
+            if (lower is not null && upper is not null && upper.MarginEur > lower.MarginEur)
+            {
+                decimal fraction = Math.Clamp((requestedMarginEur - lower.MarginEur) /
+                    (upper.MarginEur - lower.MarginEur), 0m, 1m);
+                decimal estimatedVolume = lower.Volume + (upper.Volume - lower.Volume) * fraction;
+                decimal estimatedStep = (estimatedVolume - _instrument.MinVolume) / _instrument.StepVolume;
+                long floorStep = (long)decimal.Floor(estimatedStep);
+                var candidateVolumes = Enumerable.Range(-1, 4)
+                    .Select(offset => floorStep + offset)
+                    .Where(step => step >= 0 && step <= stepCount)
+                    .Select(step => _instrument.MinVolume + step * _instrument.StepVolume)
+                    .Where(volume => options.All(option => option.Volume != volume))
+                    .Distinct()
+                    .ToArray();
+                if (candidateVolumes.Length > 0)
+                {
+                    var refinedEstimates = await _api.GetExpectedMarginsAsync(_instrument.Id, candidateVolumes);
+                    options.AddRange(refinedEstimates.Select(estimate => new LotMarginOption(
+                        estimate.Volume, estimate.Volume / (decimal)_instrument.LotSize,
+                        Math.Max(estimate.BuyMargin, estimate.SellMargin))));
+                }
+            }
+        }
+
+        var affordableOptions = options.Where(option => option.MarginEur > 0m && option.MarginEur <= _freeMarginEur).ToArray();
+        if (affordableOptions.Length == 0)
+            throw new InvalidOperationException("Ani minimální platná šarže se nevejde do kapitálu simulace podle odhadu marže cTraderu.");
+        return affordableOptions
+            .Where(option => option.MarginEur <= requestedMarginEur)
+            .OrderByDescending(option => option.MarginEur)
+            .ThenByDescending(option => option.Volume)
+            .FirstOrDefault() ?? affordableOptions.OrderBy(option => option.Volume).First();
+    }
+
+    private LotMarginOption GetSizingForMargin(decimal marginEur) => _lotMarginOptions
+        .Where(option => option.MarginEur == marginEur)
+        .OrderByDescending(option => option.Volume)
+        .FirstOrDefault()
+        ?? throw new InvalidOperationException($"Pro optimalizovanou marži {marginEur:N2} EUR nebyla nalezena odpovídající platná šarže.");
+
+    private decimal GetLotsForMargin(decimal marginEur) => GetSizingForMargin(marginEur).Lots;
+
+    private void UpdateLotSizingHeader(decimal requestedMarginEur, decimal percent, LotMarginOption selected)
+    {
+        string minLots = _instrument.MinLots?.ToString("G29", System.Globalization.CultureInfo.CurrentCulture) ?? "n/d";
+        string maxLots = _instrument.MaxLots?.ToString("G29", System.Globalization.CultureInfo.CurrentCulture) ?? "n/d";
+        string stepLots = _instrument.StepLots?.ToString("G29", System.Globalization.CultureInfo.CurrentCulture) ?? "n/d";
+        lblFreeMargin.Text =
+            $"Kapitál simulace: {_freeMarginEur:N2} EUR | Cíl marže: {requestedMarginEur:N2} EUR ({percent:N2} %)\n" +
+            $"Šarže: {selected.Lots:G29} lot (min {minLots} – max {maxLots}, krok {stepLots}); odhad marže cTrader BUY/SELL: {selected.MarginEur:N2} EUR";
+    }
+
+    private void BacktestForm_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Escape)
+        {
+            e.Handled = true;
+            Close();
+        }
+    }
+
     private void ShowResult(BacktestResult result)
     {
         _chart?.SetMeasurementContext(result.Parameters, result.Parameters.MarginPerTradeEur);
@@ -225,7 +353,7 @@ public partial class BacktestForm : Form
             $"Výnos: {result.ReturnPercent:N2} %\n" +
             $"Maximální pokles včetně otevřených pozic: {result.MaximumDrawdownEur:N2} EUR\n" +
             $"Swapy celkem: {result.Trades.Sum(trade => trade.SwapEur):N2} EUR\n" +
-            $"Marže na obchod: {result.Parameters.MarginPerTradeEur:N2} EUR ({result.Parameters.MarginPerTradeEur / _freeMarginEur * 100m:N2} % volného kapitálu); konzervativní páka instrumentu 1:{result.Parameters.EffectiveLeverage:N2} (účet 1:{_accountLeverage:N2})\n" +
+            $"Marže na obchod: {result.Parameters.MarginPerTradeEur:N2} EUR ({result.Parameters.MarginPerTradeEur / _freeMarginEur * 100m:N2} % kapitálu simulace); konzervativní páka instrumentu 1:{result.Parameters.EffectiveLeverage:N2} (účet 1:{_accountLeverage:N2})\n" +
             $"Obchody otevřené na konci historie jsou oceněny poslední cenou (mark-to-market).\n" +
             $"Konečný kapitál včetně mark-to-market: {result.FinalFreeMarginEur:N2} EUR";
 
@@ -335,7 +463,7 @@ public partial class BacktestForm : Form
                       ? ""
                       : $"; varování: chybí {string.Join(", ", missingOptionalSwapMetadata)}, použity výchozí hodnoty");
         return $"Načteno svíček: {candleCount:N0}; marže na obchod {parameters.MarginPerTradeEur:N2} EUR " +
-            $"({parameters.MarginPerTradeEur / _freeMarginEur * 100m:N2} % volného kapitálu); spread {_instrument.SpreadPips:N1} pips; " +
+            $"({parameters.MarginPerTradeEur / _freeMarginEur * 100m:N2} % kapitálu simulace); spread {_instrument.SpreadPips:N1} pips; " +
             $"konzervativní instrumentová páka 1:{parameters.EffectiveLeverage:N2} (páka účtu 1:{_accountLeverage:N2}); {swapInfo}. " +
             "Signály používají jen dokončené předchozí svíčky a reference začíná Open první svíčky; " +
             "trailing SL sleduje M1 High/Low (při dotyku ve stejné svíčce se předpokládá nejprve příznivý a potom nepříznivý extrém). " +
@@ -657,6 +785,8 @@ public partial class BacktestForm : Form
         _appConfig.GridColumnWidths["BacktestWindowLeft"] = normalBounds.Left.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _appConfig.GridColumnWidths["BacktestWindowTop"] = normalBounds.Top.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _appConfig.GridColumnWidths["BacktestWindowMaximized"] = (WindowState == FormWindowState.Maximized).ToString();
+        _appConfig.GridColumnHeaderHeights["BacktestTradeColumnWidthsV2"] = gridTrades.ColumnHeadersHeight;
+        _appConfig.GridColumnHeaderHeights["OptimizationColumnWidthsV2"] = gridOptimization.ColumnHeadersHeight;
         SaveGridWidths(gridTrades, "BacktestTradeColumnWidthsV2");
         SaveGridWidths(gridOptimization, "OptimizationColumnWidthsV2");
     }
@@ -670,6 +800,8 @@ public partial class BacktestForm : Form
 
     private void ApplyGridFormatting(DataGridView grid, IReadOnlyCollection<string> currencyColumns, string widthsKey)
     {
+        if (_appConfig.GridColumnHeaderHeights.TryGetValue(widthsKey, out int headerHeight) && headerHeight > 0)
+            grid.ColumnHeadersHeight = headerHeight;
         foreach (DataGridViewColumn column in grid.Columns)
         {
             if (column.ValueType == typeof(decimal) || currencyColumns.Contains(column.DataPropertyName) ||
@@ -874,6 +1006,7 @@ public partial class BacktestForm : Form
         grid.ScrollBars = ScrollBars.Both;
         grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
         grid.AllowUserToOrderColumns = true;
+        grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.EnableResizing;
         grid.EnableHeadersVisualStyles = false;
         grid.ColumnHeadersDefaultCellStyle.BackColor = Color.Gainsboro;
         grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.Black;
@@ -883,11 +1016,15 @@ public partial class BacktestForm : Form
         grid.ColumnHeadersHeight = 24;
     }
 
+    private sealed record LotMarginOption(long Volume, decimal Lots, decimal MarginEur);
+
     private sealed class OptimizationRow
     {
         [Browsable(false)]
         public ReversalStrategyParameters Parameters { get; set; } = new();
         public decimal MarginPercent { get; set; }
+        public decimal MarginEur { get; set; }
+        public decimal Lots { get; set; }
         public decimal EntryMoveEur { get; set; }
         public decimal ReversalMoveEur { get; set; }
         public int LookbackMinutes { get; set; }

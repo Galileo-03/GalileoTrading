@@ -248,6 +248,12 @@ EUR. Nejde o nominální hodnotu pozice.
      instrumentu a volí největší objem, jehož konzervativní BUY/SELL marže
      nepřekračuje strategickou marži; ruční volbu lotů ukládá do konfigurace.
      Odhad se před návrhem a po potvrzení ověřuje pro konkrétní směr.
+-   Simulace a optimalizace také mapují procento kapitálu na cílovou marži,
+     vybírají objem podle API odhadu marže a platného rozsahu/kroku šarže,
+     a do backtestu předávají zvolenou odhadovanou marži. V záhlaví a
+     výsledcích optimalizace se zobrazují šarže i odhad marže. Jde o
+     aktuální cTrader odhad použitý pro historickou simulaci, ne historickou
+     marži z konkrétního dne.
 -   Nepředpokládej univerzální páku ani univerzální velikost lotu.
 
 SL a TP se zadávají v peněžní hodnotě EUR, například: - SL = 5 EUR; - TP
