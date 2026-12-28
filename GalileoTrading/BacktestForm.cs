@@ -220,7 +220,7 @@ public partial class BacktestForm : Form
             $"Výsledek\n" +
             $"Počet obchodů: {result.TradeCount}\n" +
             $"Ziskové obchody: {result.WinningTrades} ({result.WinRatePercent:N2} %)\n" +
-            $"Čistý výsledek: {result.NetProfitEur:N2} EUR\n" +
+            $"Čistý zisk: {result.NetProfitEur:N2} EUR\n" +
             $"Výnos: {result.ReturnPercent:N2} %\n" +
             $"Maximální pokles včetně otevřených pozic: {result.MaximumDrawdownEur:N2} EUR\n" +
             $"Swapy celkem: {result.Trades.Sum(trade => trade.SwapEur):N2} EUR\n" +
@@ -738,7 +738,7 @@ public partial class BacktestForm : Form
         SetTradeColumn(nameof(BacktestTrade.MaximumProfitEur), "Nejvyšší průběžný zisk (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.MaximumLossEur), "Nejvyšší průběžná ztráta (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.PositionNotionalEur), "Nominální expozice (EUR)").Visible = true;
-        SetTradeColumn(nameof(BacktestTrade.ProfitEur), "Čistý výsledek (EUR)").Visible = true;
+        SetTradeColumn(nameof(BacktestTrade.ProfitEur), "Čistý zisk (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.SwapEur), "Swap (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.EffectiveLeverage), "Konzervativní páka instrumentu").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.EntryMovePercent), "Entry move (%)");
@@ -802,9 +802,8 @@ public partial class BacktestForm : Form
 
     private static void gridTrades_CellFormatting(object? sender, DataGridViewCellFormattingEventArgs e)
     {
-        if (e.Value is not DateTime utcTime) return;
-        e.Value = utcTime.ToLocalTime();
-        e.FormattingApplied = true;
+        if (e.Value is DateTime utcTime)
+            e.Value = utcTime.ToLocalTime();
     }
 
     private void gridOptimization_SelectionChanged(object? sender, EventArgs e)
