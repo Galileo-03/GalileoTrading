@@ -36,6 +36,9 @@ public sealed class InstrumentConfig
     public int Digits { get; set; }
     public int? PipPosition { get; set; }
     public decimal LotSizeUnits { get; set; }
+    public long MinVolume { get; set; }
+    public long StepVolume { get; set; }
+    public long LotSize { get; set; }
     public decimal? SwapLong { get; set; }
     public decimal? SwapShort { get; set; }
     public string SwapCalculationType { get; set; } = "";
