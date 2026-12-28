@@ -112,7 +112,8 @@ public partial class MainForm : Form
             RefreshInstrumentGrid();
             await RefreshAccountAsync();
             await BackfillWatchedHistoryAsync();
-            Log("Přihlášení dokončeno. Automatické obchodování zatím není implementováno.");
+            Log("Přihlášení dokončeno. Poloautomatické návrhy vyžadují Globální povolení, Auto a Schvalovat.");
+
         }
         catch (Exception ex)
         {
@@ -220,6 +221,10 @@ public partial class MainForm : Form
                 Digits = item.Digits,
                 PipPosition = item.PipPosition,
                 LotSizeUnits = item.LotSizeUnits,
+                MinVolume = item.MinVolume,
+                MaxVolume = item.MaxVolume,
+                StepVolume = item.StepVolume,
+                LotSize = item.LotSize,
                 SwapLong = item.SwapLong,
                 SwapShort = item.SwapShort,
                 SwapCalculationType = item.SwapCalculationType,
@@ -240,6 +245,10 @@ public partial class MainForm : Form
             existing.Digits = item.Digits;
             existing.PipPosition = item.PipPosition;
             existing.LotSizeUnits = item.LotSizeUnits;
+            existing.MinVolume = item.MinVolume;
+            existing.MaxVolume = item.MaxVolume;
+            existing.StepVolume = item.StepVolume;
+            existing.LotSize = item.LotSize;
             if (!string.IsNullOrWhiteSpace(item.Name) && !string.Equals(item.Name, item.Code, StringComparison.OrdinalIgnoreCase))
                 existing.Name = item.Name;
             else if (!string.IsNullOrWhiteSpace(item.Description) && !string.Equals(item.Description, item.Code, StringComparison.OrdinalIgnoreCase))
@@ -264,6 +273,9 @@ public partial class MainForm : Form
         gridFavorites.DataSource = new BindingList<InstrumentConfig>(favorites);
         gridFavorites.Columns["FavoriteSpreadPips"]!.ToolTipText =
             "cTrader nevrací pevný spread v metadatech instrumentu. Zadej ručně typický spread v pipech; historický spread se nemění v čase.";
+        gridFavorites.Columns["FavoriteMinLots"]!.ToolTipText = "Minimum šarže převedené z objemových metadat cTraderu.";
+        gridFavorites.Columns["FavoriteMaxLots"]!.ToolTipText = "Maximum šarže převedené z objemových metadat cTraderu.";
+        gridFavorites.Columns["FavoriteStepLots"]!.ToolTipText = "Krok šarže převedený z objemových metadat cTraderu.";
         gridFavorites.Refresh();
     }
 
@@ -278,6 +290,7 @@ public partial class MainForm : Form
             item.Favorite = false;
             item.Watch = false;
             item.AutoTrading = false;
+            item.TradeApprovalEnabled = false;
             SaveConfig();
             RefreshFavoritesGrid();
             Log($"Instrument {item.Code} odebrán z oblíbených; historická nastavení byla zachována.");
@@ -311,6 +324,22 @@ public partial class MainForm : Form
             using var dialog = new DemoTradeForm(_api, item, Log);
             dialog.ShowDialog(this);
         }
+        else if (columnName == "MonitorAction")
+        {
+            if (_api.AccountId == 0 || _accountSummary is null)
+            {
+                MessageBox.Show(this, "Nejprve se přihlas k demo účtu a načti jeho údaje.", "Sledování obchodů",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            decimal capital = _accountSummary.FreeMargin ?? _accountSummary.Balance;
+            using var dialog = new TradeMonitorForm(_api, _database, item,
+                _config.GlobalAutoTradingEnabled, _accountSummary.DepositCurrency, capital,
+                _accountSummary.SwapFree, Log, SaveConfig);
+            dialog.ShowDialog(this);
+            RefreshFavoritesGrid();
+        }
         else if (columnName == "StrategyAction")
         {
             using var dialog = new StrategyDialog(item.Code, item.StrategyName, item.StrategyParameters);
@@ -320,7 +349,7 @@ public partial class MainForm : Form
                 item.StrategyParameters = dialog.Parameters;
                 SaveConfig();
                 RefreshFavoritesGrid();
-                Log($"Strategie '{item.StrategyName}' nastavena pro {item.Code}. Automatické obchodování není implementované.");
+                Log($"Strategie '{item.StrategyName}' nastavena pro {item.Code}; sledování vyžaduje globální povolení, Auto a Schvalovat.");
             }
         }
     }
@@ -443,9 +472,10 @@ public partial class MainForm : Form
     private void chkGlobalAutoTrading_CheckedChanged(object? sender, EventArgs e)
     {
         _config.GlobalAutoTradingEnabled = chkGlobalAutoTrading.Checked;
+        SaveConfig();
         Log(chkGlobalAutoTrading.Checked
-            ? "Globální automatické obchodování povoleno (funkce zatím není implementována)."
-            : "Globální automatické obchodování zakázáno.");
+            ? "Globální povolení zapnuto; poloautomatické návrhy vyžadují také Auto a Schvalovat u instrumentu."
+            : "Globální povolení automatického obchodování vypnuto.");
     }
 
     private void btnRefreshInstruments_Click(object? sender, EventArgs e)

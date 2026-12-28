@@ -14,6 +14,7 @@ public sealed class CandleChartPanel : Panel
     private int _windowCount;
     private int _stride = 1;
     private bool _updatingScrollBar;
+    private bool _followLatest = true;
     private Point _mousePosition;
     private bool _mouseInside;
     private bool _isMeasuring;
@@ -32,6 +33,7 @@ public sealed class CandleChartPanel : Panel
         {
             if (_updatingScrollBar) return;
             _windowStart = _horizontalScrollBar.Value;
+            _followLatest = _windowStart + _windowCount >= _candles.Count;
             RefreshSamples();
             Invalidate();
         };
@@ -72,6 +74,23 @@ public sealed class CandleChartPanel : Panel
         _exitMarkers.Sort((left, right) => left.Index.CompareTo(right.Index));
         _windowStart = 0;
         _windowCount = candles.Count;
+        _followLatest = true;
+        UpdateScrollBar();
+        RefreshSamples();
+        Invalidate();
+    }
+
+    public void SetLiveData(IReadOnlyList<CandleRow> candles)
+    {
+        bool followLatest = _followLatest;
+        _selectedTrade = null;
+        _entryMarkers.Clear();
+        _exitMarkers.Clear();
+        _candles = candles;
+        _windowCount = _windowCount <= 0 ? candles.Count : Math.Min(_windowCount, candles.Count);
+        if (followLatest)
+            _windowStart = Math.Max(0, candles.Count - _windowCount);
+        _followLatest = followLatest;
         UpdateScrollBar();
         RefreshSamples();
         Invalidate();

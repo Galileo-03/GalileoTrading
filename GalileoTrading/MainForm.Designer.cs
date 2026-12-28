@@ -381,6 +381,9 @@ partial class MainForm
         gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "SymbolId", HeaderText = "Symbol ID", DataPropertyName = "Id", ReadOnly = true, Width = 80 });
         gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "SymbolCode", HeaderText = "Kód instrumentu", DataPropertyName = "Code", ReadOnly = true, Width = 125 });
         gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "SymbolName", HeaderText = "Název", DataPropertyName = "Name", ReadOnly = true, Width = 170 });
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "CatalogMinLots", HeaderText = "Min šarže", DataPropertyName = "MinLots", ReadOnly = true, Width = 75, DefaultCellStyle = new DataGridViewCellStyle { Format = "0.##########", NullValue = "—" } });
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "CatalogMaxLots", HeaderText = "Max šarže", DataPropertyName = "MaxLots", ReadOnly = true, Width = 75, DefaultCellStyle = new DataGridViewCellStyle { Format = "0.##########", NullValue = "—" } });
+        gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "CatalogStepLots", HeaderText = "Krok", DataPropertyName = "StepLots", ReadOnly = true, Width = 75, DefaultCellStyle = new DataGridViewCellStyle { Format = "0.##########", NullValue = "—" } });
         gridInstruments.Columns.Add(new DataGridViewTextBoxColumn { Name = "Description", HeaderText = "Metadata", DataPropertyName = "Description", ReadOnly = true, Width = 290 });
         gridInstruments.Columns.Add(new DataGridViewButtonColumn { Name = "FavoriteAction", HeaderText = "Oblíbené", Text = "Přidat", UseColumnTextForButtonValue = true, Width = 90 });
         gridInstruments.CellContentClick += gridInstruments_CellContentClick;
@@ -409,11 +412,16 @@ partial class MainForm
         gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteSpreadPips", HeaderText = "Spread (pips, ruční)", DataPropertyName = "SpreadPips", ReadOnly = false, Width = 110, DefaultCellStyle = new DataGridViewCellStyle { Format = "N1" } });
         gridFavorites.Columns.Add(new DataGridViewCheckBoxColumn { Name = "FavoriteWatch", HeaderText = "Sledovat", DataPropertyName = "Watch", Width = 70 });
         gridFavorites.Columns.Add(new DataGridViewCheckBoxColumn { Name = "FavoriteAuto", HeaderText = "Auto", DataPropertyName = "AutoTrading", Width = 60 });
+        gridFavorites.Columns.Add(new DataGridViewCheckBoxColumn { Name = "FavoriteApproval", HeaderText = "Schvalovat", DataPropertyName = "TradeApprovalEnabled", Width = 80 });
+        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteMinLots", HeaderText = "Min šarže", DataPropertyName = "MinLots", ReadOnly = true, Width = 75, DefaultCellStyle = new DataGridViewCellStyle { Format = "0.##########", NullValue = "—" } });
+        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteMaxLots", HeaderText = "Max šarže", DataPropertyName = "MaxLots", ReadOnly = true, Width = 75, DefaultCellStyle = new DataGridViewCellStyle { Format = "0.##########", NullValue = "—" } });
+        gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteStepLots", HeaderText = "Krok", DataPropertyName = "StepLots", ReadOnly = true, Width = 65, DefaultCellStyle = new DataGridViewCellStyle { Format = "0.##########", NullValue = "—" } });
 
         gridFavorites.Columns.Add(new DataGridViewTextBoxColumn { Name = "FavoriteStrategy", HeaderText = "Strategie", DataPropertyName = "StrategyName", ReadOnly = true, Width = 105 });
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "StrategyAction", HeaderText = "Nastavení", Text = "Strategie", UseColumnTextForButtonValue = true, Width = 85 });
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "BacktestAction", HeaderText = "Simulace", Text = "Simulovat", UseColumnTextForButtonValue = true, Width = 85 });
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "DemoTradeAction", HeaderText = "Demo", Text = "Otevřít obchod", UseColumnTextForButtonValue = true, Width = 110 });
+        gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "MonitorAction", HeaderText = "Signály", Text = "Sledovat obchody", UseColumnTextForButtonValue = true, Width = 125 });
         gridFavorites.Columns.Add(new DataGridViewButtonColumn { Name = "RemoveFavorite", HeaderText = "Oblíbené", Text = "Odebrat", UseColumnTextForButtonValue = true, Width = 90 });
         gridFavorites.CellContentClick += gridFavorites_CellContentClick;
         gridFavorites.CellValueChanged += gridFavorites_CellValueChanged;

@@ -1,6 +1,6 @@
 # Galileo Trading
 
-WinForms aplikace v C# / .NET 10 pro připojení k cTrader Open API, práci s instrumenty a historickými daty a ruční, potvrzovaný MARKET obchod výhradně na demo účtu. Automatické obchodování zatím není implementováno.
+WinForms aplikace v C# / .NET 10 pro připojení k cTrader Open API, práci s instrumenty a historickými daty, ruční potvrzovaný MARKET obchod a základní poloautomatické sledování signálů. Obchodní příkazy jsou omezeny na demo účet a vyžadují výslovné potvrzení uživatele.
 
 ## Co je v této verzi
 
@@ -86,7 +86,9 @@ DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným �
 ## 6. Omezení a známé vlastnosti první verze
 
 - Záměrně pouze demo server; live server není použit.
-- Ruční demo MARKET BUY/SELL je dostupný z oblíbených instrumentů. Před odesláním vyžaduje čerstvou kotaci, úplná objemová metadata min/max/krok, Stop Loss a explicitní potvrzení. Automatické obchodování zatím není implementováno.
+- Ruční demo MARKET BUY/SELL je dostupný z oblíbených instrumentů. Před odesláním vyžaduje čerstvou kotaci, úplná objemová metadata min/max/krok, Stop Loss a explicitní potvrzení.
+- **Sledovat obchody** spustí základní M1 signálový monitor pouze při zapnutém Globálním povolení, Auto a Schvalovat pro instrument. Monitor využívá spot stream cTraderu, vyhodnocuje dokončené M1 svíčky a u každého nového vstupního signálu čeká na výslovné potvrzení; odmítnutí pokračuje ve sledování. Příkazy zůstávají demo-only.
+- Návrhové SL/TP v monitoru jsou pouze orientační odhad odvozený z marže a efektivní páky; nezaručují skutečnou peněžní ztrátu/zisk podle specifikace instrumentu. Automatické uzavírání pozic není součástí tohoto základu.
 - Načítá se pouze M1 historie za poslední 3 dny a pouze pro XAUUSD/GOLD.
 - Svíčky se ukládají do SQLite s časem UTC. V tabulce se zobrazuje posledních 300 načtených svíček.
 - API poskytuje OHLC trend bary, nikoliv skutečný tick-by-tick průběh. Tick volume je počet ticků v dané svíčce, nikoliv burzovní objem.
@@ -105,9 +107,9 @@ DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným �
 ## Verze rozšířená o hlavní záložky
 
 - Instrumenty: katalog ID a kódů/názvů instrumentů z cTraderu, rychlé filtrování a přidání do oblíbených.
-- Oblíbené: filtrováno pouze oblíbené instrumenty, Sledovat/Auto, marže, SL/TP, nastavení pojmenované strategie, ruční demo MARKET obchod s potvrzovacím dialogem a odebrání z oblíbených.
+- Oblíbené: filtrováno pouze oblíbené instrumenty, min/max/krok šarže, Sledovat/Auto/Schvalovat, parametry strategie, ruční demo MARKET obchod a okno poloautomatického sledování signálů.
 - Účet: načtení základních finančních údajů z `ProtoOATraderRes`, `ProtoOAReconcileRes` a `ProtoOAAssetListRes`; ruční tlačítko Refresh.
-- Otevřené obchody: připravená tabulka; napojení na živé pozice bude doplněno v další etapě. Automatické signály ani jejich provádění nejsou implementovány.
+- Otevřené obchody: připravená tabulka; načítání a správa živých pozic není součástí aktuálního monitoru.
 - Konfigurace: OAuth údaje a načtení historických M1 dat.
 
 Konfigurace se ukládá vedle EXE, pokud je složka zapisovatelná. Při instalaci do chráněné složky (např. Program Files) se automaticky použije `%LOCALAPPDATA%\GalileoTrading`. To funguje i při publikování jako single-file EXE.

@@ -22,11 +22,11 @@ důkaz, že každá popsaná funkce už je v projektu implementována.
 7.  **Bezpečnost:** nikdy nevypisuj Client Secret, access/refresh tokeny
     ani jiné přihlašovací údaje do logu, konzole, chatu nebo zdrojového
     kódu.
-8.  **Obchodní příkazy:** ruční příkaz je povolen pouze pro demo účet,
-    pouze po explicitním potvrzení uživatele a s ověřenými objemovými
-    metadaty; chyby a stav potvrzení musí být zobrazeny. Automatické
-    obchodování zůstává vypnuté a nesmí použít příkazy bez samostatně
-    ověřeného schvalovacího a rizikového toku.
+8.  **Obchodní příkazy:** ruční i poloautomatický příkaz je povolen pouze
+     pro demo účet, po explicitním potvrzení uživatele a s ověřenými
+     objemovými metadaty; chyby a stav potvrzení musí být zobrazeny.
+     Signálový monitor může navrhnout pouze otevření obchodu; Auto samo
+     příkazy neposílá a uzavírání pozic není implementováno.
 
 ## 2. Technologie a cílové prostředí
 
@@ -213,13 +213,20 @@ Požadované chování:
 -   Auto má individuální přepínač pro každý instrument.
 -   Existuje také globální vypínač Auto. Jeho vypnutí nesmí přepsat
     individuální nastavení jednotlivých instrumentů.
--   Přepínače Auto jsou zatím pouze konfigurační a nesmějí samy o sobě
-    odesílat obchodní příkazy.
--   Ruční demo formulář pro MARKET BUY/SELL je experimentální vstupní krok;
-    vyžaduje čerstvý spot quote, OAuth `SCOPE_TRADE`, účetní `FULL_ACCESS`,
-    platný objem v rozsahu min/max a podle kroku API metadat, povinný Stop
-    Loss a explicitní druhé potvrzení. Není propojen s Auto ani se signály strategie; runtime
-    otevření pozice musí být ověřeno uživatelem na demo účtu.
+-   Přepínač Auto sám o sobě obchodní příkazy neposílá. Při současném
+     globálním povolení, Auto a Schvalovat lze otevřít okno monitoru, který
+     čte spot stream, skládá dokončené M1 svíčky a průběžně vyhodnocuje
+     zvolenou strategii. Každý nový vstupní signál vyžaduje samostatné
+     potvrzení; odmítnutí pokračuje ve sledování.
+-   Ruční demo formulář pro MARKET BUY/SELL vyžaduje čerstvý spot quote,
+     OAuth `SCOPE_TRADE`, účetní `FULL_ACCESS`, platný objem v rozsahu
+     min/max a podle kroku API metadat, povinný Stop Loss a explicitní
+     potvrzení. Poloautomatický monitor vyžaduje stejné obchodní oprávnění,
+     demo účet, EUR účet a úplná objemová metadata.
+-   Monitor nepřistupuje k otevřeným pozicím ani je automaticky nezavírá.
+     SL/TP návrhy jsou orientační odhad z marže a efektivní páky, nikoli
+     přesný brokerový výpočet peněžního rizika; jejich skutečné provedení
+     i otevření pozice musí být ověřeno uživatelem na demo účtu.
 
 ## 7. Objem, marže, SL a TP
 
@@ -229,11 +236,12 @@ EUR. Nejde o nominální hodnotu pozice.
 -   UI má zobrazovat a umožnit zadat marži v EUR.
 -   Minimální objem a krok objemu načítej z API metadat instrumentu.
 -   API může používat jednotky odlišné od lotů. Převod musí odpovídat
-    konkrétnímu instrumentu a brokerovi. Ruční demo formulář převádí loty
-    pomocí `LotSize` a validuje `MinVolume`/`StepVolume`; ověř tento převod
-    na demo účtu před jeho použitím v automatickém toku.
--   Později vypočítej objem pozice z požadované marže, aktuální páky,
-    specifikace instrumentu a podmínek účtu.
+     konkrétnímu instrumentu a brokerovi. Ruční formulář i monitor převádí
+     loty pomocí `LotSize` a validuje `MinVolume`/`MaxVolume`/`StepVolume`.
+     Reálné zadání objemu a příkazu je třeba ověřit na demo účtu.
+-   Monitor používá uživatelem zvolený objem; z marže automaticky neurčuje
+     počet lotů. Marže je parametr strategie/backtestu, nikoli garance
+     skutečné marže, SL nebo TP brokerem.
 -   Nepředpokládej univerzální páku ani univerzální velikost lotu.
 
 SL a TP se zadávají v peněžní hodnotě EUR, například: - SL = 5 EUR; - TP

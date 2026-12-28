@@ -40,6 +40,14 @@ public sealed class InstrumentConfig
     public long MaxVolume { get; set; }
     public long StepVolume { get; set; }
     public long LotSize { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? MinLots => HasValidVolumeMetadata ? MinVolume / (decimal)LotSize : null;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? MaxLots => HasValidVolumeMetadata ? MaxVolume / (decimal)LotSize : null;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? StepLots => HasValidVolumeMetadata ? StepVolume / (decimal)LotSize : null;
+    [System.Text.Json.Serialization.JsonIgnore]
+    private bool HasValidVolumeMetadata => LotSize > 0 && MinVolume > 0 && MaxVolume >= MinVolume && StepVolume > 0;
     public decimal? SwapLong { get; set; }
     public decimal? SwapShort { get; set; }
     public string SwapCalculationType { get; set; } = "";
@@ -50,6 +58,7 @@ public sealed class InstrumentConfig
     public bool Favorite { get; set; }
     public bool Watch { get; set; }
     public bool AutoTrading { get; set; }
+    public bool TradeApprovalEnabled { get; set; }
     public decimal MarginEur { get; set; } = 100m;
     public decimal SpreadPips { get; set; }
     public decimal StopLossEur { get; set; } = 5m;
@@ -78,6 +87,14 @@ public sealed class InstrumentCatalogItem
     public long MaxVolume { get; set; }
     public long StepVolume { get; set; }
     public long LotSize { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? MinLots => HasValidVolumeMetadata ? MinVolume / (decimal)LotSize : null;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? MaxLots => HasValidVolumeMetadata ? MaxVolume / (decimal)LotSize : null;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? StepLots => HasValidVolumeMetadata ? StepVolume / (decimal)LotSize : null;
+    [System.Text.Json.Serialization.JsonIgnore]
+    private bool HasValidVolumeMetadata => LotSize > 0 && MinVolume > 0 && MaxVolume >= MinVolume && StepVolume > 0;
 }
 
 public sealed class AccountSummary
