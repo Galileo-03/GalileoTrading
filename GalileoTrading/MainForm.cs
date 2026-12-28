@@ -16,6 +16,8 @@ public partial class MainForm : Form
     private readonly Dictionary<long, SpotQuote> _positionQuotes = [];
     private readonly Dictionary<long, IDisposable> _positionSpotSubscriptions = [];
     private bool _refreshingPositions;
+    private bool _gridLayoutInitialized;
+    private bool _applyingGridLayout;
 
     public MainForm()
     {
@@ -42,8 +44,12 @@ public partial class MainForm : Form
         ApplyGridWidths(gridFavorites, "gridFavorites");
         ApplyGridDisplayOrder(gridFavorites, "gridFavorites");
         ApplyGridWidths(gridPositions, "gridPositions");
-        gridFavorites.ColumnWidthChanged += gridFavorites_ColumnLayoutChanged;
-        gridFavorites.ColumnDisplayIndexChanged += gridFavorites_ColumnLayoutChanged;
+        ApplyGridDisplayOrder(gridPositions, "gridPositions");
+        _gridLayoutInitialized = true;
+        gridFavorites.ColumnWidthChanged += Grid_ColumnLayoutChanged;
+        gridFavorites.ColumnDisplayIndexChanged += Grid_ColumnLayoutChanged;
+        gridPositions.ColumnWidthChanged += Grid_ColumnLayoutChanged;
+        gridPositions.ColumnDisplayIndexChanged += Grid_ColumnLayoutChanged;
         SetConnected(false);
         Load += MainForm_Load;
     }
@@ -284,6 +290,8 @@ public partial class MainForm : Form
         gridFavorites.Columns["FavoriteMinLots"]!.ToolTipText = "Minimum šarže převedené z objemových metadat cTraderu.";
         gridFavorites.Columns["FavoriteMaxLots"]!.ToolTipText = "Maximum šarže převedené z objemových metadat cTraderu.";
         gridFavorites.Columns["FavoriteStepLots"]!.ToolTipText = "Krok šarže převedený z objemových metadat cTraderu.";
+        if (_gridLayoutInitialized)
+            RestoreGridLayout(gridFavorites, "gridFavorites");
         gridFavorites.Refresh();
     }
 
@@ -627,12 +635,13 @@ public partial class MainForm : Form
         _config.HistoryFromUtc = dtpHistoryFrom.Value.ToUniversalTime();
         _config.GlobalAutoTradingEnabled = chkGlobalAutoTrading.Checked;
         SaveMainWindowSettings();
-        SaveGridWidths(gridCandles, "gridCandles");
-        SaveGridWidths(gridInstruments, "gridInstruments");
-        SaveGridWidths(gridFavorites, "gridFavorites");
-        _config.GridColumnDisplayOrders["gridFavorites"] = string.Join(";", gridFavorites.Columns.Cast<DataGridViewColumn>()
-            .Select(column => $"{column.Name}={column.DisplayIndex}"));
-        SaveGridWidths(gridPositions, "gridPositions");
+        if (_gridLayoutInitialized)
+        {
+            SaveGridWidths(gridCandles, "gridCandles");
+            SaveGridWidths(gridInstruments, "gridInstruments");
+            SaveGridWidths(gridFavorites, "gridFavorites");
+            SaveGridWidths(gridPositions, "gridPositions");
+        }
         if (gridInstruments.DataSource is BindingList<InstrumentConfig> rows)
             _config.Instruments = rows.ToList();
         _configStore.Save(_config);
@@ -671,12 +680,12 @@ public partial class MainForm : Form
 
     private void SaveGridWidths(DataGridView grid, string key)
     {
-        if (grid.Columns.Count == 0) return;
+        if (!_gridLayoutInitialized || _applyingGridLayout || grid.Columns.Count == 0)
+            return;
         _config.GridColumnWidths[key] = string.Join(";", grid.Columns.Cast<DataGridViewColumn>()
             .Select(column => $"{column.Name}={column.Width}"));
-        if (key == "gridFavorites")
-            _config.GridColumnDisplayOrders[key] = string.Join(";", grid.Columns.Cast<DataGridViewColumn>()
-                .Select(column => $"{column.Name}={column.DisplayIndex}"));
+        _config.GridColumnDisplayOrders[key] = string.Join(";", grid.Columns.Cast<DataGridViewColumn>()
+            .Select(column => $"{column.Name}={column.DisplayIndex}"));
     }
 
     private void ApplyGridDisplayOrder(DataGridView grid, string key)
@@ -697,9 +706,24 @@ public partial class MainForm : Form
         }
     }
 
-    private void gridFavorites_ColumnLayoutChanged(object? sender, DataGridViewColumnEventArgs e)
+    private void Grid_ColumnLayoutChanged(object? sender, DataGridViewColumnEventArgs e)
     {
-        SaveConfig();
+        if (_gridLayoutInitialized && !_applyingGridLayout)
+            SaveConfig();
+    }
+
+    private void RestoreGridLayout(DataGridView grid, string key)
+    {
+        _applyingGridLayout = true;
+        try
+        {
+            ApplyGridWidths(grid, key);
+            ApplyGridDisplayOrder(grid, key);
+        }
+        finally
+        {
+            _applyingGridLayout = false;
+        }
     }
 
     private void ApplyGridWidths(DataGridView grid, string key)

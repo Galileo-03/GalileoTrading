@@ -457,6 +457,7 @@ partial class MainForm
         gridPositions.ReadOnly = true;
         gridPositions.AllowUserToAddRows = false;
         gridPositions.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        gridPositions.AllowUserToOrderColumns = true;
         gridPositions.Columns.Add("PositionId", "ID pozice");
         gridPositions.Columns.Add("Instrument", "Instrument");
         gridPositions.Columns.Add("Direction", "Směr");
