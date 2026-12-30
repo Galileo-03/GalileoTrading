@@ -375,11 +375,11 @@ public partial class MainForm : Form
         try
         {
             gridFavorites.DataSource = new BindingList<InstrumentConfig>(favorites);
-            gridFavorites.Columns["FavoriteSpreadPips"]!.ToolTipText =
-                "cTrader nevrací pevný spread v metadatech instrumentu. Zadej ručně typický spread v pipech; historický spread se nemění v čase.";
-            gridFavorites.Columns["FavoriteMinLots"]!.ToolTipText = "Minimum šarže převedené z objemových metadat cTraderu.";
-            gridFavorites.Columns["FavoriteMaxLots"]!.ToolTipText = "Maximum šarže převedené z objemových metadat cTraderu.";
-            gridFavorites.Columns["FavoriteStepLots"]!.ToolTipText = "Krok šarže převedený z objemových metadat cTraderu.";
+            SetColumnToolTip(gridFavorites, nameof(InstrumentConfig.SpreadPips),
+                "cTrader nevrací pevný spread v metadatech instrumentu. Zadej ručně typický spread v pipech; historický spread se nemění v čase.");
+            SetColumnToolTip(gridFavorites, nameof(InstrumentConfig.MinLots), "Minimum šarže převedené z objemových metadat cTraderu.");
+            SetColumnToolTip(gridFavorites, nameof(InstrumentConfig.MaxLots), "Maximum šarže převedené z objemových metadat cTraderu.");
+            SetColumnToolTip(gridFavorites, nameof(InstrumentConfig.StepLots), "Krok šarže převedený z objemových metadat cTraderu.");
             if (_gridLayoutInitialized)
                 RestoreGridLayout(gridFavorites, "gridFavorites");
             gridFavorites.Refresh();
@@ -388,6 +388,17 @@ public partial class MainForm : Form
         {
             _applyingGridLayout = wasApplyingLayout;
         }
+    }
+
+    private static void SetColumnToolTip(DataGridView grid, string propertyName, string toolTip)
+    {
+        DataGridViewColumn? column = grid.Columns
+            .Cast<DataGridViewColumn>()
+            .FirstOrDefault(candidate =>
+                string.Equals(candidate.DataPropertyName, propertyName, StringComparison.Ordinal) ||
+                string.Equals(candidate.Name, propertyName, StringComparison.Ordinal));
+        if (column is not null)
+            column.ToolTipText = toolTip;
     }
 
     private async void gridFavorites_CellContentClick(object? sender, DataGridViewCellEventArgs e)

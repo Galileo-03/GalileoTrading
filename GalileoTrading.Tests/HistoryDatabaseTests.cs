@@ -781,6 +781,44 @@ public sealed class HistoryDatabaseTests
         Assert.Null(constructionError);
     }
 
+    [Fact]
+    public async Task MainForm_RuntimeConstructorInitializesFavoritesGridTooltips()
+    {
+        await using var directory = new TestDataDirectory();
+        var resolver = directory.CreateResolver();
+        var database = new HistoryDatabase(resolver);
+        await database.InitializeAsync();
+        var configStore = new ConfigStore(resolver);
+
+        Exception? constructionError = null;
+        string? spreadToolTip = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var form = new MainForm(configStore, database);
+                var grid = (DataGridView)typeof(MainForm)
+                    .GetField("gridFavorites", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .GetValue(form)!;
+                spreadToolTip = grid.Columns
+                    .Cast<DataGridViewColumn>()
+                    .FirstOrDefault(column => column.DataPropertyName == nameof(InstrumentConfig.SpreadPips))?.ToolTipText;
+            }
+            catch (Exception exception)
+            {
+                constructionError = exception;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(constructionError);
+        Assert.Equal(
+            "cTrader nevrací pevný spread v metadatech instrumentu. Zadej ručně typický spread v pipech; historický spread se nemění v čase.",
+            spreadToolTip);
+    }
+
     private static CandleRow CreateCandle(DateTime timeUtc, decimal close = 10.5m) => new()
     {
         TimeUtc = timeUtc,
