@@ -49,9 +49,8 @@ public sealed class AppDataPathResolver
             string databasePath = ResolveFilePath(preferredDatabase, fallbackDatabase, baseDirectory,
                 "databáze", AreDatabaseFilesEqual);
             _resolvedPaths = new AppDataPaths(configPath, databasePath);
-            return _resolvedPaths;
-        }
-    }
+                return _resolvedPaths;
+            }
 
     private string ResolveFilePath(
         string preferredPath,
@@ -202,7 +201,7 @@ public sealed class AppDataPathResolver
             return false;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
+    {
             throw new InvalidOperationException($"Nelze zjistit stav datového souboru '{path}'.", exception);
         }
     }
@@ -220,8 +219,8 @@ public sealed class AppDataPathResolver
             string secondSnapshot = Path.Combine(snapshotDirectory, "second.db");
             for (int attempt = 0; ; attempt++)
             {
-                try
-                {
+        try
+        {
                     CreateDatabaseSnapshot(firstPath, firstSnapshot);
                     CreateDatabaseSnapshot(secondPath, secondSnapshot);
                     return AreDatabaseSnapshotsEqual(firstSnapshot, secondSnapshot);
@@ -376,18 +375,18 @@ public sealed class AppDataPathResolver
                 }
             }
         }
-    }
+        }
 
     private static string QuoteIdentifier(string identifier) =>
         "\"" + identifier.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
 
     private static void VerifySqliteIntegrity(SqliteConnection connection)
-    {
+        {
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA integrity_check;";
         if (!string.Equals(Convert.ToString(command.ExecuteScalar()), "ok", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("SQLite integrity_check nevrátil 'ok'.");
-    }
+        }
 
     private static InvalidOperationException CreateConflictException(string description, string preferredPath, string fallbackPath) =>
         new($"Konflikt {description}: existují dvě rozdílné kopie.\n" +

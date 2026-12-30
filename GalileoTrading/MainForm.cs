@@ -21,7 +21,7 @@ public partial class MainForm : Form
     private bool _applyingGridLayout;
     private bool _mainWindowSettingsReady;
 
-    public MainForm()
+    public MainForm(ConfigStore configStore, HistoryDatabase database)
     {
         InitializeComponent();
     }

@@ -170,6 +170,7 @@ public sealed class HistoryDatabaseTests
         string preferredDirectory = Path.GetFullPath(directory.ExecutableDirectory);
         var resolver = directory.CreateResolver(path =>
             !string.Equals(Path.GetFullPath(path), preferredDirectory, StringComparison.OrdinalIgnoreCase));
+        var database = new HistoryDatabase(resolver);
 
         var exception = Assert.Throws<InvalidOperationException>(() => new HistoryDatabase(resolver));
 
@@ -228,6 +229,7 @@ public sealed class HistoryDatabaseTests
         var loaded = await database.LoadCandlesAsync(7, 42, "M1", SampleTimeUtc, SampleTimeUtc);
         var configStore = new ConfigStore(resolver);
         var config = configStore.Load();
+        var paths = resolver.ResolvePaths();
 
         Assert.Equal(Path.GetFullPath(directory.FallbackDatabasePath), database.DatabasePath);
         Assert.Equal(Path.GetFullPath(directory.FallbackConfigPath), configStore.ConfigPath);
@@ -236,6 +238,8 @@ public sealed class HistoryDatabaseTests
         Assert.False(File.Exists(directory.PreferredConfigPath));
         Assert.Equal("preserved", config.ClientId);
         Assert.Single(loaded);
+        await using var original = await OpenDatabaseAsync(directory.PreferredDatabasePath);
+        Assert.Equal(0, Convert.ToInt32(await ScalarAsync(original, "PRAGMA user_version;")));
     }
 
     [Fact]
