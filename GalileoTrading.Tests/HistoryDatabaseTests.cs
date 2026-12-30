@@ -771,6 +771,8 @@ public sealed class HistoryDatabaseTests
                 Assert.Contains(favoritesGrid.Columns.Cast<DataGridViewColumn>(), column => column.Name == "FavoriteName" && column.Visible && column.HeaderText == "Název instrumentu");
                 Assert.Contains(instrumentsGrid.Columns.Cast<DataGridViewColumn>(), column => column.Name == "InstrumentCode" && column.Visible && column.HeaderText == "Kód");
                 Assert.Contains(instrumentsGrid.Columns.Cast<DataGridViewColumn>(), column => column.Name == "InstrumentName" && column.Visible && column.HeaderText == "Název instrumentu");
+                Assert.All(favoritesGrid.Columns.Cast<DataGridViewColumn>(), column => Assert.True(column.Visible));
+                Assert.All(instrumentsGrid.Columns.Cast<DataGridViewColumn>(), column => Assert.True(column.Visible));
                 Assert.Equal(16, favoritesGrid.Columns.Count);
                 Assert.Equal(9, instrumentsGrid.Columns.Count);
                 Assert.Null(typeof(MainForm).GetField("_api", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form));
