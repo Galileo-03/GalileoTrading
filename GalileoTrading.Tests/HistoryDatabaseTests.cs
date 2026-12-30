@@ -765,6 +765,14 @@ public sealed class HistoryDatabaseTests
                 using var form = new MainForm();
                 Assert.Equal("MainForm", form.Name);
                 Assert.Equal("Galileo Trading – cTrader API test", form.Text);
+                var favoritesGrid = (DataGridView)typeof(MainForm).GetField("gridFavorites", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form)!;
+                var instrumentsGrid = (DataGridView)typeof(MainForm).GetField("gridInstruments", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form)!;
+                Assert.Contains(favoritesGrid.Columns.Cast<DataGridViewColumn>(), column => column.Name == "FavoriteCode" && column.Visible && column.HeaderText == "Kód");
+                Assert.Contains(favoritesGrid.Columns.Cast<DataGridViewColumn>(), column => column.Name == "FavoriteName" && column.Visible && column.HeaderText == "Název instrumentu");
+                Assert.Contains(instrumentsGrid.Columns.Cast<DataGridViewColumn>(), column => column.Name == "InstrumentCode" && column.Visible && column.HeaderText == "Kód");
+                Assert.Contains(instrumentsGrid.Columns.Cast<DataGridViewColumn>(), column => column.Name == "InstrumentName" && column.Visible && column.HeaderText == "Název instrumentu");
+                Assert.Equal(16, favoritesGrid.Columns.Count);
+                Assert.Equal(9, instrumentsGrid.Columns.Count);
                 Assert.Null(typeof(MainForm).GetField("_api", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form));
                 Assert.Null(typeof(MainForm).GetField("_configStore", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form));
                 Assert.Null(typeof(MainForm).GetField("_database", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form));
@@ -798,6 +806,8 @@ public sealed class HistoryDatabaseTests
         string[] favoriteActionNames = [];
         string[] favoriteActionTexts = [];
         string[] instrumentColumnNames = [];
+        string[] favoriteColumnHeaders = [];
+        string[] instrumentColumnHeaders = [];
         int favoriteColumnCount = 0;
         int favoriteRowCount = 0;
         int instrumentRowCount = 0;
@@ -806,6 +816,12 @@ public sealed class HistoryDatabaseTests
         string? favoriteDisplayedId = null;
         string? instrumentDisplayedId = null;
         bool autoGenerateColumnsDisabled = false;
+        bool allFavoriteColumnsVisible = false;
+        bool allInstrumentColumnsVisible = false;
+        bool instrumentColumnsCanBeReordered = false;
+        bool instrumentHeaderCanBeResized = false;
+        int persistedInstrumentHeaderHeight = 0;
+        string? persistedInstrumentDisplayOrder = null;
         var thread = new Thread(() =>
         {
             try
@@ -836,6 +852,12 @@ public sealed class HistoryDatabaseTests
                 instrumentDisplayedCode = Convert.ToString(instrumentsGrid.Rows[0].Cells["InstrumentCode"].Value);
                 favoriteDisplayedId = Convert.ToString(grid.Rows[0].Cells["FavoriteId"].Value);
                 instrumentDisplayedId = Convert.ToString(instrumentsGrid.Rows[0].Cells["InstrumentId"].Value);
+                allFavoriteColumnsVisible = grid.Columns.Cast<DataGridViewColumn>().All(column => column.Visible);
+                allInstrumentColumnsVisible = instrumentsGrid.Columns.Cast<DataGridViewColumn>().All(column => column.Visible);
+                instrumentColumnsCanBeReordered = instrumentsGrid.AllowUserToOrderColumns;
+                instrumentHeaderCanBeResized = instrumentsGrid.ColumnHeadersHeightSizeMode == DataGridViewColumnHeadersHeightSizeMode.EnableResizing;
+                instrumentsGrid.Columns["InstrumentCode"]!.DisplayIndex = instrumentsGrid.Columns.Count - 1;
+                instrumentsGrid.ColumnHeadersHeight = 37;
                 var actionColumns = grid.Columns
                     .Cast<DataGridViewColumn>()
                     .OfType<DataGridViewButtonColumn>()
@@ -845,6 +867,14 @@ public sealed class HistoryDatabaseTests
                 instrumentColumnNames = instrumentsGrid.Columns
                     .Cast<DataGridViewColumn>()
                     .Select(column => column.Name)
+                    .ToArray();
+                favoriteColumnHeaders = grid.Columns
+                    .Cast<DataGridViewColumn>()
+                    .Select(column => column.HeaderText)
+                    .ToArray();
+                instrumentColumnHeaders = instrumentsGrid.Columns
+                    .Cast<DataGridViewColumn>()
+                    .Select(column => column.HeaderText)
                     .ToArray();
                 autoGenerateColumnsDisabled = !grid.AutoGenerateColumns && !instrumentsGrid.AutoGenerateColumns;
             }
@@ -856,6 +886,9 @@ public sealed class HistoryDatabaseTests
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
+        var persistedConfig = configStore.Load();
+        persistedConfig.GridColumnHeaderHeights.TryGetValue("gridInstruments", out persistedInstrumentHeaderHeight);
+        persistedConfig.GridColumnDisplayOrders.TryGetValue("gridInstruments", out persistedInstrumentDisplayOrder);
 
         Assert.Null(constructionError);
         Assert.Equal(
@@ -876,6 +909,16 @@ public sealed class HistoryDatabaseTests
         Assert.Equal(
             ["InstrumentId", "InstrumentCode", "InstrumentName", "InstrumentDigits", "InstrumentMinLots", "InstrumentMaxLots", "InstrumentStepLots", "InstrumentLotSizeUnits", "FavoriteAction"],
             instrumentColumnNames);
+        Assert.Contains("Kód", favoriteColumnHeaders);
+        Assert.Contains("Název instrumentu", favoriteColumnHeaders);
+        Assert.Contains("Kód", instrumentColumnHeaders);
+        Assert.Contains("Název instrumentu", instrumentColumnHeaders);
+        Assert.True(allFavoriteColumnsVisible);
+        Assert.True(allInstrumentColumnsVisible);
+        Assert.True(instrumentColumnsCanBeReordered);
+        Assert.True(instrumentHeaderCanBeResized);
+        Assert.Equal(37, persistedInstrumentHeaderHeight);
+        Assert.Contains("InstrumentCode=8", persistedInstrumentDisplayOrder);
         Assert.True(autoGenerateColumnsDisabled);
     }
 
