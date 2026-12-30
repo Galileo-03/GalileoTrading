@@ -133,7 +133,11 @@ zastaralou kopii.
 Chybějící konfigurace znamená novou výchozí konfiguraci. Poškozený/nečitelný
 JSON vyvolá explicitní chybu; původní soubor zůstává zachován a uložení je
 povoleno až po úspěšném načtení. Uložení používá dočasný soubor a atomickou
-náhradu. Před migrací SQLite databáze se nadále vytváří ověřená záloha.
+náhradu. Při nahrazení existujícího souboru se zachovává jeho vlastní ACL a
+vlastník. Pokud uložení při zavírání formuláře selže, aplikace nabídne opakování
+nebo zrušení zavření. Povolena je pouze jedna spuštěná instance aplikace; druhá
+instance zobrazí upozornění a skončí. Před migrací SQLite databáze se nadále
+vytváří ověřená záloha.
 
 ## 5. Historická tržní data a SQLite
 

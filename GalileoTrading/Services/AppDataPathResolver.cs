@@ -214,6 +214,7 @@ public sealed class AppDataPathResolver
     {
         string snapshotDirectory = Path.Combine(Path.GetTempPath(), $"GalileoTrading-compare-{Guid.NewGuid():N}");
         Directory.CreateDirectory(snapshotDirectory);
+        Exception? comparisonException = null;
         try
         {
             string firstSnapshot = Path.Combine(snapshotDirectory, "first.db");
@@ -228,15 +229,31 @@ public sealed class AppDataPathResolver
                 }
                 catch (SqliteException exception) when (IsBusyOrLocked(exception) && attempt < 3)
                 {
-                    DeleteIfExists(firstSnapshot);
-                    DeleteIfExists(secondSnapshot);
+                    TryDeleteSnapshot(firstSnapshot);
+                    TryDeleteSnapshot(secondSnapshot);
                     Thread.Sleep(100 * (attempt + 1));
                 }
             }
         }
+        catch (Exception exception)
+        {
+            comparisonException = exception;
+            throw;
+        }
         finally
         {
-            Directory.Delete(snapshotDirectory, recursive: true);
+            try
+            {
+                Directory.Delete(snapshotDirectory, recursive: true);
+            }
+            catch (Exception cleanupException) when (cleanupException is IOException or UnauthorizedAccessException)
+            {
+                if (comparisonException is null)
+                {
+                    throw new InvalidOperationException(
+                        $"Dočasný adresář snapshotu '{snapshotDirectory}' se nepodařilo odstranit.", cleanupException);
+                }
+            }
         }
     }
 
@@ -397,10 +414,16 @@ public sealed class AppDataPathResolver
     private static bool PathsEqual(string firstPath, string secondPath) =>
         string.Equals(Path.GetFullPath(firstPath), Path.GetFullPath(secondPath), StringComparison.OrdinalIgnoreCase);
 
-    private static void DeleteIfExists(string path)
+    private static void TryDeleteSnapshot(string path)
     {
-        if (File.Exists(path))
-            File.Delete(path);
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     private static bool IsBusyOrLocked(SqliteException exception) =>

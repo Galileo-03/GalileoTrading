@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using GalileoTrading;
 using GalileoTrading.Models;
 using GalileoTrading.Services;
 using Microsoft.Data.Sqlite;
@@ -695,6 +697,44 @@ public sealed class HistoryDatabaseTests
         Assert.Equal("after", store.Load().ClientId);
         Assert.Empty(Directory.GetFiles(directory.ExecutableDirectory, "*.tmp"));
         return Task.CompletedTask;
+    }
+
+    [Fact]
+    public void ConfigStore_SavePreservesWindowsAcl()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(directory.ExecutableDirectory);
+        File.WriteAllText(directory.PreferredConfigPath, "{\"ClientId\":\"before\"}");
+
+        var original = new FileInfo(directory.PreferredConfigPath);
+        var security = original.GetAccessControl(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
+        string originalSddl = security.GetSecurityDescriptorSddlForm(
+            AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
+
+        var store = new ConfigStore(directory.CreateResolver());
+        var config = store.Load();
+        config.ClientId = "after";
+        store.Save(config);
+
+        var replaced = new FileInfo(directory.PreferredConfigPath);
+        var replacedSecurity = replaced.GetAccessControl(
+            AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
+        string replacedSddl = replacedSecurity.GetSecurityDescriptorSddlForm(
+            AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);
+
+        Assert.Equal(originalSddl, replacedSddl);
+    }
+
+    [Fact]
+    public void SingleInstanceMutex_RejectsSecondInstance()
+    {
+        using var first = new SingleInstanceMutex();
+        Assert.True(first.Acquired);
+        using var second = new SingleInstanceMutex();
+        Assert.False(second.Acquired);
     }
 
     [Fact]

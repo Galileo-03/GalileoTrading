@@ -8,6 +8,17 @@ internal static class Program
     private static void Main()
     {
         ApplicationConfiguration.Initialize();
+        using var singleInstance = new SingleInstanceMutex();
+        if (!singleInstance.Acquired)
+        {
+            MessageBox.Show(
+                "Galileo Trading už běží. Druhou instanci aplikace nelze současně spustit.",
+                "Galileo Trading už běží",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
         MainForm mainForm;
         try
         {
@@ -28,5 +39,26 @@ internal static class Program
         }
 
         Application.Run(mainForm);
+    }
+}
+
+public sealed class SingleInstanceMutex : IDisposable
+{
+    private const string MutexName = @"Global\GalileoTrading-SingleInstance";
+    private readonly Mutex _mutex;
+
+    public SingleInstanceMutex()
+    {
+        _mutex = new Mutex(initiallyOwned: true, MutexName, out bool acquired);
+        Acquired = acquired;
+    }
+
+    public bool Acquired { get; }
+
+    public void Dispose()
+    {
+        if (Acquired)
+            _mutex.ReleaseMutex();
+        _mutex.Dispose();
     }
 }

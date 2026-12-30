@@ -161,15 +161,27 @@ public partial class MainForm : Form
     {
         if (!_runtimeInitialized)
             return;
-        try
+        while (true)
         {
-            SaveMainWindowSettings();
-            SaveConfig();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Uložení nastavení se nezdařilo",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            try
+            {
+                SaveMainWindowSettings();
+                SaveConfig();
+                return;
+            }
+            catch (Exception ex)
+            {
+                DialogResult result = MessageBox.Show(this,
+                    $"Nastavení se nepodařilo uložit.{Environment.NewLine}{Environment.NewLine}{ex.Message}{Environment.NewLine}{Environment.NewLine}Opakovat uložení?",
+                    "Uložení nastavení se nezdařilo",
+                    MessageBoxButtons.RetryCancel,
+                    MessageBoxIcon.Warning);
+                if (result != DialogResult.Retry)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
         }
     }
 

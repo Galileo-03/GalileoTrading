@@ -76,13 +76,48 @@ public sealed class ConfigStore
                 stream.Write(contents);
                 stream.Flush(flushToDisk: true);
             }
+
+            PreserveExistingFileSecurity(temporaryPath);
             File.Move(temporaryPath, _path, overwrite: true);
             _loadedContents = Encoding.UTF8.GetString(contents);
         }
         finally
         {
             if (File.Exists(temporaryPath))
-                File.Delete(temporaryPath);
+            {
+                try
+                {
+                    File.Delete(temporaryPath);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+    }
+
+    private void PreserveExistingFileSecurity(string temporaryPath)
+    {
+        if (!File.Exists(_path) || !OperatingSystem.IsWindows())
+            return;
+
+        try
+        {
+            var original = new FileInfo(_path);
+            var temporary = new FileInfo(temporaryPath);
+            FileAttributes attributes = original.Attributes;
+            temporary.Attributes = attributes & ~FileAttributes.ReadOnly;
+
+            var security = original.GetAccessControl(
+                System.Security.AccessControl.AccessControlSections.Owner |
+                System.Security.AccessControl.AccessControlSections.Group |
+                System.Security.AccessControl.AccessControlSections.Access);
+            temporary.SetAccessControl(security);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException or System.Security.AccessControl.PrivilegeNotHeldException)
+        {
+            throw new InvalidOperationException(
+                $"Oprávnění původní konfigurace '{_path}' se nepodařilo zachovat. Soubor nebyl nahrazen.", exception);
         }
     }
 

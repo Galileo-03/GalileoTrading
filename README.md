@@ -82,7 +82,8 @@ Pokud se přihlašuješ poprvé, aplikace získá a uloží refresh token. Při 
 - `galileotrading.db` – SQLite databáze historických svíček.
 - Nové soubory se ukládají vedle skutečně spuštěného EXE, pokud zapisovatelnost ověří adresář i existující soubor; jinak do `%LOCALAPPDATA%\GalileoTrading`. Pro každý soubor se nejprve hledají existující kopie v obou umístěních, takže již používaná fallback databáze zůstane aktivní i po změně zapisovatelnosti složky EXE.
 - Pokud existují obě kopie, konfigurace se porovnají bajt po bajtu a databáze přes SQLite Backup API snapshot včetně WAL. Shodné kopie mají přednostně umístění vedle EXE, pokud je použitelné; při rozdílu či nemožnosti ověření se start bezpečně zastaví s oběma cestami. Žádná kopie se automaticky nepřepisuje, nemaže, neslučuje ani nepřesouvá.
-- Poškozený nebo nečitelný JSON vyvolá chybu místo načtení prázdné konfigurace. Konfigurace se ukládá atomickým nahrazením až po úspěšném načtení; původní soubor se při chybě zachovává.
+- Poškozený nebo nečitelný JSON vyvolá chybu místo načtení prázdné konfigurace. Konfigurace se ukládá atomickým nahrazením až po úspěšném načtení; původní soubor se při chybě zachovává. Při nahrazení se zachovává vlastní ACL a vlastník souboru, a pokud uložení při zavírání formuláře selže, aplikace nabídne opakování a umožní zavření zrušit.
+- Povolena je pouze jedna spuštěná instance aplikace. Druhá instance zobrazí informaci, že Galileo Trading už běží, a korektně skončí.
 - Databáze používá `PRAGMA user_version` (aktuální schéma verze 1). Inicializace a případná migrace proběhnou před spuštěním hlavního okna; před migrací existující databáze vznikne ověřená záloha.
 
 DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným účtem Windows na stejném počítači. Při přesunu konfigurace na jiný počítač nebo jiný Windows účet nebude možné tajemství rozšifrovat; bude nutná nová autorizace.
