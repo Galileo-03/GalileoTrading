@@ -22,6 +22,12 @@ public sealed class ReversalStrategyParameters
     public bool HasWeekendSwapMetadata { get; set; }
     public int PipPosition { get; set;}
     public int Digits { get; set; }
+    public long Volume { get; set; }
+    public long LotSize { get; set; }
+    public decimal ContractSizePerLot { get; set; }
+    public string QuoteCurrency { get; set; } = "";
+    public string AccountCurrency { get; set; } = "";
+    public decimal? QuoteToAccountCurrencyRate { get; set; }
     public bool SwapFree { get; set; }
     public bool IncludePreviousTradePeriod { get; set; } = true;
     public decimal TakeProfitEur { get; set; } = 10m;

@@ -244,13 +244,14 @@ public sealed partial class DemoTradeForm : Form
             instrument.MaxVolume < instrument.MinVolume || instrument.StepVolume <= 0)
             throw new InvalidOperationException("cTrader neposkytl platná metadata minima, maxima a kroku objemu tohoto instrumentu.");
 
-        decimal rawVolume = nudLots.Value * instrument.LotSize;
-        if (rawVolume != decimal.Truncate(rawVolume) || rawVolume > long.MaxValue)
-            throw new InvalidOperationException("Objem nelze přesně převést na jednotky cTrader API.");
-        long volume = decimal.ToInt64(rawVolume);
-        if (volume < instrument.MinVolume || volume > instrument.MaxVolume ||
-            (volume - instrument.MinVolume) % instrument.StepVolume != 0)
-            throw new InvalidOperationException("Objem neodpovídá rozsahu nebo kroku instrumentu.");
+        if (!TradeEconomicsCalculator.TryGetAlignedVolume(
+            instrument.LotSize,
+            instrument.MinVolume,
+            instrument.MaxVolume,
+            instrument.StepVolume,
+            nudLots.Value,
+            out long volume))
+            throw new InvalidOperationException("Objem nelze přesně převést na jednotky cTrader API nebo neodpovídá rozsahu/kroku instrumentu.");
         return volume;
     }
 

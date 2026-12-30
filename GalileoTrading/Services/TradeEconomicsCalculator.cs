@@ -100,6 +100,154 @@ public static class TradeEconomicsCalculator
         };
     }
 
+    public static bool TryGetAlignedVolume(
+        long lotSize,
+        long minVolume,
+        long maxVolume,
+        long stepVolume,
+        decimal lots,
+        out long volume)
+    {
+        volume = 0;
+        if (lotSize <= 0 || minVolume <= 0 || maxVolume < minVolume || stepVolume <= 0 || lots < 0m)
+            return false;
+
+        decimal rawVolume = lots * lotSize;
+        if (rawVolume != decimal.Truncate(rawVolume) || rawVolume > long.MaxValue)
+            return false;
+
+        volume = decimal.ToInt64(rawVolume);
+        long alignedMaxVolume = minVolume + (maxVolume - minVolume) / stepVolume * stepVolume;
+        return volume >= minVolume && volume <= alignedMaxVolume &&
+            (volume - minVolume) % stepVolume == 0;
+    }
+
+    public static long AlignVolumeDown(long lotSize, long minVolume, long maxVolume, long stepVolume, decimal lots)
+    {
+        if (TryGetAlignedVolume(lotSize, minVolume, maxVolume, stepVolume, lots, out long alignedVolume))
+            return alignedVolume;
+
+        if (lotSize <= 0 || minVolume <= 0 || maxVolume < minVolume || stepVolume <= 0)
+            throw new ArgumentOutOfRangeException(nameof(lotSize), "Objemová metadata instrumentu nejsou platná.");
+
+        decimal rawVolume = lots * lotSize;
+        if (rawVolume <= 0m)
+            return minVolume;
+
+        long requestedVolume = rawVolume >= long.MaxValue
+            ? long.MaxValue
+            : decimal.ToInt64(decimal.Floor(rawVolume));
+        long alignedMaxVolume = minVolume + (maxVolume - minVolume) / stepVolume * stepVolume;
+        requestedVolume = Math.Clamp(requestedVolume, minVolume, alignedMaxVolume);
+        long stepCount = (requestedVolume - minVolume) / stepVolume;
+        return minVolume + stepCount * stepVolume;
+    }
+
+    public static decimal CalculateRequiredMarginEur(decimal notionalEur, decimal leverage)
+    {
+        if (notionalEur <= 0m)
+            throw new ArgumentOutOfRangeException(nameof(notionalEur), "Notionální hodnota musí být kladná.");
+        if (leverage <= 0m)
+            throw new ArgumentOutOfRangeException(nameof(leverage), "Páka musí být kladná.");
+        return notionalEur / leverage;
+    }
+
+    public static long? SelectLargestVolumeWithinMargin(
+        IReadOnlyDictionary<long, decimal> marginByVolume,
+        decimal targetMarginEur,
+        decimal availableMarginEur)
+    {
+        ArgumentNullException.ThrowIfNull(marginByVolume);
+        if (targetMarginEur <= 0m || availableMarginEur <= 0m)
+            return null;
+
+        return marginByVolume
+            .Where(entry => entry.Key > 0 && entry.Value > 0m &&
+                entry.Value <= targetMarginEur && entry.Value <= availableMarginEur)
+            .OrderByDescending(entry => entry.Key)
+            .Select(entry => (long?)entry.Key)
+            .FirstOrDefault();
+    }
+
+    public static decimal CalculateLots(long volume, long lotSize)
+    {
+        if (volume <= 0 || lotSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(volume), "Objem a velikost lotu musí být kladné.");
+        return volume / (decimal)lotSize;
+    }
+
+    public static decimal CalculatePriceProfitEur(
+        string side,
+        long volume,
+        long lotSize,
+        decimal contractSizePerLot,
+        decimal entryPrice,
+        decimal exitPrice,
+        string quoteCurrency,
+        string accountCurrency,
+        decimal? quoteToAccountCurrencyRate)
+    {
+        if (volume <= 0 || lotSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(volume), "Objem a velikost lotu musí být kladné.");
+        if (contractSizePerLot <= 0m)
+            throw new InvalidOperationException("Contract size jednoho lotu není dostupný; P/L nelze bezpečně spočítat.");
+        if (entryPrice <= 0m || exitPrice <= 0m)
+            throw new ArgumentOutOfRangeException(nameof(entryPrice), "Vstupní a výstupní cena musí být kladné.");
+
+        decimal direction = side switch
+        {
+            "BUY" => 1m,
+            "SELL" => -1m,
+            _ => throw new ArgumentOutOfRangeException(nameof(side), side, "Směr obchodu musí být BUY nebo SELL.")
+        };
+
+        if (string.IsNullOrWhiteSpace(accountCurrency))
+            throw new InvalidOperationException("Měna účtu není dostupná; P/L nelze bezpečně převést.");
+        if (string.IsNullOrWhiteSpace(quoteCurrency))
+            throw new InvalidOperationException("Měna kotace instrumentu není dostupná; P/L nelze bezpečně převést.");
+
+        decimal lots = CalculateLots(volume, lotSize);
+        decimal quoteCurrencyProfit = direction * (exitPrice - entryPrice) * lots * contractSizePerLot;
+        if (string.Equals(quoteCurrency, accountCurrency, StringComparison.OrdinalIgnoreCase))
+            return quoteCurrencyProfit;
+        if (accountCurrency.Equals("EUR", StringComparison.OrdinalIgnoreCase) &&
+            quoteToAccountCurrencyRate is null)
+            throw new InvalidOperationException($"Chybí kurz {quoteCurrency}/EUR pro výpočet P/L.");
+        if (quoteToAccountCurrencyRate is null or <= 0m)
+            throw new InvalidOperationException($"Chybí kurz {quoteCurrency}/{accountCurrency} pro výpočet P/L.");
+
+        return quoteCurrencyProfit * quoteToAccountCurrencyRate.Value;
+    }
+
+    public static decimal CalculateSpreadCostEur(
+        long volume,
+        long lotSize,
+        decimal contractSizePerLot,
+        decimal spreadPrice,
+        string quoteCurrency,
+        string accountCurrency,
+        decimal? quoteToAccountCurrencyRate)
+    {
+        if (volume <= 0 || lotSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(volume), "Objem a velikost lotu musí být kladné.");
+        if (contractSizePerLot <= 0m)
+            throw new InvalidOperationException("Contract size jednoho lotu není dostupný; spread nelze bezpečně spočítat.");
+        if (spreadPrice < 0m)
+            throw new ArgumentOutOfRangeException(nameof(spreadPrice), "Spread nesmí být záporný.");
+
+        if (string.IsNullOrWhiteSpace(accountCurrency))
+            throw new InvalidOperationException("Měna účtu není dostupná; spread nelze bezpečně převést.");
+        if (string.IsNullOrWhiteSpace(quoteCurrency))
+            throw new InvalidOperationException("Měna kotace instrumentu není dostupná; spread nelze bezpečně převést.");
+
+        decimal quoteCurrencyCost = CalculateLots(volume, lotSize) * contractSizePerLot * spreadPrice;
+        if (string.Equals(quoteCurrency, accountCurrency, StringComparison.OrdinalIgnoreCase))
+            return quoteCurrencyCost;
+        if (quoteToAccountCurrencyRate is null or <= 0m)
+            throw new InvalidOperationException($"Chybí kurz {quoteCurrency}/{accountCurrency} pro převod spreadu.");
+        return quoteCurrencyCost * quoteToAccountCurrencyRate.Value;
+    }
+
     private static decimal Pow10(int exponent)
     {
         decimal value = 1m;

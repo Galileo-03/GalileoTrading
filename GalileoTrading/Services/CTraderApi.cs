@@ -28,6 +28,9 @@ public sealed class CTraderApi : IDisposable
     private decimal _accountLeverage;
     private readonly Dictionary<long, ProtoOASymbol> _symbolDetailsById = new();
     private readonly Dictionary<long, decimal> _effectiveLeverageBySymbol = new();
+    private readonly Dictionary<long, ProtoOAAsset> _assetsById = new();
+    private readonly Dictionary<long, (long BaseAssetId, long QuoteAssetId)> _symbolAssetIdsById = new();
+    private string _accountCurrency = "";
     private readonly SemaphoreSlim _orderGate = new(1, 1);
     private string _accessToken = "";
 
@@ -37,6 +40,7 @@ public sealed class CTraderApi : IDisposable
     public bool HasAccountTradingRights { get; private set; }
     public string AccountDescription { get; private set; } = "";
     public IReadOnlyList<InstrumentCatalogItem> Symbols { get; private set; } = [];
+    public string AccountCurrency => _accountCurrency;
     public bool IsConnected => _client is { IsDisposed: false } && _accountId != 0 && _connectionError is null;
     public event Action<Exception>? ConnectionLost;
     public event Action? ConnectionRestored;
@@ -79,6 +83,9 @@ public sealed class CTraderApi : IDisposable
         AccountDescription = "";
         _symbolDetailsById.Clear();
         _effectiveLeverageBySymbol.Clear();
+        _assetsById.Clear();
+        _symbolAssetIdsById.Clear();
+        _accountCurrency = "";
         _client = new OpenClient(DemoHost, ApiPort, TimeSpan.FromSeconds(10), 40);
         var client = _client;
         _clientErrorSubscription = client.Subscribe(_ => { }, exception => HandleClientError(client, exception));
@@ -130,6 +137,12 @@ public sealed class CTraderApi : IDisposable
         }, ProtoOAPayloadType.ProtoOaSymbolsListReq);
         var symbolsResponse = await symbolsTask.WaitAsync(TimeSpan.FromSeconds(30));
         _symbolDetailsById.Clear();
+        _symbolAssetIdsById.Clear();
+        foreach (var lightSymbol in symbolsResponse.Symbol)
+        {
+            if (lightSymbol.HasBaseAssetId && lightSymbol.HasQuoteAssetId)
+                _symbolAssetIdsById[lightSymbol.SymbolId] = (lightSymbol.BaseAssetId, lightSymbol.QuoteAssetId);
+        }
         foreach (var symbolIds in symbolsResponse.Symbol.Select(symbol => symbol.SymbolId).Chunk(100))
         {
             var detailsTask = _client.OfType<ProtoOASymbolByIdRes>()
@@ -154,6 +167,10 @@ public sealed class CTraderApi : IDisposable
                         ? symbol.Description
                         : symbol.SymbolName,
                     Description = symbol.Description,
+                    BaseAssetCode = symbol.HasBaseAssetId && _assetsById.TryGetValue(symbol.BaseAssetId, out var baseAsset)
+                        ? GetAssetCode(baseAsset) : "",
+                    QuoteAssetCode = symbol.HasQuoteAssetId && _assetsById.TryGetValue(symbol.QuoteAssetId, out var quoteAsset)
+                        ? GetAssetCode(quoteAsset) : "",
                     Digits = metadata?.Digits ?? 0,
                     PipPosition = metadata?.HasPipPosition == true ? metadata.PipPosition : null,
                     LotSizeUnits = metadata?.HasLotSize == true ? (decimal)metadata.LotSize / 100m : 0m,
@@ -283,12 +300,25 @@ public sealed class CTraderApi : IDisposable
             usedMargin += (decimal)position.UsedMargin * positionScale;
         }
 
+        _assetsById.Clear();
+        foreach (var asset in assetsResponse.Asset)
+            _assetsById.TryAdd(asset.AssetId, asset);
+
         var depositAsset = assetsResponse.Asset.FirstOrDefault(a => a.AssetId == trader.DepositAssetId);
-        string depositCurrency = !string.IsNullOrWhiteSpace(depositAsset?.DisplayName)
-            ? depositAsset.DisplayName
-            : !string.IsNullOrWhiteSpace(depositAsset?.Name)
-                ? depositAsset.Name
-                : "";
+        string depositCurrency = GetAssetCode(depositAsset);
+        _accountCurrency = depositCurrency;
+        foreach (var instrument in Symbols)
+        {
+            if (_symbolDetailsById.TryGetValue(instrument.Id, out var unused) &&
+                TryGetSymbolAssetIds(instrument.Id, out long baseAssetId, out long quoteAssetId))
+            {
+                instrument.BaseAssetCode = _assetsById.TryGetValue(baseAssetId, out var baseAsset)
+                    ? GetAssetCode(baseAsset) : "";
+                instrument.QuoteAssetCode = _assetsById.TryGetValue(quoteAssetId, out var quoteAsset)
+                    ? GetAssetCode(quoteAsset) : "";
+            }
+        }
+
 
         log("Aktuální údaje obchodního účtu načteny.");
         return new AccountSummary
@@ -376,6 +406,29 @@ public sealed class CTraderApi : IDisposable
         await client.SendMessage(new ProtoOAReconcileReq { CtidTraderAccountId = _accountId },
             ProtoOAPayloadType.ProtoOaReconcileReq);
         return await responseTask.WaitAsync(TimeSpan.FromSeconds(20));
+    }
+
+    private static string GetAssetCode(ProtoOAAsset? asset)
+    {
+        if (asset is null)
+            return "";
+        if (!string.IsNullOrWhiteSpace(asset.DisplayName))
+            return asset.DisplayName.Trim();
+        return asset.HasName ? asset.Name.Trim() : "";
+    }
+
+    private bool TryGetSymbolAssetIds(long symbolId, out long baseAssetId, out long quoteAssetId)
+    {
+        if (_symbolAssetIdsById.TryGetValue(symbolId, out var ids))
+        {
+            baseAssetId = ids.BaseAssetId;
+            quoteAssetId = ids.QuoteAssetId;
+            return true;
+        }
+
+        baseAssetId = 0;
+        quoteAssetId = 0;
+        return false;
     }
 
     private static decimal Scale(uint moneyDigits)

@@ -38,6 +38,10 @@ public sealed class InstrumentConfig
     public int Digits { get; set; }
     public int? PipPosition { get; set; }
     public decimal LotSizeUnits { get; set; }
+    public string BaseAssetCode { get; set; } = "";
+    public string QuoteAssetCode { get; set; } = "";
+    public decimal? ContractSizePerLot { get; set; }
+    public decimal? QuoteToAccountCurrencyRate { get; set; }
     public long MinVolume { get; set; }
     public long MaxVolume { get; set; }
     public long StepVolume { get; set; }
@@ -81,6 +85,10 @@ public sealed class InstrumentCatalogItem
     public int Digits { get; set; }
     public int? PipPosition { get; set; }
     public decimal LotSizeUnits { get; set; }
+    public string BaseAssetCode { get; set; } = "";
+    public string QuoteAssetCode { get; set; } = "";
+    public decimal? ContractSizePerLot { get; set; }
+    public decimal? QuoteToAccountCurrencyRate { get; set; }
     public decimal? SwapLong { get; set; }
     public decimal? SwapShort { get; set; }
     public string SwapCalculationType { get; set; } = "";

@@ -805,6 +805,9 @@ public sealed class HistoryDatabaseTests
 
         Exception? constructionError = null;
         string? spreadToolTip = null;
+        string? minLotsToolTip = null;
+        string? maxLotsToolTip = null;
+        string? stepLotsToolTip = null;
         string[] favoriteActionNames = [];
         string[] favoriteActionTexts = [];
         string[] instrumentColumnNames = [];
@@ -847,6 +850,15 @@ public sealed class HistoryDatabaseTests
                 spreadToolTip = grid.Columns
                     .Cast<DataGridViewColumn>()
                     .FirstOrDefault(column => column.DataPropertyName == nameof(InstrumentConfig.SpreadPips))?.ToolTipText;
+                minLotsToolTip = grid.Columns
+                    .Cast<DataGridViewColumn>()
+                    .FirstOrDefault(column => column.DataPropertyName == nameof(InstrumentConfig.MinLots))?.ToolTipText;
+                maxLotsToolTip = grid.Columns
+                    .Cast<DataGridViewColumn>()
+                    .FirstOrDefault(column => column.DataPropertyName == nameof(InstrumentConfig.MaxLots))?.ToolTipText;
+                stepLotsToolTip = grid.Columns
+                    .Cast<DataGridViewColumn>()
+                    .FirstOrDefault(column => column.DataPropertyName == nameof(InstrumentConfig.StepLots))?.ToolTipText;
                 favoriteColumnCount = grid.Columns.Count;
                 favoriteRowCount = grid.Rows.Count;
                 instrumentRowCount = instrumentsGrid.Rows.Count;
@@ -896,6 +908,9 @@ public sealed class HistoryDatabaseTests
         Assert.Equal(
             "cTrader nevrací pevný spread v metadatech instrumentu. Zadej ručně typický spread v pipech; historický spread se nemění v čase.",
             spreadToolTip);
+        Assert.Equal("Minimum šarže převedené z objemových metadat cTraderu.", minLotsToolTip);
+        Assert.Equal("Maximum šarže převedené z objemových metadat cTraderu.", maxLotsToolTip);
+        Assert.Equal("Krok šarže převedený z objemových metadat cTraderu.", stepLotsToolTip);
         Assert.Equal(16, favoriteColumnCount);
         Assert.Equal(1, favoriteRowCount);
         Assert.Equal(1, instrumentRowCount);

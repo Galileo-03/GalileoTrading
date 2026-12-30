@@ -13,6 +13,7 @@ public partial class BacktestForm : Form
     private readonly AppConfig _appConfig;
     private readonly decimal _freeMarginEur;
     private readonly decimal _accountLeverage;
+    private readonly string _accountCurrency;
     private readonly Action _persistConfiguration;
     private readonly bool _swapFree;
     private IReadOnlyList<CandleRow> _candles = [];
@@ -34,7 +35,7 @@ public partial class BacktestForm : Form
     private IReadOnlyList<LotMarginOption> _lotMarginOptions = [];
 
     public BacktestForm(HistoryDatabase database, CTraderApi api, long accountId, InstrumentConfig instrument,
-        AppConfig appConfig, decimal freeMarginEur, decimal accountLeverage, bool swapFree, Action persistConfiguration)
+        AppConfig appConfig, decimal freeMarginEur, decimal accountLeverage, string accountCurrency, bool swapFree, Action persistConfiguration)
     {
         InitializeComponent();
         KeyPreview = true;
@@ -46,6 +47,7 @@ public partial class BacktestForm : Form
         _appConfig = appConfig ?? throw new ArgumentNullException(nameof(appConfig));
         _freeMarginEur = freeMarginEur;
         _accountLeverage = accountLeverage;
+        _accountCurrency = accountCurrency;
         _swapFree = swapFree;
         _persistConfiguration = persistConfiguration ?? throw new ArgumentNullException(nameof(persistConfiguration));
 
@@ -159,6 +161,12 @@ public partial class BacktestForm : Form
                 HasSwapTimeMetadata = _instrument.SwapTimeMinutes.HasValue,
                 ChargeSwapAtWeekends = _instrument.ChargeSwapAtWeekends ?? false,
                 HasWeekendSwapMetadata = _instrument.ChargeSwapAtWeekends.HasValue,
+                Volume = selectedSizing.Volume,
+                LotSize = _instrument.LotSize,
+                ContractSizePerLot = _instrument.ContractSizePerLot ?? _instrument.LotSizeUnits,
+                QuoteCurrency = _instrument.QuoteAssetCode,
+                AccountCurrency = _accountCurrency,
+                QuoteToAccountCurrencyRate = _instrument.QuoteToAccountCurrencyRate,
                 PipPosition = _instrument.PipPosition ?? 0,
                 Digits = _instrument.Digits,
                 SwapFree = _swapFree,

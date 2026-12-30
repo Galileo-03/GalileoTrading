@@ -248,6 +248,10 @@ public partial class MainForm : Form
             saved.Digits = instrument.Digits;
             saved.PipPosition = instrument.PipPosition;
             saved.LotSizeUnits = instrument.LotSizeUnits;
+            saved.BaseAssetCode = instrument.BaseAssetCode;
+            saved.QuoteAssetCode = instrument.QuoteAssetCode;
+            saved.ContractSizePerLot = instrument.ContractSizePerLot;
+            saved.QuoteToAccountCurrencyRate = instrument.QuoteToAccountCurrencyRate;
             saved.MinVolume = instrument.MinVolume;
             saved.MaxVolume = instrument.MaxVolume;
             saved.StepVolume = instrument.StepVolume;
@@ -322,6 +326,10 @@ public partial class MainForm : Form
                 Digits = item.Digits,
                 PipPosition = item.PipPosition,
                 LotSizeUnits = item.LotSizeUnits,
+                BaseAssetCode = item.BaseAssetCode,
+                QuoteAssetCode = item.QuoteAssetCode,
+                ContractSizePerLot = item.ContractSizePerLot,
+                QuoteToAccountCurrencyRate = item.QuoteToAccountCurrencyRate,
                 MinVolume = item.MinVolume,
                 MaxVolume = item.MaxVolume,
                 StepVolume = item.StepVolume,
@@ -346,6 +354,10 @@ public partial class MainForm : Form
             existing.Digits = item.Digits;
             existing.PipPosition = item.PipPosition;
             existing.LotSizeUnits = item.LotSizeUnits;
+            existing.BaseAssetCode = item.BaseAssetCode;
+            existing.QuoteAssetCode = item.QuoteAssetCode;
+            existing.ContractSizePerLot = item.ContractSizePerLot;
+            existing.QuoteToAccountCurrencyRate = item.QuoteToAccountCurrencyRate;
             existing.MinVolume = item.MinVolume;
             existing.MaxVolume = item.MaxVolume;
             existing.StepVolume = item.StepVolume;
@@ -381,6 +393,7 @@ public partial class MainForm : Form
             SetColumnToolTip(gridFavorites, nameof(InstrumentConfig.MinLots), "Minimum šarže převedené z objemových metadat cTraderu.");
             SetColumnToolTip(gridFavorites, nameof(InstrumentConfig.MaxLots), "Maximum šarže převedené z objemových metadat cTraderu.");
             SetColumnToolTip(gridFavorites, nameof(InstrumentConfig.StepLots), "Krok šarže převedený z objemových metadat cTraderu.");
+            SetColumnToolTip(gridFavorites, nameof(InstrumentConfig.MarginEur), "Požadovaná marže na jeden obchod v EUR. cTrader ExpectedMargin ji převede na konkrétní objem.");
             if (_gridLayoutInitialized)
                 RestoreGridLayout(gridFavorites, "gridFavorites");
             gridFavorites.Refresh();
@@ -432,7 +445,8 @@ public partial class MainForm : Form
                 : _accountSummary?.Balance is decimal balance && balance > 0m ? balance : 10000m;
             decimal accountLeverage = _accountSummary?.Leverage ?? 0m;
             bool swapFree = _accountSummary?.SwapFree ?? false;
-            using var dialog = new BacktestForm(_database, _api, _api.AccountId, item, _config, startingFreeMargin, accountLeverage, swapFree, SaveConfig);
+            string accountCurrency = _accountSummary?.DepositCurrency ?? _api.AccountCurrency;
+            using var dialog = new BacktestForm(_database, _api, _api.AccountId, item, _config, startingFreeMargin, accountLeverage, accountCurrency, swapFree, SaveConfig);
             dialog.ShowDialog(this);
             SaveConfig();
         }

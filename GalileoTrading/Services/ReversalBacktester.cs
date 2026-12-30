@@ -17,6 +17,14 @@ public sealed class ReversalBacktester
             parameters.SpreadPrice < 0m || parameters.SpreadPips < 0m || parameters.EffectiveLeverage <= 0m ||
             parameters.TakeProfitEur < 0m || parameters.TrailingStopEur < 0m || parameters.LookbackMinutes < 1)
             throw new ArgumentOutOfRangeException(nameof(parameters), "Marže musí být kladná, ostatní parametry nezáporné a referenční období alespoň jedna minuta.");
+        if (parameters.Volume <= 0 || parameters.LotSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(parameters), "Objem a velikost lotu backtestu musí být platné.");
+        if (parameters.ContractSizePerLot <= 0m)
+            throw new InvalidOperationException("Contract size jednoho lotu není dostupný; backtest P/L nelze bezpečně spočítat.");
+        if (parameters.AccountCurrency.Equals("EUR", StringComparison.OrdinalIgnoreCase) &&
+            !parameters.QuoteCurrency.Equals("EUR", StringComparison.OrdinalIgnoreCase) &&
+            parameters.QuoteToAccountCurrencyRate is null)
+            throw new InvalidOperationException($"Chybí kurz {parameters.QuoteCurrency}/EUR pro backtest.");
         if (parameters.StrategyType is not ("TrendContinuation" or "ReversalEntry"))
             throw new ArgumentException($"Nepodporovaný typ strategie '{parameters.StrategyType}'.", nameof(parameters));
         bool isReversalStrategy = parameters.StrategyType == "ReversalEntry";
@@ -78,18 +86,15 @@ public sealed class ReversalBacktester
                 trade.LastSwapCheckTimeUtc = candle.TimeUtc;
 
                 decimal closeExitPrice = GetExecutionPrice(close, trade.Side, parameters.SpreadPrice, isEntry: false);
-                decimal closeProfit = TradeEconomicsCalculator.CalculatePriceProfit(
-                    trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, closeExitPrice);
+                decimal closeProfit = CalculateTradePriceProfit(trade, closeExitPrice, parameters);
                 decimal pnl = closeProfit + trade.AccruedSwapEur;
                 decimal favorableMarketPrice = trade.Side == "BUY" ? candle.High : candle.Low;
                 decimal favorableExitPrice = GetExecutionPrice(favorableMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
-                decimal favorablePnl = TradeEconomicsCalculator.CalculatePriceProfit(
-                    trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, favorableExitPrice)
+                decimal favorablePnl = CalculateTradePriceProfit(trade, favorableExitPrice, parameters)
                     + trade.AccruedSwapEur;
                 decimal adverseMarketPrice = trade.Side == "BUY" ? candle.Low : candle.High;
                 decimal adverseExitPrice = GetExecutionPrice(adverseMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
-                decimal adversePnl = TradeEconomicsCalculator.CalculatePriceProfit(
-                    trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, adverseExitPrice)
+                decimal adversePnl = CalculateTradePriceProfit(trade, adverseExitPrice, parameters)
                     + trade.AccruedSwapEur;
                 trade.CurrentProfit = pnl;
 
@@ -114,8 +119,7 @@ public sealed class ReversalBacktester
                     decimal stopProfitExcludingSwap = currentPeakProfit - parameters.TrailingStopEur - trade.AccruedSwapEur;
                     exitMarketPrice = GetMarketPriceAtProfit(trade, stopProfitExcludingSwap, parameters.SpreadPrice);
                     exitPrice = GetExecutionPrice(exitMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
-                    exitPnl = TradeEconomicsCalculator.CalculatePriceProfit(
-                        trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, exitPrice)
+                    exitPnl = CalculateTradePriceProfit(trade, exitPrice, parameters)
                         + trade.AccruedSwapEur;
                     trade.MaximumProfitEur = Math.Max(trade.MaximumProfitEur, Math.Max(0m, currentPeakProfit));
                     trade.MaximumLossEur = Math.Max(trade.MaximumLossEur, Math.Max(0m, -exitPnl));
@@ -126,8 +130,7 @@ public sealed class ReversalBacktester
                     decimal tpPriceProfit = parameters.TakeProfitEur - trade.AccruedSwapEur;
                     exitMarketPrice = GetMarketPriceAtProfit(trade, tpPriceProfit, parameters.SpreadPrice);
                     exitPrice = GetExecutionPrice(exitMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
-                    exitPnl = TradeEconomicsCalculator.CalculatePriceProfit(
-                        trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, exitPrice)
+                    exitPnl = CalculateTradePriceProfit(trade, exitPrice, parameters)
                         + trade.AccruedSwapEur;
                     trade.PeakProfit = parameters.TakeProfitEur;
                     trade.TrailingReferencePrice = exitMarketPrice;
@@ -159,7 +162,8 @@ public sealed class ReversalBacktester
                     SpreadPrice = parameters.SpreadPrice,
                     SpreadPips = parameters.SpreadPips,
                     SpreadEur = TradeEconomicsCalculator.CalculateSpreadCostEur(
-                        trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, parameters.SpreadPrice),
+                        trade.Volume, trade.LotSize, trade.ContractSizePerLot, parameters.SpreadPrice,
+                        trade.QuoteCurrency, trade.AccountCurrency, trade.QuoteToAccountCurrencyRate),
                     MarginEur = trade.MarginEur,
                     PositionNotionalEur = trade.MarginEur * trade.EffectiveLeverage,
                     GrossProfitEur = exitPnl - trade.AccruedSwapEur,
@@ -293,9 +297,10 @@ public sealed class ReversalBacktester
             string side = openBuy ? "BUY" : "SELL";
             decimal entryPrice = GetExecutionPrice(close, side, parameters.SpreadPrice, isEntry: true);
             decimal movePercent = reference == 0m ? 0m : Math.Abs(close - reference) / reference * 100m;
-            decimal initialProfit = TradeEconomicsCalculator.CalculatePriceProfit(
-                side, margin, parameters.EffectiveLeverage, close, entryPrice,
-                GetExecutionPrice(close, side, parameters.SpreadPrice, isEntry: false));
+            decimal initialProfit = TradeEconomicsCalculator.CalculatePriceProfitEur(
+                side, parameters.Volume, parameters.LotSize, parameters.ContractSizePerLot,
+                entryPrice, GetExecutionPrice(close, side, parameters.SpreadPrice, isEntry: false),
+                parameters.QuoteCurrency, parameters.AccountCurrency, parameters.QuoteToAccountCurrencyRate);
             active.Add(new ActiveTrade
             {
                 EntryTime = candle.TimeUtc,
@@ -314,6 +319,12 @@ public sealed class ReversalBacktester
                 EntryEur = entryEur,
                 MarginEur = margin,
                 EffectiveLeverage = parameters.EffectiveLeverage,
+                Volume = parameters.Volume,
+                LotSize = parameters.LotSize,
+                ContractSizePerLot = parameters.ContractSizePerLot,
+                QuoteCurrency = parameters.QuoteCurrency,
+                AccountCurrency = parameters.AccountCurrency,
+                QuoteToAccountCurrencyRate = parameters.QuoteToAccountCurrencyRate,
                 CurrentProfit = initialProfit,
                 PeakProfit = initialProfit,
                 PeakProfitTimeUtc = candle.TimeUtc,
@@ -329,8 +340,7 @@ public sealed class ReversalBacktester
         foreach (var trade in active)
         {
             decimal exitPrice = GetExecutionPrice(lastCandle.Close, trade.Side, parameters.SpreadPrice, isEntry: false);
-            decimal priceProfit = TradeEconomicsCalculator.CalculatePriceProfit(
-                trade.Side, trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, trade.EntryPrice, exitPrice);
+            decimal priceProfit = CalculateTradePriceProfit(trade, exitPrice, parameters);
             decimal pnl = priceProfit + trade.AccruedSwapEur;
             decimal exitChange = (lastCandle.Close - trade.EntryMidPrice) / trade.EntryMidPrice * 100m;
             if (trade.Side == "SELL") exitChange = -exitChange;
@@ -349,7 +359,8 @@ public sealed class ReversalBacktester
                 SpreadPrice = parameters.SpreadPrice,
                 SpreadPips = parameters.SpreadPips,
                 SpreadEur = TradeEconomicsCalculator.CalculateSpreadCostEur(
-                    trade.MarginEur, trade.EffectiveLeverage, trade.EntryMidPrice, parameters.SpreadPrice),
+                    trade.Volume, trade.LotSize, trade.ContractSizePerLot, parameters.SpreadPrice,
+                    trade.QuoteCurrency, trade.AccountCurrency, trade.QuoteToAccountCurrencyRate),
                 MarginEur = trade.MarginEur,
                 PositionNotionalEur = trade.MarginEur * trade.EffectiveLeverage,
                 GrossProfitEur = pnl - trade.AccruedSwapEur,
@@ -516,10 +527,20 @@ public sealed class ReversalBacktester
 
     private static decimal GetMarketPriceAtProfit(ActiveTrade trade, decimal targetPriceProfitEur, decimal spreadPrice)
     {
-        decimal notionalEur = trade.MarginEur * trade.EffectiveLeverage;
+        if (trade.Volume <= 0 || trade.LotSize <= 0 || trade.ContractSizePerLot <= 0m)
+            throw new InvalidOperationException("Objemové nebo kontraktové metadata nejsou dostupná pro výpočet cílové ceny.");
+        decimal conversionRate = 1m;
+        if (!string.Equals(trade.QuoteCurrency, trade.AccountCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            if (trade.QuoteToAccountCurrencyRate is null or <= 0m)
+                throw new InvalidOperationException($"Chybí kurz {trade.QuoteCurrency}/{trade.AccountCurrency} pro výpočet cílové ceny.");
+            conversionRate = trade.QuoteToAccountCurrencyRate.Value;
+        }
+
         decimal direction = trade.Side == "BUY" ? 1m : -1m;
+        decimal lots = TradeEconomicsCalculator.CalculateLots(trade.Volume, trade.LotSize);
         decimal exitExecutionPrice = trade.EntryPrice +
-            targetPriceProfitEur * trade.EntryMidPrice / (notionalEur * direction);
+            targetPriceProfitEur / (direction * lots * trade.ContractSizePerLot * conversionRate);
         decimal halfSpread = spreadPrice / 2m;
         decimal marketPrice = trade.Side == "BUY"
             ? exitExecutionPrice + halfSpread
@@ -527,6 +548,21 @@ public sealed class ReversalBacktester
         if (marketPrice <= 0m)
             throw new InvalidOperationException("Vypočtená cena trailing stopu není kladná.");
         return marketPrice;
+    }
+
+    private static decimal CalculateTradePriceProfit(ActiveTrade trade, decimal exitExecutionPrice,
+        ReversalStrategyParameters parameters)
+    {
+        return TradeEconomicsCalculator.CalculatePriceProfitEur(
+            trade.Side,
+            trade.Volume,
+            trade.LotSize,
+            trade.ContractSizePerLot,
+            trade.EntryPrice,
+            exitExecutionPrice,
+            trade.QuoteCurrency,
+            trade.AccountCurrency,
+            trade.QuoteToAccountCurrencyRate);
     }
 
     private static decimal GetExecutionPrice(decimal midPrice, string side, decimal spread, bool isEntry)
@@ -556,6 +592,12 @@ public sealed class ReversalBacktester
         public decimal EntryEur { get; set; }
         public decimal MarginEur { get; set; }
         public decimal EffectiveLeverage { get; set; }
+        public long Volume { get; set; }
+        public long LotSize { get; set; }
+        public decimal ContractSizePerLot { get; set; }
+        public string QuoteCurrency { get; set; } = "";
+        public string AccountCurrency { get; set; } = "";
+        public decimal? QuoteToAccountCurrencyRate { get; set; }
         public decimal CurrentProfit { get; set; }
         public decimal AccruedSwapEur { get; set; }
         public decimal PeakProfit { get; set; }

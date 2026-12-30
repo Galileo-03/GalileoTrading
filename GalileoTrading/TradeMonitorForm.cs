@@ -480,6 +480,7 @@ public sealed partial class TradeMonitorForm : Form
 
     private ReversalStrategyParameters BuildStrategyParameters(InstrumentConfig instrument)
     {
+        TryGetVolume(instrument, nudLots.Value, out long volume);
         return new ReversalStrategyParameters
         {
             StrategyType = cboStrategy.SelectedIndex == 1 ? "ReversalEntry" : "TrendContinuation",
@@ -502,6 +503,12 @@ public sealed partial class TradeMonitorForm : Form
             HasWeekendSwapMetadata = instrument.ChargeSwapAtWeekends.HasValue,
             PipPosition = instrument.PipPosition ?? 0,
             Digits = instrument.Digits,
+            Volume = volume,
+            LotSize = instrument.LotSize,
+            ContractSizePerLot = instrument.ContractSizePerLot ?? instrument.LotSizeUnits,
+            QuoteCurrency = instrument.QuoteAssetCode,
+            AccountCurrency = _accountCurrency,
+            QuoteToAccountCurrencyRate = instrument.QuoteToAccountCurrencyRate,
             SwapFree = _swapFree,
             IncludePreviousTradePeriod = chkIncludePreviousTradePeriod.Checked,
             TakeProfitEur = nudTakeProfit.Value,
@@ -602,8 +609,18 @@ public sealed partial class TradeMonitorForm : Form
         var highestCandle = referenceCandles.MaxBy(candle => candle.High)!;
         decimal low = lowestCandle.Low;
         decimal high = highestCandle.High;
-        decimal upMove = CalculateLiveMoveEur(currentPrice, low, parameters, isUpward: true);
-        decimal downMove = CalculateLiveMoveEur(currentPrice, high, parameters, isUpward: false);
+        decimal upMove;
+        decimal downMove;
+        try
+        {
+            upMove = CalculateLiveMoveEur(currentPrice, low, parameters, isUpward: true);
+            downMove = CalculateLiveMoveEur(currentPrice, high, parameters, isUpward: false);
+        }
+        catch (InvalidOperationException exception)
+        {
+            lblStrategyProgress.Text = "P/L náhled nedostupný: " + exception.Message;
+            return;
+        }
         decimal priceFromLow = currentPrice - low;
         decimal priceFromHigh = high - currentPrice;
         string strategy = parameters.StrategyType == "ReversalEntry" ? "Obrat" : "Trend";
@@ -623,12 +640,25 @@ public sealed partial class TradeMonitorForm : Form
     {
         if (price <= 0m || reference <= 0m)
             return 0m;
-        decimal favorablePriceMove = isUpward
-            ? price - reference - parameters.SpreadPrice
-            : reference - price - parameters.SpreadPrice;
-        return favorablePriceMove <= 0m
-            ? 0m
-            : parameters.MarginPerTradeEur * parameters.EffectiveLeverage * favorablePriceMove / reference;
+        string side = isUpward ? "BUY" : "SELL";
+        decimal entryPrice = reference;
+        decimal exitPrice = isUpward
+            ? price - parameters.SpreadPrice
+            : price + parameters.SpreadPrice;
+        if (exitPrice <= 0m)
+            return 0m;
+
+        decimal profit = TradeEconomicsCalculator.CalculatePriceProfitEur(
+            side,
+            parameters.Volume,
+            parameters.LotSize,
+            parameters.ContractSizePerLot,
+            entryPrice,
+            exitPrice,
+            parameters.QuoteCurrency,
+            parameters.AccountCurrency,
+            parameters.QuoteToAccountCurrencyRate);
+        return Math.Max(0m, profit);
     }
 
     private static CandleRow NewLiveCandle(DateTime minuteUtc, decimal price) => new()
@@ -797,19 +827,13 @@ public sealed partial class TradeMonitorForm : Form
 
     private static bool TryGetVolume(InstrumentConfig instrument, decimal lots, out long volume)
     {
-        volume = 0;
-        if (instrument.LotSize <= 0 || instrument.MinVolume <= 0 ||
-            instrument.MaxVolume < instrument.MinVolume || instrument.StepVolume <= 0)
-            return false;
-
-        decimal rawVolume = lots * instrument.LotSize;
-        if (rawVolume != decimal.Truncate(rawVolume) || rawVolume > long.MaxValue)
-            return false;
-        volume = decimal.ToInt64(rawVolume);
-        long alignedMaxVolume = instrument.MinVolume +
-            (instrument.MaxVolume - instrument.MinVolume) / instrument.StepVolume * instrument.StepVolume;
-        return volume >= instrument.MinVolume && volume <= alignedMaxVolume &&
-            (volume - instrument.MinVolume) % instrument.StepVolume == 0;
+        return TradeEconomicsCalculator.TryGetAlignedVolume(
+            instrument.LotSize,
+            instrument.MinVolume,
+            instrument.MaxVolume,
+            instrument.StepVolume,
+            lots,
+            out volume);
     }
 
     private void monitorTimer_Tick(object? sender, EventArgs e)
