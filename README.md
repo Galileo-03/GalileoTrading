@@ -11,7 +11,9 @@ WinForms aplikace v C# / .NET 10 pro připojení k cTrader Open API, práci s in
 - Výběr prvního dostupného demo obchodního účtu autorizovaného pro aplikaci.
 - Načtení seznamu aktivních instrumentů.
 - Načtení M1 historie pro sledované oblíbené instrumenty od nastaveného data a její uložení do SQLite (`galileotrading.db`) pro simulaci a optimalizaci.
-- Konfigurace vedle EXE (`galileotrading.json`); Client Secret a refresh token jsou chráněny Windows DPAPI pro aktuálního uživatele Windows.
+- Konfigurace i SQLite databáze používají společné umístění vedle spuštěného EXE, pokud je zapisovatelné; jinak `%LOCALAPPDATA%\GalileoTrading`. Při fallbacku se existující konfigurace a databáze bezpečně kopírují a původní soubory zůstávají zachovány.
+- SQLite schéma se inicializuje před zobrazením hlavního okna, je verzované pomocí `PRAGMA user_version` a při migraci existující databáze se předem vytváří ověřená záloha.
+- Client Secret a refresh token jsou chráněny Windows DPAPI pro aktuálního uživatele Windows.
 - Formulář `MainForm` je rozdělen do `MainForm.cs` a `MainForm.Designer.cs`. Ovládací prvky a události jsou deklarovány standardním způsobem pro WinForms Designer.
 
 ## 1. Redirect URI – bez veřejné IP
@@ -74,10 +76,13 @@ GalileoTrading\bin\Release\net10.0-windows\win-x64\publish\GalileoTrading.exe
 
 Pokud se přihlašuješ poprvé, aplikace získá a uloží refresh token. Při dalším spuštění použije refresh token automaticky. Tlačítko **Nová autorizace** vynutí nové přihlášení přes browser.
 
-## 5. Soubory vedle EXE
+## 5. Umístění dat aplikace
 
 - `galileotrading.json` – Client ID, Redirect URI a DPAPI zašifrovaný Client Secret/refresh token.
 - `galileotrading.db` – SQLite databáze historických svíček.
+- Oba soubory jsou ve stejném adresáři: vedle skutečně spuštěného EXE, pokud je zapisovatelný, jinak v `%LOCALAPPDATA%\GalileoTrading`. Umístění se určí centrálně a funguje i pro single-file EXE bez použití dočasné extrakční složky.
+- Pokud fallback vyžaduje přesun existující databáze, SQLite vytvoří konzistentní kopii, ověří integritu a dostupnost kopie a teprve poté ji aplikace použije. Původní databáze se nemaže. Konfigurace se kopíruje atomicky a původní soubor zůstává zachován.
+- Databáze používá `PRAGMA user_version` (aktuální schéma verze 1). Inicializace a případná migrace proběhnou před spuštěním hlavního okna; před migrací existující databáze vznikne ověřená záloha.
 
 DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným účtem Windows na stejném počítači. Při přesunu konfigurace na jiný počítač nebo jiný Windows účet nebude možné tajemství rozšifrovat; bude nutná nová autorizace.
 
@@ -111,4 +116,4 @@ DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným �
 - Otevřené obchody: živé pozice se načítají po přihlášení nebo tlačítkem Obnovit; aktuální kotace se průběžně obnovuje přes spot stream. Správa ani automatické uzavírání pozic zatím nejsou součástí aplikace.
 - Konfigurace: OAuth údaje a načtení historických M1 dat.
 
-Konfigurace se ukládá vedle EXE, pokud je složka zapisovatelná. Při instalaci do chráněné složky (např. Program Files) se automaticky použije `%LOCALAPPDATA%\GalileoTrading`. To funguje i při publikování jako single-file EXE.
+Konfigurace a databáze se ukládají vedle skutečně spuštěného EXE, pokud je složka zapisovatelná. Při instalaci do chráněné složky (např. Program Files) se oba soubory ukládají do `%LOCALAPPDATA%\GalileoTrading`; existující data se bezpečně kopírují a původní soubory zůstávají zachovány. To funguje i při publikování jako single-file EXE.

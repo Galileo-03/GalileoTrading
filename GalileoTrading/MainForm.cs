@@ -6,8 +6,8 @@ namespace GalileoTrading;
 
 public partial class MainForm : Form
 {
-    private readonly ConfigStore _configStore = new();
-    private readonly HistoryDatabase _database = new();
+    private readonly ConfigStore _configStore;
+    private readonly HistoryDatabase _database;
     private readonly CTraderApi _api = new();
     private AppConfig _config;
     private AccountSummary? _accountSummary;
@@ -20,9 +20,11 @@ public partial class MainForm : Form
     private bool _applyingGridLayout;
     private bool _mainWindowSettingsReady;
 
-    public MainForm()
+    public MainForm(ConfigStore configStore, HistoryDatabase database)
     {
         InitializeComponent();
+        _configStore = configStore ?? throw new ArgumentNullException(nameof(configStore));
+        _database = database ?? throw new ArgumentNullException(nameof(database));
 
         _config = _configStore.Load();
         txtClientId.Text = _config.ClientId;
