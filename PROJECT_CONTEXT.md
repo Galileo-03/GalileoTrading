@@ -51,6 +51,9 @@ Studio WinForms Designeru:
     pokud je pro daný formulář potřeba;
 -   inicializace ovládacích prvků v `InitializeComponent()` v souboru
     Designeru;
+-   veřejný bezparametrický konstruktor formuláře, který pouze volá
+    `InitializeComponent()`; aplikační služby a síťové API inicializuj až
+    v runtime konstruktoru;
 -   události připojené v `.Designer.cs`;
 -   dvojklik na tlačítko nebo ovládací prvek v Designeru má otevřít
     odpovídající event handler;
@@ -109,16 +112,28 @@ Tuto funkcionalitu je stále třeba ověřit proti živému demo účtu.
 
 `AppDataPathResolver` používá cestu odvozenou od `Environment.ProcessPath`,
 tedy od skutečně spuštěného EXE, nikoli dočasnou extrakční složku
-`AppContext.BaseDirectory` u single-file aplikace. Konfigurace
-`galileotrading.json` a SQLite `galileotrading.db` používají jednu společnou
-strategii: vedle EXE, pokud je adresář zapisovatelný, jinak
-`%LOCALAPPDATA%\GalileoTrading`.
+`AppContext.BaseDirectory` u single-file aplikace. Pro nové soubory se
+použije zapisovatelný adresář vedle EXE, jinak
+`%LOCALAPPDATA%\GalileoTrading`. Při výběru se ale nejprve zohlední všechny
+existující kopie každého souboru samostatně, takže dřívější LocalAppData
+fallback nepřestane být používán jen proto, že je adresář vedle EXE nově
+zapisovatelný.
 
-Pokud se použije fallback, existující konfigurace se bezpečně zkopíruje a
-původní soubor zůstane zachován. Existující SQLite databáze se kopíruje
-SQLite backup API; před použitím se ověřuje integrita a dostupnost kopie a
-původní databáze se nemaže. Při chybě kopírování nebo ověření aplikace
-fallback databázi nepoužije.
+Pokud existují obě kopie konfigurace, porovnají se přesné bajty; databáze se
+porovnávají přes konzistentní SQLite Backup API snapshot včetně potvrzených
+změn ve WAL. Shodné kopie mají přednostně umístění vedle EXE, pokud lze
+konkrétní soubor i adresář bezpečně otevřít pro zápis; jinak se použije
+shodná dostupná kopie ve fallbacku. Rozdílné nebo neověřitelné kopie zastaví
+start a chyba uvádí obě úplné cesty. Aplikace nic neslučuje, nepřepisuje,
+neodstraňuje ani automaticky nepřesouvá. Samotná zapisovatelnost adresáře
+nestačí: kontroluje se také existující soubor. Pokud jediné existující úložiště
+nelze bezpečně použít, start skončí chybou místo přechodu na potenciálně
+zastaralou kopii.
+
+Chybějící konfigurace znamená novou výchozí konfiguraci. Poškozený/nečitelný
+JSON vyvolá explicitní chybu; původní soubor zůstává zachován a uložení je
+povoleno až po úspěšném načtení. Uložení používá dočasný soubor a atomickou
+náhradu. Před migrací SQLite databáze se nadále vytváří ověřená záloha.
 
 ## 5. Historická tržní data a SQLite
 

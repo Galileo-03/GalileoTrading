@@ -8,14 +8,14 @@ internal static class Program
     private static void Main()
     {
         ApplicationConfiguration.Initialize();
-        ConfigStore configStore;
-        HistoryDatabase historyDatabase;
+        MainForm mainForm;
         try
         {
             var pathResolver = new AppDataPathResolver();
-            configStore = new ConfigStore(pathResolver);
-            historyDatabase = new HistoryDatabase(pathResolver);
+            var configStore = new ConfigStore(pathResolver);
+            var historyDatabase = new HistoryDatabase(pathResolver);
             Task.Run(() => historyDatabase.InitializeAsync()).GetAwaiter().GetResult();
+            mainForm = new MainForm(configStore, historyDatabase);
         }
         catch (Exception exception)
         {
@@ -27,6 +27,6 @@ internal static class Program
             return;
         }
 
-        Application.Run(new MainForm(configStore, historyDatabase));
+        Application.Run(mainForm);
     }
 }

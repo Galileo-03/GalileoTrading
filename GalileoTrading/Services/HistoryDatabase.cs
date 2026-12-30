@@ -38,8 +38,7 @@ public sealed class HistoryDatabase
             if (_initialized)
                 return;
 
-            Directory.CreateDirectory(_paths.BaseDirectory);
-            await RestorePreferredDatabaseIfNeededAsync();
+            Directory.CreateDirectory(Path.GetDirectoryName(DatabasePath)!);
 
             bool databaseExisted = File.Exists(DatabasePath);
             int existingVersion = await WithConnectionRetryAsync(connection => ReadUserVersionAsync(connection));
@@ -194,27 +193,6 @@ public sealed class HistoryDatabase
         if (!IsSupportedTimeframe(timeframe))
             throw new ArgumentOutOfRangeException(nameof(timeframe), timeframe,
                 $"Nepodporovaný timeframe. Povolené hodnoty: {string.Join(", ", SupportedTimeframes)}.");
-    }
-
-    private async Task RestorePreferredDatabaseIfNeededAsync()
-    {
-        if (!_paths.UsesFallback || File.Exists(DatabasePath) || !File.Exists(_paths.PreferredDatabaseFilePath))
-            return;
-
-        string temporaryPath = DatabasePath + $".{Guid.NewGuid():N}.copy";
-        try
-        {
-            await CreateSqliteSnapshotAsync(_paths.PreferredDatabaseFilePath, temporaryPath);
-            File.Move(temporaryPath, DatabasePath);
-        }
-        catch (Exception exception)
-        {
-            if (File.Exists(temporaryPath))
-                File.Delete(temporaryPath);
-            throw new InvalidOperationException(
-                $"Existující databázi '{_paths.PreferredDatabaseFilePath}' se nepodařilo bezpečně zkopírovat do '{DatabasePath}'. Původní soubor zůstal zachován.",
-                exception);
-        }
     }
 
     private async Task CreateMigrationBackupAsync(string sourcePath)

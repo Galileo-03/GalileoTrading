@@ -161,7 +161,7 @@ public sealed class HistoryDatabaseTests
     }
 
     [Fact]
-    public async Task InitializeAsync_DoesNotUseFallbackWhenSourceDatabaseCopyIsInvalid()
+    public async Task InitializeAsync_DoesNotIgnoreAnInvalidDatabaseWhenFallbackWouldBeSelected()
     {
         await using var directory = new TestDataDirectory();
         Directory.CreateDirectory(directory.ExecutableDirectory);
@@ -170,12 +170,12 @@ public sealed class HistoryDatabaseTests
         string preferredDirectory = Path.GetFullPath(directory.ExecutableDirectory);
         var resolver = directory.CreateResolver(path =>
             !string.Equals(Path.GetFullPath(path), preferredDirectory, StringComparison.OrdinalIgnoreCase));
-        var database = new HistoryDatabase(resolver);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => database.InitializeAsync());
+        var exception = Assert.Throws<InvalidOperationException>(() => new HistoryDatabase(resolver));
 
-        Assert.False(File.Exists(database.DatabasePath));
+        Assert.Contains(directory.PreferredDatabasePath, exception.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(originalContents, File.ReadAllBytes(directory.PreferredDatabasePath));
+        Assert.False(File.Exists(directory.FallbackDatabasePath));
     }
 
     [Fact]
@@ -215,32 +215,27 @@ public sealed class HistoryDatabaseTests
     }
 
     [Fact]
-    public async Task InitializeAsync_UsesFallbackAndSafelyCopiesExistingDatabaseAndConfig()
+    public async Task InitializeAsync_UsesExistingFallbackDatabaseAndConfigWhenExecutableDirectoryBecomesWritable()
     {
         await using var directory = new TestDataDirectory();
-        Directory.CreateDirectory(directory.ExecutableDirectory);
-        await CreateLegacyDatabaseAsync(directory.PreferredDatabasePath, CreateCandle(SampleTimeUtc));
-        File.WriteAllText(directory.PreferredConfigPath, "{\"ClientId\":\"preserved\"}");
-        string preferredDirectory = Path.GetFullPath(directory.ExecutableDirectory);
-        var resolver = directory.CreateResolver(path =>
-            !string.Equals(Path.GetFullPath(path), preferredDirectory, StringComparison.OrdinalIgnoreCase));
+        Directory.CreateDirectory(Path.GetDirectoryName(directory.FallbackDatabasePath)!);
+        await CreateLegacyDatabaseAsync(directory.FallbackDatabasePath, CreateCandle(SampleTimeUtc));
+        File.WriteAllText(directory.FallbackConfigPath, "{\"ClientId\":\"preserved\"}");
+        var resolver = directory.CreateResolver();
         var database = new HistoryDatabase(resolver);
 
         await database.InitializeAsync();
         var loaded = await database.LoadCandlesAsync(7, 42, "M1", SampleTimeUtc, SampleTimeUtc);
         var configStore = new ConfigStore(resolver);
         var config = configStore.Load();
-        var paths = resolver.ResolvePaths();
 
-        Assert.True(paths.UsesFallback);
-        Assert.StartsWith(Path.Combine(directory.LocalAppDataDirectory, "GalileoTrading"), database.DatabasePath, StringComparison.OrdinalIgnoreCase);
-        Assert.True(File.Exists(directory.PreferredDatabasePath));
-        Assert.True(File.Exists(paths.DatabaseFilePath));
-        Assert.True(File.Exists(paths.ConfigFilePath));
+        Assert.Equal(Path.GetFullPath(directory.FallbackDatabasePath), database.DatabasePath);
+        Assert.Equal(Path.GetFullPath(directory.FallbackConfigPath), configStore.ConfigPath);
+        Assert.True(File.Exists(directory.FallbackDatabasePath));
+        Assert.False(File.Exists(directory.PreferredDatabasePath));
+        Assert.False(File.Exists(directory.PreferredConfigPath));
         Assert.Equal("preserved", config.ClientId);
         Assert.Single(loaded);
-        await using var original = await OpenDatabaseAsync(directory.PreferredDatabasePath);
-        Assert.Equal(0, Convert.ToInt32(await ScalarAsync(original, "PRAGMA user_version;")));
     }
 
     [Fact]
@@ -291,6 +286,458 @@ public sealed class HistoryDatabaseTests
         }
     }
 
+    [Fact]
+    public async Task ResolveDatabase_UsesPreferredCopyWhenOnlyPreferredExists()
+    {
+        await using var directory = new TestDataDirectory();
+        await CreateLegacyDatabaseAsync(directory.PreferredDatabasePath, CreateCandle(SampleTimeUtc));
+
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+
+        Assert.Equal(Path.GetFullPath(directory.PreferredDatabasePath), database.DatabasePath);
+        Assert.Single(await database.LoadCandlesAsync(7, 42, "M1", SampleTimeUtc, SampleTimeUtc));
+        Assert.False(File.Exists(directory.FallbackDatabasePath));
+    }
+
+    [Fact]
+    public async Task ResolveDatabase_UsesFallbackCopyWhenOnlyFallbackExists()
+    {
+        await using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(Path.GetDirectoryName(directory.FallbackDatabasePath)!);
+        await CreateLegacyDatabaseAsync(directory.FallbackDatabasePath, CreateCandle(SampleTimeUtc));
+
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+
+        Assert.Equal(Path.GetFullPath(directory.FallbackDatabasePath), database.DatabasePath);
+        Assert.Single(await database.LoadCandlesAsync(7, 42, "M1", SampleTimeUtc, SampleTimeUtc));
+        Assert.False(File.Exists(directory.PreferredDatabasePath));
+    }
+
+    [Fact]
+    public async Task ResolveDatabase_PrefersExecutableCopyWhenLogicalContentsMatch()
+    {
+        await using var directory = new TestDataDirectory();
+        await CreateLegacyDatabaseAsync(directory.PreferredDatabasePath, CreateCandle(SampleTimeUtc));
+        await using (var connection = await OpenDatabaseAsync(directory.PreferredDatabasePath))
+            await ExecuteAsync(connection, "PRAGMA user_version = 1;");
+        SqliteConnection.ClearAllPools();
+        Directory.CreateDirectory(Path.GetDirectoryName(directory.FallbackDatabasePath)!);
+        File.Copy(directory.PreferredDatabasePath, directory.FallbackDatabasePath);
+        await using (var fallback = await OpenDatabaseAsync(directory.FallbackDatabasePath))
+            await ExecuteAsync(fallback, "PRAGMA page_size = 8192; VACUUM;");
+        SqliteConnection.ClearAllPools();
+        Assert.False(File.ReadAllBytes(directory.PreferredDatabasePath)
+            .AsSpan().SequenceEqual(File.ReadAllBytes(directory.FallbackDatabasePath)));
+
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+
+        Assert.Equal(Path.GetFullPath(directory.PreferredDatabasePath), database.DatabasePath);
+        Assert.Single(await database.LoadCandlesAsync(7, 42, "M1", SampleTimeUtc, SampleTimeUtc));
+    }
+
+    [Fact]
+    public async Task ResolveDatabase_DetectsDifferentCommittedChangesPresentOnlyInWalFiles()
+    {
+        await using var directory = new TestDataDirectory();
+        await CreateLegacyDatabaseAsync(directory.PreferredDatabasePath, CreateCandle(SampleTimeUtc));
+        await using (var connection = await OpenDatabaseAsync(directory.PreferredDatabasePath))
+            await ExecuteAsync(connection, "PRAGMA user_version = 1;");
+        SqliteConnection.ClearAllPools();
+        Directory.CreateDirectory(Path.GetDirectoryName(directory.FallbackDatabasePath)!);
+        File.Copy(directory.PreferredDatabasePath, directory.FallbackDatabasePath);
+
+        await using var preferredConnection = await OpenDatabaseAsync(directory.PreferredDatabasePath, pooling: false);
+        await using var fallbackConnection = await OpenDatabaseAsync(directory.FallbackDatabasePath, pooling: false);
+        await ExecuteAsync(preferredConnection, "PRAGMA journal_mode = WAL;");
+        await ExecuteAsync(fallbackConnection, "PRAGMA journal_mode = WAL;");
+        await ExecuteAsync(preferredConnection, "UPDATE Candles SET Close = 10.75;");
+        await ExecuteAsync(fallbackConnection, "UPDATE Candles SET Close = 12.75;");
+
+        Assert.True(File.Exists(directory.PreferredDatabasePath + "-wal"));
+        Assert.True(File.Exists(directory.FallbackDatabasePath + "-wal"));
+        var exception = Assert.Throws<InvalidOperationException>(() => directory.CreateDatabase());
+
+        Assert.Contains("dvě rozdílné kopie", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(Path.GetFullPath(directory.PreferredDatabasePath), exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(Path.GetFullPath(directory.FallbackDatabasePath), exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ResolveDatabase_RejectsDifferentCopiesAndReportsBothFullPaths()
+    {
+        await using var directory = new TestDataDirectory();
+        await CreateLegacyDatabaseAsync(directory.PreferredDatabasePath, CreateCandle(SampleTimeUtc, 10.5m));
+        await CreateLegacyDatabaseAsync(directory.FallbackDatabasePath, CreateCandle(SampleTimeUtc, 12.5m));
+        SqliteConnection.ClearAllPools();
+
+        byte[] preferredOriginal = File.ReadAllBytes(directory.PreferredDatabasePath);
+        byte[] fallbackOriginal = File.ReadAllBytes(directory.FallbackDatabasePath);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => directory.CreateDatabase());
+
+        Assert.Contains("dvě rozdílné kopie", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(Path.GetFullPath(directory.PreferredDatabasePath), exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(Path.GetFullPath(directory.FallbackDatabasePath), exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(preferredOriginal, File.ReadAllBytes(directory.PreferredDatabasePath));
+        Assert.Equal(fallbackOriginal, File.ReadAllBytes(directory.FallbackDatabasePath));
+    }
+
+    [Fact]
+    public async Task ResolveDatabase_RejectsFallbackEmptyDatabaseWhenPreferredHasHistory()
+    {
+        await using var directory = new TestDataDirectory();
+        await CreateLegacyDatabaseAsync(directory.PreferredDatabasePath, CreateCandle(SampleTimeUtc));
+        Directory.CreateDirectory(Path.GetDirectoryName(directory.FallbackDatabasePath)!);
+        await using (var emptyFallback = await OpenDatabaseAsync(directory.FallbackDatabasePath)) { }
+
+        var exception = Assert.Throws<InvalidOperationException>(() => directory.CreateDatabase());
+
+        Assert.Contains(Path.GetFullPath(directory.PreferredDatabasePath), exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(Path.GetFullPath(directory.FallbackDatabasePath), exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ResolveDatabase_RejectsNewPreferredEmptyDatabaseWhenFallbackHasHistory()
+    {
+        await using var directory = new TestDataDirectory();
+        await CreateLegacyDatabaseAsync(directory.FallbackDatabasePath, CreateCandle(SampleTimeUtc));
+        Directory.CreateDirectory(directory.ExecutableDirectory);
+        await using (var emptyPreferred = await OpenDatabaseAsync(directory.PreferredDatabasePath)) { }
+
+        var exception = Assert.Throws<InvalidOperationException>(() => directory.CreateDatabase());
+
+        Assert.Contains(Path.GetFullPath(directory.PreferredDatabasePath), exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(Path.GetFullPath(directory.FallbackDatabasePath), exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ResolveDatabase_RetainsFallbackAfterDirectoryWriteabilityChanges()
+    {
+        await using var directory = new TestDataDirectory();
+        string preferredDirectory = Path.GetFullPath(directory.ExecutableDirectory);
+        var firstResolver = directory.CreateResolver(path =>
+            !string.Equals(Path.GetFullPath(path), preferredDirectory, StringComparison.OrdinalIgnoreCase));
+        var firstRunDatabase = new HistoryDatabase(firstResolver);
+        await firstRunDatabase.InitializeAsync();
+        await firstRunDatabase.SaveCandlesAsync(7, 42, "TEST", [CreateCandle(SampleTimeUtc)]);
+        SqliteConnection.ClearAllPools();
+
+        var secondRunDatabase = directory.CreateDatabase();
+        await secondRunDatabase.InitializeAsync();
+
+        Assert.Equal(Path.GetFullPath(directory.FallbackDatabasePath), secondRunDatabase.DatabasePath);
+        Assert.Single(await secondRunDatabase.LoadCandlesAsync(7, 42, "M1", SampleTimeUtc, SampleTimeUtc));
+    }
+
+    [Fact]
+    public async Task ResolveDatabase_UsesIdenticalWritableFallbackWhenPreferredCopyIsReadOnly()
+    {
+        await using var directory = new TestDataDirectory();
+        await CreateLegacyDatabaseAsync(directory.PreferredDatabasePath, CreateCandle(SampleTimeUtc));
+        await using (var connection = await OpenDatabaseAsync(directory.PreferredDatabasePath))
+            await ExecuteAsync(connection, "PRAGMA user_version = 1;");
+        SqliteConnection.ClearAllPools();
+        Directory.CreateDirectory(Path.GetDirectoryName(directory.FallbackDatabasePath)!);
+        File.Copy(directory.PreferredDatabasePath, directory.FallbackDatabasePath);
+        File.SetAttributes(directory.PreferredDatabasePath, File.GetAttributes(directory.PreferredDatabasePath) | FileAttributes.ReadOnly);
+
+        try
+        {
+            var database = directory.CreateDatabase();
+            await database.InitializeAsync();
+
+            Assert.Equal(Path.GetFullPath(directory.FallbackDatabasePath), database.DatabasePath);
+            Assert.Single(await database.LoadCandlesAsync(7, 42, "M1", SampleTimeUtc, SampleTimeUtc));
+        }
+        finally
+        {
+            File.SetAttributes(directory.PreferredDatabasePath, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public async Task ResolveDatabase_RejectsReadOnlyExistingDatabaseWithoutSwitchingStores()
+    {
+        await using var directory = new TestDataDirectory();
+        await CreateLegacyDatabaseAsync(directory.PreferredDatabasePath, CreateCandle(SampleTimeUtc));
+        File.SetAttributes(directory.PreferredDatabasePath, File.GetAttributes(directory.PreferredDatabasePath) | FileAttributes.ReadOnly);
+
+        try
+        {
+            var exception = Assert.Throws<InvalidOperationException>(() => directory.CreateDatabase());
+            Assert.Contains(directory.PreferredDatabasePath, exception.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.False(File.Exists(directory.FallbackDatabasePath));
+        }
+        finally
+        {
+            File.SetAttributes(directory.PreferredDatabasePath, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public async Task ResolveDatabase_RejectsFileLockedAgainstReadWriteAccess()
+    {
+        await using var directory = new TestDataDirectory();
+        await CreateLegacyDatabaseAsync(directory.PreferredDatabasePath, CreateCandle(SampleTimeUtc));
+        SqliteConnection.ClearAllPools();
+        using var lockedFile = new FileStream(directory.PreferredDatabasePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => directory.CreateDatabase());
+
+        Assert.Contains(directory.PreferredDatabasePath, exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(directory.FallbackDatabasePath));
+    }
+
+    [Fact]
+    public void ResolvePaths_UsesWritableLocalAppDataWhenExecutableDirectoryCannotBeWritten()
+    {
+        using var directory = new TestDataDirectory();
+        string preferredDirectory = Path.GetFullPath(directory.ExecutableDirectory);
+        var resolver = directory.CreateResolver(path =>
+            !string.Equals(Path.GetFullPath(path), preferredDirectory, StringComparison.OrdinalIgnoreCase));
+
+        var paths = resolver.ResolvePaths();
+
+        Assert.Equal(Path.GetFullPath(directory.FallbackConfigPath), paths.ConfigFilePath);
+        Assert.Equal(Path.GetFullPath(directory.FallbackDatabasePath), paths.DatabaseFilePath);
+    }
+
+    [Fact]
+    public Task ResolveConfig_UsesPreferredCopyWhenOnlyPreferredExists()
+    {
+        using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(directory.ExecutableDirectory);
+        File.WriteAllText(directory.PreferredConfigPath, "{\"ClientId\":\"preferred\"}");
+
+        var store = new ConfigStore(directory.CreateResolver());
+
+        Assert.Equal(Path.GetFullPath(directory.PreferredConfigPath), store.ConfigPath);
+        Assert.Equal("preferred", store.Load().ClientId);
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public Task ResolveConfig_UsesFallbackCopyWhenOnlyFallbackExists()
+    {
+        using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(Path.GetDirectoryName(directory.FallbackConfigPath)!);
+        File.WriteAllText(directory.FallbackConfigPath, "{\"ClientId\":\"fallback\"}");
+
+        var store = new ConfigStore(directory.CreateResolver());
+
+        Assert.Equal(Path.GetFullPath(directory.FallbackConfigPath), store.ConfigPath);
+        Assert.Equal("fallback", store.Load().ClientId);
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public Task ResolveConfig_PrefersExecutableCopyWhenBothContentsMatch()
+    {
+        using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(directory.ExecutableDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(directory.FallbackConfigPath)!);
+        File.WriteAllText(directory.PreferredConfigPath, "{\"ClientId\":\"same\"}");
+        File.Copy(directory.PreferredConfigPath, directory.FallbackConfigPath);
+
+        var store = new ConfigStore(directory.CreateResolver());
+
+        Assert.Equal(Path.GetFullPath(directory.PreferredConfigPath), store.ConfigPath);
+        Assert.Equal("same", store.Load().ClientId);
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public Task ResolveConfig_RejectsDifferentCopiesAndReportsBothFullPaths()
+    {
+        using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(directory.ExecutableDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(directory.FallbackConfigPath)!);
+        File.WriteAllText(directory.PreferredConfigPath, "{\"ClientId\":\"one\"}");
+        File.WriteAllText(directory.FallbackConfigPath, "{\"ClientId\":\"two\"}");
+
+        var exception = Assert.Throws<InvalidOperationException>(() => new ConfigStore(directory.CreateResolver()));
+
+        Assert.Contains("dvě rozdílné kopie", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(Path.GetFullPath(directory.PreferredConfigPath), exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(Path.GetFullPath(directory.FallbackConfigPath), exception.Message, StringComparison.OrdinalIgnoreCase);
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public Task ResolveConfig_UsesIdenticalWritableFallbackWhenPreferredCopyIsReadOnly()
+    {
+        using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(directory.ExecutableDirectory);
+        Directory.CreateDirectory(Path.GetDirectoryName(directory.FallbackConfigPath)!);
+        File.WriteAllText(directory.PreferredConfigPath, "{\"ClientId\":\"same\"}");
+        File.Copy(directory.PreferredConfigPath, directory.FallbackConfigPath);
+        File.SetAttributes(directory.PreferredConfigPath, File.GetAttributes(directory.PreferredConfigPath) | FileAttributes.ReadOnly);
+
+        try
+        {
+            var store = new ConfigStore(directory.CreateResolver());
+
+            Assert.Equal(Path.GetFullPath(directory.FallbackConfigPath), store.ConfigPath);
+            Assert.Equal("same", store.Load().ClientId);
+            return Task.CompletedTask;
+        }
+        finally
+        {
+            File.SetAttributes(directory.PreferredConfigPath, FileAttributes.Normal);
+        }
+    }
+
+    [Fact]
+    public Task ConfigStore_LoadRejectsCorruptJsonAndNeverAllowsOverwriteAfterFailure()
+    {
+        using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(directory.ExecutableDirectory);
+        const string corruptJson = "{ definitely not json";
+        File.WriteAllText(directory.PreferredConfigPath, corruptJson);
+        var store = new ConfigStore(directory.CreateResolver());
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Load());
+
+        Assert.Contains(directory.PreferredConfigPath, exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Throws<InvalidOperationException>(() => store.Save(new AppConfig()));
+        Assert.Equal(corruptJson, File.ReadAllText(directory.PreferredConfigPath));
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public Task ResolveConfig_RejectsReadOnlyFileAndPreservesIt()
+    {
+        using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(directory.ExecutableDirectory);
+        File.WriteAllText(directory.PreferredConfigPath, "{\"ClientId\":\"keep\"}");
+        File.SetAttributes(directory.PreferredConfigPath, File.GetAttributes(directory.PreferredConfigPath) | FileAttributes.ReadOnly);
+
+        try
+        {
+            var exception = Assert.Throws<InvalidOperationException>(() => new ConfigStore(directory.CreateResolver()));
+            Assert.Contains(directory.PreferredConfigPath, exception.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("{\"ClientId\":\"keep\"}", File.ReadAllText(directory.PreferredConfigPath));
+        }
+        finally
+        {
+            File.SetAttributes(directory.PreferredConfigPath, FileAttributes.Normal);
+        }
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public Task ConfigStore_LoadFailureDoesNotReplaceOriginalFileOnSubsequentSaveAttempt()
+    {
+        using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(directory.ExecutableDirectory);
+        const string original = "[]";
+        File.WriteAllText(directory.PreferredConfigPath, original);
+        var store = new ConfigStore(directory.CreateResolver());
+
+        Assert.Throws<InvalidOperationException>(() => store.Load());
+        Assert.Throws<InvalidOperationException>(() => store.Save(new AppConfig { ClientId = "changed" }));
+
+        Assert.Equal(original, File.ReadAllText(directory.PreferredConfigPath));
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public Task ConfigStore_SaveDoesNotOverwriteConfigChangedSinceLoad()
+    {
+        using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(directory.ExecutableDirectory);
+        File.WriteAllText(directory.PreferredConfigPath, "{\"ClientId\":\"before\"}");
+        var store = new ConfigStore(directory.CreateResolver());
+        var config = store.Load();
+        const string externalContents = "{\"ClientId\":\"external\"}";
+        File.WriteAllText(directory.PreferredConfigPath, externalContents);
+
+        var exception = Assert.Throws<InvalidOperationException>(() => store.Save(config));
+
+        Assert.Contains("změnila", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(externalContents, File.ReadAllText(directory.PreferredConfigPath));
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public Task ConfigStore_SaveDoesNotOverwriteFileCreatedAfterMissingConfigWasLoaded()
+    {
+        using var directory = new TestDataDirectory();
+        var store = new ConfigStore(directory.CreateResolver());
+        var config = store.Load();
+        const string externalContents = "{\"ClientId\":\"newer\"}";
+        File.WriteAllText(store.ConfigPath, externalContents);
+
+        Assert.Throws<InvalidOperationException>(() => store.Save(config));
+
+        Assert.Equal(externalContents, File.ReadAllText(store.ConfigPath));
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public Task ConfigStore_SaveUsesAtomicReplacementAfterSuccessfulLoad()
+    {
+        using var directory = new TestDataDirectory();
+        Directory.CreateDirectory(directory.ExecutableDirectory);
+        File.WriteAllText(directory.PreferredConfigPath, "{\"ClientId\":\"before\"}");
+        var store = new ConfigStore(directory.CreateResolver());
+        var config = store.Load();
+        config.ClientId = "after";
+
+        store.Save(config);
+
+        Assert.Equal("after", store.Load().ClientId);
+        Assert.Empty(Directory.GetFiles(directory.ExecutableDirectory, "*.tmp"));
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task ConcurrentReadersAndWriters_CompleteAfterBusyWriterReleasesLock()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        await using var lockConnection = await OpenDatabaseAsync(database.DatabasePath);
+        await ExecuteAsync(lockConnection, "BEGIN IMMEDIATE;");
+        Task saveTask = database.SaveCandlesAsync(7, 42, "TEST", [CreateCandle(SampleTimeUtc)]);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(5200));
+        await ExecuteAsync(lockConnection, "COMMIT;");
+        await saveTask;
+
+        Assert.Single(await database.LoadCandlesAsync(7, 42, "M1", SampleTimeUtc, SampleTimeUtc));
+    }
+
+    [Fact]
+    public void MainForm_ParameterlessConstructorCreatesDesignerSurfaceWithoutRuntimeServices()
+    {
+        Exception? constructionError = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var form = new MainForm();
+                Assert.Equal("MainForm", form.Name);
+                Assert.Equal("Galileo Trading – cTrader API test", form.Text);
+                Assert.Null(typeof(MainForm).GetField("_api", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form));
+                Assert.Null(typeof(MainForm).GetField("_configStore", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form));
+                Assert.Null(typeof(MainForm).GetField("_database", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form));
+            }
+            catch (Exception exception)
+            {
+                constructionError = exception;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(constructionError);
+    }
+
     private static CandleRow CreateCandle(DateTime timeUtc, decimal close = 10.5m) => new()
     {
         TimeUtc = timeUtc,
@@ -335,13 +782,14 @@ public sealed class HistoryDatabaseTests
         await insert.ExecuteNonQueryAsync();
     }
 
-    private static async Task<SqliteConnection> OpenDatabaseAsync(string path)
+    private static async Task<SqliteConnection> OpenDatabaseAsync(string path, bool pooling = true)
     {
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = path,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            DefaultTimeout = 5
+            DefaultTimeout = 5,
+            Pooling = pooling
         }.ToString());
         await connection.OpenAsync();
         return connection;
@@ -361,24 +809,31 @@ public sealed class HistoryDatabaseTests
         await command.ExecuteNonQueryAsync();
     }
 
-    private sealed class TestDataDirectory : IAsyncDisposable
+    private sealed class TestDataDirectory : IAsyncDisposable, IDisposable
     {
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "GalileoTrading.Tests", Guid.NewGuid().ToString("N"));
         public string ExecutableDirectory => Path.Combine(Root, "application");
         public string LocalAppDataDirectory => Path.Combine(Root, "local");
         public string PreferredConfigPath => Path.Combine(ExecutableDirectory, "galileotrading.json");
         public string PreferredDatabasePath => Path.Combine(ExecutableDirectory, "galileotrading.db");
+        public string FallbackConfigPath => Path.Combine(LocalAppDataDirectory, "GalileoTrading", "galileotrading.json");
+        public string FallbackDatabasePath => Path.Combine(LocalAppDataDirectory, "GalileoTrading", "galileotrading.db");
 
         public AppDataPathResolver CreateResolver(Func<string, bool>? directoryWritable = null) =>
             new(ExecutableDirectory, LocalAppDataDirectory, directoryWritable);
 
         public HistoryDatabase CreateDatabase() => new(CreateResolver());
 
-        public ValueTask DisposeAsync()
+        public void Dispose()
         {
             SqliteConnection.ClearAllPools();
             if (Directory.Exists(Root))
                 Directory.Delete(Root, recursive: true);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
             return ValueTask.CompletedTask;
         }
     }

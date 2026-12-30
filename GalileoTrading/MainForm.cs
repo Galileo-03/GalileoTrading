@@ -6,10 +6,11 @@ namespace GalileoTrading;
 
 public partial class MainForm : Form
 {
-    private readonly ConfigStore _configStore;
-    private readonly HistoryDatabase _database;
-    private readonly CTraderApi _api = new();
-    private AppConfig _config;
+    private readonly ConfigStore _configStore = null!;
+    private readonly HistoryDatabase _database = null!;
+    private readonly CTraderApi _api = null!;
+    private AppConfig _config = null!;
+    private bool _runtimeInitialized;
     private AccountSummary? _accountSummary;
     private IReadOnlyList<InstrumentCatalogItem> _catalogItems = [];
     private IReadOnlyList<OpenPosition> _openPositions = [];
@@ -20,12 +21,21 @@ public partial class MainForm : Form
     private bool _applyingGridLayout;
     private bool _mainWindowSettingsReady;
 
-    public MainForm(ConfigStore configStore, HistoryDatabase database)
+    public MainForm()
     {
         InitializeComponent();
+    }
+
+    public MainForm(ConfigStore configStore, HistoryDatabase database) : this()
+    {
         _configStore = configStore ?? throw new ArgumentNullException(nameof(configStore));
         _database = database ?? throw new ArgumentNullException(nameof(database));
+        _api = new CTraderApi();
+        InitializeRuntime();
+    }
 
+    private void InitializeRuntime()
+    {
         _config = _configStore.Load();
         txtClientId.Text = _config.ClientId;
         txtClientSecret.Text = SafeUnprotect(_config.ProtectedClientSecret);
@@ -56,6 +66,7 @@ public partial class MainForm : Form
         SetConnected(false);
         Load += MainForm_Load;
         Shown += MainForm_Shown;
+        _runtimeInitialized = true;
     }
 
     private void Api_ConnectionLost(Exception exception)
@@ -148,6 +159,8 @@ public partial class MainForm : Form
 
     private void MainForm_FormClosing(object? sender, FormClosingEventArgs e)
     {
+        if (!_runtimeInitialized)
+            return;
         try
         {
             SaveMainWindowSettings();
@@ -886,6 +899,12 @@ public partial class MainForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        if (!_runtimeInitialized)
+        {
+            base.OnFormClosed(e);
+            return;
+        }
+
         foreach (var subscription in _positionSpotSubscriptions.Values)
             subscription.Dispose();
         _positionSpotSubscriptions.Clear();
