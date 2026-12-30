@@ -789,9 +789,23 @@ public sealed class HistoryDatabaseTests
         var database = new HistoryDatabase(resolver);
         await database.InitializeAsync();
         var configStore = new ConfigStore(resolver);
+        var storedConfig = configStore.Load();
+        storedConfig.Instruments.Add(new InstrumentConfig { Id = 42, Code = "TEST", Name = "Test instrument", Favorite = true });
+        configStore.Save(storedConfig);
 
         Exception? constructionError = null;
         string? spreadToolTip = null;
+        string[] favoriteActionNames = [];
+        string[] favoriteActionTexts = [];
+        string[] instrumentColumnNames = [];
+        int favoriteColumnCount = 0;
+        int favoriteRowCount = 0;
+        int instrumentRowCount = 0;
+        string? favoriteDisplayedCode = null;
+        string? instrumentDisplayedCode = null;
+        string? favoriteDisplayedId = null;
+        string? instrumentDisplayedId = null;
+        bool autoGenerateColumnsDisabled = false;
         var thread = new Thread(() =>
         {
             try
@@ -800,9 +814,39 @@ public sealed class HistoryDatabaseTests
                 var grid = (DataGridView)typeof(MainForm)
                     .GetField("gridFavorites", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .GetValue(form)!;
+                var instrumentsGrid = (DataGridView)typeof(MainForm)
+                    .GetField("gridInstruments", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .GetValue(form)!;
+                typeof(MainForm)
+                    .GetField("_catalogItems", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .SetValue(form, new List<InstrumentCatalogItem>
+                    {
+                        new() { Id = 42, Code = "TEST", Name = "Test instrument", MinVolume = 100, MaxVolume = 1000, StepVolume = 100, LotSize = 100 }
+                    });
+                typeof(MainForm)
+                    .GetMethod("ApplyInstrumentFilter", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(form, null);
                 spreadToolTip = grid.Columns
                     .Cast<DataGridViewColumn>()
                     .FirstOrDefault(column => column.DataPropertyName == nameof(InstrumentConfig.SpreadPips))?.ToolTipText;
+                favoriteColumnCount = grid.Columns.Count;
+                favoriteRowCount = grid.Rows.Count;
+                instrumentRowCount = instrumentsGrid.Rows.Count;
+                favoriteDisplayedCode = Convert.ToString(grid.Rows[0].Cells["FavoriteCode"].Value);
+                instrumentDisplayedCode = Convert.ToString(instrumentsGrid.Rows[0].Cells["InstrumentCode"].Value);
+                favoriteDisplayedId = Convert.ToString(grid.Rows[0].Cells["FavoriteId"].Value);
+                instrumentDisplayedId = Convert.ToString(instrumentsGrid.Rows[0].Cells["InstrumentId"].Value);
+                var actionColumns = grid.Columns
+                    .Cast<DataGridViewColumn>()
+                    .OfType<DataGridViewButtonColumn>()
+                    .ToArray();
+                favoriteActionNames = actionColumns.Select(column => column.Name).ToArray();
+                favoriteActionTexts = actionColumns.Select(column => column.Text).ToArray();
+                instrumentColumnNames = instrumentsGrid.Columns
+                    .Cast<DataGridViewColumn>()
+                    .Select(column => column.Name)
+                    .ToArray();
+                autoGenerateColumnsDisabled = !grid.AutoGenerateColumns && !instrumentsGrid.AutoGenerateColumns;
             }
             catch (Exception exception)
             {
@@ -817,6 +861,22 @@ public sealed class HistoryDatabaseTests
         Assert.Equal(
             "cTrader nevrací pevný spread v metadatech instrumentu. Zadej ručně typický spread v pipech; historický spread se nemění v čase.",
             spreadToolTip);
+        Assert.Equal(16, favoriteColumnCount);
+        Assert.Equal(1, favoriteRowCount);
+        Assert.Equal(1, instrumentRowCount);
+        Assert.Equal("TEST", favoriteDisplayedCode);
+        Assert.Equal("TEST", instrumentDisplayedCode);
+        Assert.Equal("42", favoriteDisplayedId);
+        Assert.Equal("42", instrumentDisplayedId);
+        Assert.Equal(
+            ["BacktestAction", "DemoTradeAction", "MonitorAction", "StrategyAction", "RemoveFavorite"],
+            favoriteActionNames);
+        Assert.Equal(["Simulace", "Demo obchod", "Sledovat obchody", "Parametry strategie", "Odebrat z oblíbených"],
+            favoriteActionTexts);
+        Assert.Equal(
+            ["InstrumentId", "InstrumentCode", "InstrumentName", "InstrumentDigits", "InstrumentMinLots", "InstrumentMaxLots", "InstrumentStepLots", "InstrumentLotSizeUnits", "FavoriteAction"],
+            instrumentColumnNames);
+        Assert.True(autoGenerateColumnsDisabled);
     }
 
     private static CandleRow CreateCandle(DateTime timeUtc, decimal close = 10.5m) => new()

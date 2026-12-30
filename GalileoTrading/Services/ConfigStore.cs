@@ -78,7 +78,21 @@ public sealed class ConfigStore
             }
 
             PreserveExistingFileSecurity(temporaryPath);
-            File.Move(temporaryPath, _path, overwrite: true);
+            if (File.Exists(_path))
+            {
+                try
+                {
+                    File.Replace(temporaryPath, _path, destinationBackupFileName: null);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    WriteExistingFileInPlace(contents);
+                }
+            }
+            else
+            {
+                File.Move(temporaryPath, _path);
+            }
             _loadedContents = Encoding.UTF8.GetString(contents);
         }
         finally
@@ -93,6 +107,44 @@ public sealed class ConfigStore
                 {
                 }
             }
+        }
+    }
+
+    private void WriteExistingFileInPlace(byte[] contents)
+    {
+        byte[] originalContents = File.ReadAllBytes(_path);
+        if (!string.Equals(Encoding.UTF8.GetString(originalContents), _loadedContents, StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                $"Konfigurace '{_path}' se před náhradním zápisem změnila. Novější data nebyla přepsána.");
+
+        using var stream = new FileStream(_path, FileMode.Open, FileAccess.Write, FileShare.None,
+            4096, FileOptions.WriteThrough);
+        try
+        {
+            stream.SetLength(0);
+            stream.Position = 0;
+            stream.Write(contents);
+            stream.Flush(flushToDisk: true);
+        }
+        catch (Exception writeException)
+        {
+            try
+            {
+                stream.SetLength(0);
+                stream.Position = 0;
+                stream.Write(originalContents);
+                stream.Flush(flushToDisk: true);
+            }
+            catch (Exception restoreException)
+            {
+                throw new AggregateException(
+                    $"Uložení konfigurace '{_path}' selhalo a obnovení původního obsahu také nebylo možné.",
+                    writeException, restoreException);
+            }
+
+            throw new IOException(
+                $"Atomické nahrazení konfigurace '{_path}' není povoleno. Zápis selhal a původní obsah byl obnoven.",
+                writeException);
         }
     }
 

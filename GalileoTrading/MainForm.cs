@@ -20,6 +20,7 @@ public partial class MainForm : Form
     private bool _gridLayoutInitialized;
     private bool _applyingGridLayout;
     private bool _mainWindowSettingsReady;
+    private bool _gridLayoutSaveWarningShown;
 
     public MainForm()
     {
@@ -824,7 +825,7 @@ public partial class MainForm : Form
     private void Grid_ColumnLayoutChanged(object? sender, DataGridViewColumnEventArgs e)
     {
         if (_gridLayoutInitialized && !_applyingGridLayout)
-            SaveConfig();
+            SaveGridLayoutSafely();
     }
 
     private void Grid_ColumnHeadersHeightChanged(object? sender, EventArgs e)
@@ -832,7 +833,24 @@ public partial class MainForm : Form
         if (_gridLayoutInitialized && !_applyingGridLayout && sender is DataGridView grid)
         {
             SaveGridHeaderHeight(grid, grid.Name);
+            SaveGridLayoutSafely();
+        }
+    }
+
+    private void SaveGridLayoutSafely()
+    {
+        try
+        {
             SaveConfig();
+            _gridLayoutSaveWarningShown = false;
+        }
+        catch (Exception exception)
+        {
+            if (_gridLayoutSaveWarningShown)
+                return;
+
+            _gridLayoutSaveWarningShown = true;
+            ShowError("Uložení rozložení tabulky se nezdařilo", exception);
         }
     }
 
