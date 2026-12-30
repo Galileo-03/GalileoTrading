@@ -107,39 +107,28 @@ Tuto funkcionalitu je stále třeba ověřit proti živému demo účtu.
 
 ## 4. Umístění konfigurace a single-file EXE
 
-Konfigurace má fungovat i po publikování jako single-file EXE. V minulém
-projektu se ukázalo, že `AppContext.BaseDirectory` může u single-file
-aplikace ukazovat na dočasnou rozbalovací složku. Proto preferuj cestu
-odvozenou od skutečně spuštěného EXE:
+`AppDataPathResolver` používá cestu odvozenou od `Environment.ProcessPath`,
+tedy od skutečně spuštěného EXE, nikoli dočasnou extrakční složku
+`AppContext.BaseDirectory` u single-file aplikace. Konfigurace
+`galileotrading.json` a SQLite `galileotrading.db` používají jednu společnou
+strategii: vedle EXE, pokud je adresář zapisovatelný, jinak
+`%LOCALAPPDATA%\GalileoTrading`.
 
-``` csharp
-private static readonly string ExeDirectory =
-    Path.GetDirectoryName(Environment.ProcessPath)
-    ?? AppContext.BaseDirectory;
-
-internal static readonly string FilePath =
-    Path.Combine(ExeDirectory, "settings.json");
-```
-
-Před změnou ověř skutečný název a umístění konfiguračního souboru v
-aktuálním projektu. V minulosti se objevily názvy `tradingmanager.json`,
-`galileotrading.json` a `settings.json`; bez kontroly žádný
-nepřejmenovávej.
-
-Pokud adresář EXE není zapisovatelný, lze použít
-`%LOCALAPPDATA%\\GalileoTrading`, ale aplikace musí: - uživateli jasně
-oznámit skutečné umístění konfigurace; - při každém startu načítat
-konfiguraci ze stejného místa; - nepřepínat mezi umístěními bez jasného
-pravidla; - zachovat kompatibilitu při aktualizaci aplikace.
-
-Ověř také skutečnou cestu k SQLite databázi. V jednom testu se jmenovala
-`galileotrading.db`, ale nepředpokládej, že je to stále aktuální
-umístění.
+Pokud se použije fallback, existující konfigurace se bezpečně zkopíruje a
+původní soubor zůstane zachován. Existující SQLite databáze se kopíruje
+SQLite backup API; před použitím se ověřuje integrita a dostupnost kopie a
+původní databáze se nemaže. Při chybě kopírování nebo ověření aplikace
+fallback databázi nepoužije.
 
 ## 5. Historická tržní data a SQLite
 
 Historická data se ukládají do SQLite pro grafy, indikátory, analýzu a
-backtesting.
+backtesting. `HistoryDatabase.InitializeAsync` vytvoří nebo upgraduje schéma
+před spuštěním hlavního okna. Verze schématu je v `PRAGMA user_version`;
+současná struktura je verze 1 a migrace existující databáze probíhá
+transakčně po vytvoření ověřené zálohy. Databáze používá WAL a omezený retry
+pouze pro SQLITE_BUSY/SQLITE_LOCKED. Úložiště přijímá definované identifikátory
+timeframe, ale agregace vyšších timeframe zde implementována není.
 
 Požadované časové rámce:
 
@@ -147,7 +136,9 @@ Požadované časové rámce:
   ---------- ----------
   M1         1 minuta
   M5         5 minut
+  M15        15 minut
   M30        30 minut
+  H1         1 hodina
   H2         2 hodiny
   H12        12 hodin
   D2         2 dny

@@ -1,8 +1,10 @@
 Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 17
-VisualStudioVersion = 17.0.31903.59
+# Visual Studio Version 18
+VisualStudioVersion = 18.13.12514.329 stable
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GalileoTrading", "GalileoTrading\GalileoTrading.csproj", "{8A03C0E7-1DB3-4C6C-A67B-A83C2C5D00F2}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GalileoTrading.Tests", "GalileoTrading.Tests\GalileoTrading.Tests.csproj", "{7EE3974A-37BC-1682-CA2F-F340F1025938}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -14,5 +16,12 @@ Global
 		{8A03C0E7-1DB3-4C6C-A67B-A83C2C5D00F2}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{8A03C0E7-1DB3-4C6C-A67B-A83C2C5D00F2}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{8A03C0E7-1DB3-4C6C-A67B-A83C2C5D00F2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7EE3974A-37BC-1682-CA2F-F340F1025938}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7EE3974A-37BC-1682-CA2F-F340F1025938}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7EE3974A-37BC-1682-CA2F-F340F1025938}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7EE3974A-37BC-1682-CA2F-F340F1025938}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
 	EndGlobalSection
 EndGlobal

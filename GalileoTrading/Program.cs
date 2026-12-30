@@ -1,3 +1,5 @@
+using GalileoTrading.Services;
+
 namespace GalileoTrading;
 
 internal static class Program
@@ -6,6 +8,25 @@ internal static class Program
     private static void Main()
     {
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        ConfigStore configStore;
+        HistoryDatabase historyDatabase;
+        try
+        {
+            var pathResolver = new AppDataPathResolver();
+            configStore = new ConfigStore(pathResolver);
+            historyDatabase = new HistoryDatabase(pathResolver);
+            Task.Run(() => historyDatabase.InitializeAsync()).GetAwaiter().GetResult();
+        }
+        catch (Exception exception)
+        {
+            MessageBox.Show(
+                $"Galileo Trading nemůže bezpečně inicializovat úložiště aplikace.{Environment.NewLine}{exception.Message}",
+                "Inicializace aplikace se nezdařila",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
+        }
+
+        Application.Run(new MainForm(configStore, historyDatabase));
     }
 }

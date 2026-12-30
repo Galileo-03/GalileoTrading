@@ -7,34 +7,13 @@ namespace GalileoTrading.Services;
 
 public sealed class ConfigStore
 {
-    private readonly string _path = GetConfigPath();
+    private readonly string _path;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    private static string GetConfigPath()
+    public ConfigStore(AppDataPathResolver? pathResolver = null)
     {
-        // Prefer a file next to the EXE (also works with PublishSingleFile).
-        // If the EXE is installed in a protected folder, use the user's local app-data folder.
-        string besideExe = Path.Combine(AppContext.BaseDirectory, "galileotrading.json");
-        try
-        {
-            string? directory = Path.GetDirectoryName(besideExe);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-                string probe = Path.Combine(directory, ".gt_write_test");
-                using (File.Create(probe)) { }
-                File.Delete(probe);
-                return besideExe;
-            }
-        }
-        catch (UnauthorizedAccessException) { }
-        catch (IOException) { }
-
-        string fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GalileoTrading");
-        Directory.CreateDirectory(fallback);
-        return Path.Combine(fallback, "galileotrading.json");
+        _path = (pathResolver ?? new AppDataPathResolver()).ResolvePaths().ConfigFilePath;
     }
-
 
     public AppConfig Load()
     {
