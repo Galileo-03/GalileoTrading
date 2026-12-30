@@ -144,23 +144,6 @@ public sealed class HistoryDatabase
             return result;
         });
     }
-            var result = new List<CandleRow>();
-            await using var reader = await command.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-            {
-                result.Add(new CandleRow
-                {
-                    TimeUtc = DateTime.Parse(reader.GetString(0), null, System.Globalization.DateTimeStyles.RoundtripKind),
-                    Open = (decimal)reader.GetDouble(1),
-                    High = (decimal)reader.GetDouble(2),
-                    Low = (decimal)reader.GetDouble(3),
-                    Close = (decimal)reader.GetDouble(4),
-                    TickVolume = reader.GetInt64(5)
-                });
-            }
-            return result;
-        });
-    }
 
     public async Task SaveCandlesAsync(
         long accountId,

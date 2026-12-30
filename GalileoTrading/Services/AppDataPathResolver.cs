@@ -49,8 +49,9 @@ public sealed class AppDataPathResolver
             string databasePath = ResolveFilePath(preferredDatabase, fallbackDatabase, baseDirectory,
                 "databáze", AreDatabaseFilesEqual);
             _resolvedPaths = new AppDataPaths(configPath, databasePath);
-                return _resolvedPaths;
-            }
+            return _resolvedPaths;
+        }
+    }
 
     private string ResolveFilePath(
         string preferredPath,

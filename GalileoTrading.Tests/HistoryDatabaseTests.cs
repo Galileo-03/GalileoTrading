@@ -170,7 +170,6 @@ public sealed class HistoryDatabaseTests
         string preferredDirectory = Path.GetFullPath(directory.ExecutableDirectory);
         var resolver = directory.CreateResolver(path =>
             !string.Equals(Path.GetFullPath(path), preferredDirectory, StringComparison.OrdinalIgnoreCase));
-        var database = new HistoryDatabase(resolver);
 
         var exception = Assert.Throws<InvalidOperationException>(() => new HistoryDatabase(resolver));
 
