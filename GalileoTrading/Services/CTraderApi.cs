@@ -27,7 +27,7 @@ public sealed class CTraderApi : IDisposable
     private long _accountId;
     private decimal _accountLeverage;
     private readonly Dictionary<long, ProtoOASymbol> _symbolDetailsById = new();
-    private readonly Dictionary<long, decimal> _effectiveLeverageBySymbol = new();
+    private readonly Dictionary<long, InstrumentLeverageProfile> _leverageProfileBySymbol = new();
     private readonly Dictionary<long, ProtoOAAsset> _assetsById = new();
     private readonly Dictionary<long, (long BaseAssetId, long QuoteAssetId)> _symbolAssetIdsById = new();
     private string _accountCurrency = "";
@@ -41,6 +41,7 @@ public sealed class CTraderApi : IDisposable
     public string AccountDescription { get; private set; } = "";
     public IReadOnlyList<InstrumentCatalogItem> Symbols { get; private set; } = [];
     public string AccountCurrency => _accountCurrency;
+    public string AccountBrokerName { get; private set; } = "";
     public bool IsConnected => _client is { IsDisposed: false } && _accountId != 0 && _connectionError is null;
     public event Action<Exception>? ConnectionLost;
     public event Action? ConnectionRestored;
@@ -81,8 +82,9 @@ public sealed class CTraderApi : IDisposable
         HasTradingScope = false;
         HasAccountTradingRights = false;
         AccountDescription = "";
+        AccountBrokerName = "";
         _symbolDetailsById.Clear();
-        _effectiveLeverageBySymbol.Clear();
+        _leverageProfileBySymbol.Clear();
         _assetsById.Clear();
         _symbolAssetIdsById.Clear();
         _accountCurrency = "";
@@ -189,7 +191,10 @@ public sealed class CTraderApi : IDisposable
                     MaxVolume = metadata?.HasMaxVolume == true ? metadata.MaxVolume : 0,
                     StepVolume = metadata?.StepVolume ?? 0,
                     LotSize = metadata?.HasLotSize == true
-                        ? TradeEconomicsCalculator.GetApiUnitsPerLot(metadata.LotSize) : 0
+                        ? TradeEconomicsCalculator.GetApiUnitsPerLot(metadata.LotSize) : 0,
+                    FinancialMetadata = metadata is null
+                        ? null
+                        : CTraderFinancialMetadataMapper.MapSymbol(metadata)
                 };
             })
             .OrderBy(symbol => symbol.Code, StringComparer.OrdinalIgnoreCase)
@@ -230,7 +235,7 @@ public sealed class CTraderApi : IDisposable
         ConnectionLost?.Invoke(exception);
     }
 
-    public async Task<decimal> GetEffectiveLeverageAsync(long symbolId)
+    public async Task<InstrumentLeverageProfile> GetInstrumentLeverageProfileAsync(long symbolId)
     {
         await EnsureConnectedAsync();
         var client = _client!;
@@ -238,12 +243,13 @@ public sealed class CTraderApi : IDisposable
             throw new InvalidOperationException("cTrader neposkytl platnou páku účtu.");
         if (!_symbolDetailsById.TryGetValue(symbolId, out var symbol))
             throw new InvalidOperationException($"cTrader neposkytl metadata instrumentu ID {symbolId}.");
-        if (_effectiveLeverageBySymbol.TryGetValue(symbolId, out var cachedLeverage))
-            return cachedLeverage;
+        if (_leverageProfileBySymbol.TryGetValue(symbolId, out var cachedProfile))
+            return cachedProfile;
         if (!symbol.HasLeverageId || symbol.LeverageId <= 0)
         {
-            _effectiveLeverageBySymbol[symbolId] = _accountLeverage;
-            return _accountLeverage;
+            var accountProfile = new InstrumentLeverageProfile(null, _accountLeverage, _accountLeverage, []);
+            _leverageProfileBySymbol[symbolId] = accountProfile;
+            return accountProfile;
         }
 
         var leverageTask = client.OfType<ProtoOAGetDynamicLeverageByIDRes>()
@@ -254,15 +260,21 @@ public sealed class CTraderApi : IDisposable
             LeverageId = symbol.LeverageId
         }, ProtoOAPayloadType.ProtoOaGetDynamicLeverageReq);
         var response = await leverageTask.WaitAsync(TimeSpan.FromSeconds(20));
-        var tiers = response.Leverage.Tiers.Where(tier => tier.Leverage > 0).ToArray();
-        if (tiers.Length == 0)
+        var tiers = CTraderFinancialMetadataMapper.MapLeverageTiers(response.Leverage.Tiers);
+        var positiveTierLeverages = tiers.Where(tier => tier.RawLeverageCents > 0).ToArray();
+        if (positiveTierLeverages.Length == 0)
             throw new InvalidOperationException($"cTrader vrátil neplatný dynamický leverage profil pro {symbolId}.");
 
-        decimal mostConservativeTier = tiers.Min(tier => (decimal)tier.Leverage / 100m);
+        decimal mostConservativeTier = positiveTierLeverages.Min(tier => tier.Leverage);
         decimal effectiveLeverage = Math.Min(_accountLeverage, mostConservativeTier);
-        _effectiveLeverageBySymbol[symbolId] = effectiveLeverage;
-        return effectiveLeverage;
+        var profile = new InstrumentLeverageProfile(
+            symbol.LeverageId, _accountLeverage, effectiveLeverage, Array.AsReadOnly(tiers.ToArray()));
+        _leverageProfileBySymbol[symbolId] = profile;
+        return profile;
     }
+
+    public async Task<decimal> GetEffectiveLeverageAsync(long symbolId) =>
+        (await GetInstrumentLeverageProfileAsync(symbolId)).EffectiveConservativeLeverage;
 
     public async Task<AccountSummary> LoadAccountSummaryAsync(Action<string> log)
     {
@@ -288,6 +300,7 @@ public sealed class CTraderApi : IDisposable
         var assetsResponse = await assetsTask.WaitAsync(TimeSpan.FromSeconds(20));
 
         var trader = traderResponse.Trader;
+        AccountBrokerName = trader.BrokerName ?? "";
         HasAccountTradingRights = trader.HasAccessRights && trader.AccessRights == ProtoOAAccessRights.FullAccess;
         log($"Práva demo účtu: {(trader.HasAccessRights ? trader.AccessRights.ToString() : "neznámá")}; nové pozice {(HasAccountTradingRights ? "povoleny" : "zakázány")}.");
         _accountLeverage = trader.LeverageInCents / 100m;
@@ -330,7 +343,7 @@ public sealed class CTraderApi : IDisposable
             AccountId = _accountId,
             TraderLogin = trader.TraderLogin,
             Environment = "DEMO",
-            BrokerName = trader.BrokerName,
+            BrokerName = trader.BrokerName ?? "",
             DepositCurrency = depositCurrency,
             AccountType = trader.AccountType.ToString(),
             Balance = balance,
@@ -392,11 +405,11 @@ public sealed class CTraderApi : IDisposable
         request.Volume.AddRange(volumes.Distinct());
         await client.SendMessage(request, ProtoOAPayloadType.ProtoOaExpectedMarginReq);
         var response = await responseTask.WaitAsync(TimeSpan.FromSeconds(20));
-        decimal scale = Scale(response.MoneyDigits);
-        return response.Margin.Select(margin => new ExpectedMargin(
-            margin.Volume,
-            margin.BuyMargin * scale,
-            margin.SellMargin * scale)).ToArray();
+        if (!response.HasMoneyDigits)
+            throw new InvalidOperationException("cTrader nevrátil MoneyDigits pro odhad marže; její jednotky nelze bezpečně převést.");
+        return response.Margin.Select(margin =>
+            ExpectedMargin.FromProtocol(margin.Volume, margin.BuyMargin, margin.SellMargin, response.MoneyDigits))
+            .ToArray();
     }
 
     private async Task<ProtoOAReconcileRes> LoadReconcileAsync()

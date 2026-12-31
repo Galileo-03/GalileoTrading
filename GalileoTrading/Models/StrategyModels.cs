@@ -9,11 +9,15 @@ public sealed record HistoricalCurrencyConversion(decimal Rate, HistoricalFxRate
 
 public sealed class HistoricalCurrencyRateSeries
 {
-    public HistoricalCurrencyRateSeries(string baseCurrency, string quoteCurrency, IEnumerable<HistoricalFxRate> rates)
+    public HistoricalCurrencyRateSeries(string baseCurrency, string quoteCurrency, IEnumerable<HistoricalFxRate> rates,
+        long? sourceSymbolId = null, string? sourceSymbolCode = null, bool sourceIsInverse = false)
     {
         ArgumentNullException.ThrowIfNull(rates);
         BaseCurrency = NormalizeCurrency(baseCurrency, nameof(baseCurrency));
         QuoteCurrency = NormalizeCurrency(quoteCurrency, nameof(quoteCurrency));
+        SourceSymbolId = sourceSymbolId;
+        SourceSymbolCode = sourceSymbolCode;
+        SourceIsInverse = sourceIsInverse;
         if (BaseCurrency == QuoteCurrency)
             throw new ArgumentException("Základní a kotovací měna měnové řady se musí lišit.", nameof(quoteCurrency));
 
@@ -39,6 +43,9 @@ public sealed class HistoricalCurrencyRateSeries
 
     public string BaseCurrency { get; }
     public string QuoteCurrency { get; }
+    public long? SourceSymbolId { get; }
+    public string? SourceSymbolCode { get; }
+    public bool SourceIsInverse { get; }
     public IReadOnlyList<HistoricalFxRate> Rates { get; }
 
     private static string NormalizeCurrency(string currency, string parameterName)
@@ -79,6 +86,14 @@ public sealed class ReversalStrategyParameters
     public long MaxVolume { get; set; }
     public long StepVolume { get; set; }
     public decimal ContractSizePerLot { get; set; }
+    public decimal? ExpectedBuyMarginEur { get; set; }
+    public decimal? ExpectedSellMarginEur { get; set; }
+    public long? ExpectedMarginVolume { get; set; }
+    public long? ExpectedMarginRawBuy { get; set; }
+    public long? ExpectedMarginRawSell { get; set; }
+    public uint? ExpectedMarginMoneyDigits { get; set; }
+    public string MeasurementUnits { get; set; } = "";
+    public long? RawLotSizeProtocol { get; set; }
     public string InstrumentCode { get; set; } = "";
     public string QuoteCurrency { get; set; } = "";
     public string AccountCurrency { get; set; } = "";
@@ -86,6 +101,8 @@ public sealed class ReversalStrategyParameters
     public HistoricalCurrencyRateSeries? HistoricalCurrencyRates { get; set; }
     public TimeSpan HistoricalCurrencyRateMaximumAge { get; set; } = TimeSpan.FromDays(7);
     public bool InstrumentMetadataFromCTrader { get; set; }
+    public string CommissionStatus { get; set; } = "Komise nejsou započítány.";
+    public string PnlConversionFeeStatus { get; set; } = "P/L conversion fee není započítán.";
     public bool SwapFree { get; set; }
     public bool IncludePreviousTradePeriod { get; set; } = true;
     public decimal StopLossEur { get; set; } = 5m;
@@ -108,14 +125,28 @@ public sealed class BacktestTrade
     public DateTime? EntryFxSourceTimeUtc { get; set; }
     public DateTime? EntryFxAvailableAtUtc { get; set; }
     public decimal? EntryFxSourceClose { get; set; }
+    public long? EntryFxSourceSymbolId { get; set; }
+    public string? EntryFxSourceSymbolCode { get; set; }
+    public bool EntryFxSourceIsInverse { get; set; }
     public DateTime? ExitFxSourceTimeUtc { get; set; }
     public DateTime? ExitFxAvailableAtUtc { get; set; }
     public decimal? ExitFxSourceClose { get; set; }
+    public long? ExitFxSourceSymbolId { get; set; }
+    public string? ExitFxSourceSymbolCode { get; set; }
+    public bool ExitFxSourceIsInverse { get; set; }
     public bool FxRateUsedFromCompletedPriorCandle { get; set; }
     public long Volume { get; set; }
     public decimal Lots { get; set; }
     public long LotSize { get; set; }
     public decimal ContractSizePerLot { get; set; }
+    public decimal? ExpectedBuyMarginEur { get; set; }
+    public decimal? ExpectedSellMarginEur { get; set; }
+    public long? ExpectedMarginVolume { get; set; }
+    public long? ExpectedMarginRawBuy { get; set; }
+    public long? ExpectedMarginRawSell { get; set; }
+    public uint? ExpectedMarginMoneyDigits { get; set; }
+    public string MeasurementUnits { get; set; } = "";
+    public long? RawLotSizeProtocol { get; set; }
     public decimal EntryPrice { get; set; }
     public decimal ExitPrice { get; set; }
     public decimal EntryMarketPrice { get; set; }
@@ -231,6 +262,8 @@ public sealed class BacktestResult
     public string SwapStatus { get; set; } = "Neověřeno";
     public bool CommissionsIncluded { get; set; }
     public string CommissionStatus { get; set; } = "Komise nejsou dostupná data; výsledky nejsou počítány s komisemi.";
+    public bool PnlConversionFeeIncluded { get; set; }
+    public string PnlConversionFeeStatus { get; set; } = "P/L conversion fee není započítán.";
     public bool HistoricalFxUsed { get; set; }
     public string FxStatus { get; set; } = "Nejsou použity historické měnové kurzy.";
     public string ExposureValidationStatus { get; set; } = "Expozice není ověřena.";
@@ -239,4 +272,5 @@ public sealed class BacktestResult
     public BacktestTrade? LargestLosingTrade { get; set; }
     public string AmbiguousM1Rule { get; set; } = "Při nejednoznačném TP/SL je vybrán horší výsledek.";
     public IReadOnlyList<BacktestTrade> Trades { get; set; } = [];
+    public BacktestFinancialSnapshot? FinancialSnapshot { get; set; }
 }

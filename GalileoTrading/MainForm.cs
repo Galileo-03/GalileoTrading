@@ -258,6 +258,7 @@ public partial class MainForm : Form
             saved.MaxVolume = instrument.MaxVolume;
             saved.StepVolume = instrument.StepVolume;
             saved.LotSize = instrument.LotSize;
+            saved.FinancialMetadata = instrument.FinancialMetadata;
             if (!string.IsNullOrWhiteSpace(instrument.Name) && !string.Equals(instrument.Name, instrument.Code, StringComparison.OrdinalIgnoreCase))
                 saved.Name = instrument.Name;
             else if (!string.IsNullOrWhiteSpace(instrument.Description) && !string.Equals(instrument.Description, instrument.Code, StringComparison.OrdinalIgnoreCase))
@@ -336,6 +337,7 @@ public partial class MainForm : Form
                 MaxVolume = item.MaxVolume,
                 StepVolume = item.StepVolume,
                 LotSize = item.LotSize,
+                FinancialMetadata = item.FinancialMetadata,
                 SwapLong = item.SwapLong,
                 SwapShort = item.SwapShort,
                 SwapCalculationType = item.SwapCalculationType,
@@ -364,6 +366,7 @@ public partial class MainForm : Form
             existing.MaxVolume = item.MaxVolume;
             existing.StepVolume = item.StepVolume;
             existing.LotSize = item.LotSize;
+            existing.FinancialMetadata = item.FinancialMetadata;
             if (!string.IsNullOrWhiteSpace(item.Name) && !string.Equals(item.Name, item.Code, StringComparison.OrdinalIgnoreCase))
                 existing.Name = item.Name;
             else if (!string.IsNullOrWhiteSpace(item.Description) && !string.Equals(item.Description, item.Code, StringComparison.OrdinalIgnoreCase))

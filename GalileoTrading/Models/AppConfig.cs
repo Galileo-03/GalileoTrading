@@ -30,6 +30,47 @@ public sealed class CandleRow
     public long TickVolume { get; set; }
 }
 
+public sealed record InstrumentFinancialMetadata
+{
+    public string? MeasurementUnits { get; init; }
+    public string MeasurementUnitsSource { get; init; } = "Not returned by the generated cTrader SDK model.";
+    public long? RawLotSizeProtocol { get; init; }
+    public decimal? ContractSizePerLotDerived { get; init; }
+    public long? RawMinVolumeProtocol { get; init; }
+    public long? RawMaxVolumeProtocol { get; init; }
+    public long? RawStepVolumeProtocol { get; init; }
+    public int? Digits { get; init; }
+    public int? PipPosition { get; init; }
+    public decimal? MinimumPriceStep { get; init; }
+    public string MinimumPriceStepAvailability { get; init; } = "ProtoOASymbol does not expose a minimum price step; Digits is display precision only.";
+    public decimal? SwapLong { get; init; }
+    public decimal? SwapShort { get; init; }
+    public int? SwapCalculationTypeValue { get; init; }
+    public string? SwapCalculationType { get; init; }
+    public int? SwapRollover3Days { get; init; }
+    public int? SwapPeriodHours { get; init; }
+    public int? SwapTimeMinutesUtc { get; init; }
+    public int? SkipSwapPeriods { get; init; }
+    public bool? ChargeSwapAtWeekends { get; init; }
+    public long? RolloverCommissionRaw { get; init; }
+    public int? SkipRolloverDays { get; init; }
+    public int? RolloverCommission3Days { get; init; }
+    public int? CommissionTypeValue { get; init; }
+    public string? CommissionType { get; init; }
+    public long? PreciseTradingCommissionRateRaw { get; init; }
+    public decimal? TradingCommissionRate { get; init; }
+    public string? TradingCommissionRateUnit { get; init; }
+    public int? MinCommissionTypeValue { get; init; }
+    public string? MinCommissionType { get; init; }
+    public string? MinCommissionAsset { get; init; }
+    public long? PreciseMinCommissionRaw { get; init; }
+    public decimal? PreciseMinCommissionAmount { get; init; }
+    public int? PnlConversionFeeRateRaw { get; init; }
+    public decimal? PnlConversionFeePercent { get; init; }
+    public decimal? PnlConversionFeeFraction { get; init; }
+    public long? LeverageId { get; init; }
+}
+
 public sealed class InstrumentConfig
 {
     public long Id { get; set; }
@@ -47,6 +88,7 @@ public sealed class InstrumentConfig
     public long MaxVolume { get; set; }
     public long StepVolume { get; set; }
     public long LotSize { get; set; }
+    public InstrumentFinancialMetadata? FinancialMetadata { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public decimal? MinLots => HasValidVolumeMetadata ? MinVolume / (decimal)LotSize : null;
     [System.Text.Json.Serialization.JsonIgnore]
@@ -101,6 +143,7 @@ public sealed class InstrumentCatalogItem
     public long MaxVolume { get; set; }
     public long StepVolume { get; set; }
     public long LotSize { get; set; }
+    public InstrumentFinancialMetadata? FinancialMetadata { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public decimal? MinLots => HasValidVolumeMetadata ? MinVolume / (decimal)LotSize : null;
     [System.Text.Json.Serialization.JsonIgnore]

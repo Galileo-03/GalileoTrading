@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text;
+using System.Text.Json;
 using GalileoTrading.Models;
 using GalileoTrading.Services;
 
@@ -35,6 +36,7 @@ public partial class BacktestForm : Form
     private bool _initializingStrategyControls;
     private int _lastSelectedStrategyIndex = -1;
     private IReadOnlyList<LotMarginOption> _lotMarginOptions = [];
+    private BacktestFinancialSnapshot? _financialSnapshot;
     private CancellationTokenSource? _simulationCancellation;
 
     public BacktestForm(HistoryDatabase database, CTraderApi api, long accountId, InstrumentConfig instrument,
@@ -176,12 +178,19 @@ public partial class BacktestForm : Form
             var selectedSizing = await SelectLotMarginAsync(requestedMarginEur, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             UpdateLotSizingHeader(requestedMarginEur, nudMarginPercent.Value, selectedSizing);
-            decimal effectiveLeverage = await _api.GetEffectiveLeverageAsync(_instrument.Id);
+            InstrumentLeverageProfile leverageProfile = await _api.GetInstrumentLeverageProfileAsync(_instrument.Id);
+            decimal effectiveLeverage = leverageProfile.EffectiveConservativeLeverage;
             cancellationToken.ThrowIfCancellationRequested();
             var parameters = new ReversalStrategyParameters
             {
                 StrategyType = cboStrategyType.SelectedIndex == 1 ? "ReversalEntry" : "TrendContinuation",
                 MarginPerTradeEur = selectedSizing.MarginEur,
+                ExpectedBuyMarginEur = selectedSizing.BuyMarginEur,
+                ExpectedSellMarginEur = selectedSizing.SellMarginEur,
+                ExpectedMarginVolume = selectedSizing.Volume,
+                ExpectedMarginRawBuy = selectedSizing.RawBuyMargin,
+                ExpectedMarginRawSell = selectedSizing.RawSellMargin,
+                ExpectedMarginMoneyDigits = selectedSizing.MoneyDigits,
                 EntryMoveEur = nudEntryMove.Value,
                 ReversalMoveEur = nudReversalMove.Value,
                 LookbackMinutes = (int)nudLookbackMinutes.Value,
@@ -209,7 +218,11 @@ public partial class BacktestForm : Form
                 AccountCurrency = accountCurrency,
                 HistoricalCurrencyRates = historicalCurrencyRates,
                 HistoricalCurrencyRateMaximumAge = TimeSpan.FromDays(7),
-                InstrumentMetadataFromCTrader = true,
+                InstrumentMetadataFromCTrader = _instrument.FinancialMetadata is
+                    { RawLotSizeProtocol: > 0, MeasurementUnits: { Length: > 0 } },
+                CommissionStatus = GetCommissionStatus(_instrument.FinancialMetadata),
+                PnlConversionFeeStatus = GetPnlConversionFeeStatus(_instrument.FinancialMetadata,
+                    _instrument.QuoteAssetCode, accountCurrency),
                 PipPosition = _instrument.PipPosition ?? 0,
                 Digits = _instrument.Digits,
                 SwapFree = _swapFree,
@@ -249,7 +262,7 @@ public partial class BacktestForm : Form
                     Parameters = r.Parameters,
                     MarginPercent = r.Parameters.MarginPerTradeEur / _freeMarginEur * 100m,
                     MarginEur = r.Parameters.MarginPerTradeEur,
-                    Lots = GetLotsForMargin(r.Parameters.MarginPerTradeEur),
+                    Lots = r.Parameters.Volume / (decimal)_instrument.LotSize,
                     EntryMoveEur = r.Parameters.EntryMoveEur,
                     ReversalMoveEur = r.Parameters.ReversalMoveEur,
                     LookbackMinutes = r.Parameters.LookbackMinutes,
@@ -289,9 +302,9 @@ public partial class BacktestForm : Form
                 nudConcurrentTrades.Value = best.Parameters.ConcurrentTrades;
                 UpdateLotSizingHeader(best.Parameters.MarginPerTradeEur,
                     best.Parameters.MarginPerTradeEur / _freeMarginEur * 100m,
-                    GetSizingForMargin(best.Parameters.MarginPerTradeEur));
+                    GetSizingForVolume(best.Parameters.Volume));
 
-                ShowResult(backtester.Run(candles, _freeMarginEur, best.Parameters));
+                ShowResult(backtester.Run(candles, _freeMarginEur, best.Parameters), leverageProfile);
                 string marginScenarios = string.Join("; ", optimizationMarginTargets.Zip(optimizationSizingOptions,
                     (target, option) => $"cíl {target:N2} EUR → {option.Lots:G29} lot / {option.MarginEur:N2} EUR"));
                 lblResult.Text = $"Optimalizace: otestováno {optimized.Count:N0} kombinací; zobrazeno {optimized.Count:N0} výsledků.\n" +
@@ -301,7 +314,7 @@ public partial class BacktestForm : Form
             }
             else
             {
-                ShowResult(backtester.Run(candles, _freeMarginEur, parameters));
+                ShowResult(backtester.Run(candles, _freeMarginEur, parameters), leverageProfile);
                 lblStatus.Text = BuildSimulationStatus(candles.Count, parameters);
             }
         }
@@ -346,6 +359,7 @@ public partial class BacktestForm : Form
         _instrument.MaxVolume = metadata.MaxVolume;
         _instrument.StepVolume = metadata.StepVolume;
         _instrument.LotSize = metadata.LotSize;
+        _instrument.FinancialMetadata = metadata.FinancialMetadata;
         if (metadata.SwapLong.HasValue) _instrument.SwapLong = metadata.SwapLong;
         if (metadata.SwapShort.HasValue) _instrument.SwapShort = metadata.SwapShort;
         if (!string.IsNullOrWhiteSpace(metadata.SwapCalculationType)) _instrument.SwapCalculationType = metadata.SwapCalculationType;
@@ -385,7 +399,10 @@ public partial class BacktestForm : Form
         return new HistoricalCurrencyRateSeries(
             conversionSymbol.Instrument.BaseAssetCode,
             conversionSymbol.Instrument.QuoteAssetCode,
-            conversionCandles.Select(candle => new HistoricalFxRate(candle.TimeUtc, candle.Close)));
+            conversionCandles.Select(candle => new HistoricalFxRate(candle.TimeUtc, candle.Close)),
+            conversionSymbol.Instrument.Id,
+            conversionSymbol.Instrument.Code,
+            conversionSymbol.Inverse);
     }
 
     private async Task<IReadOnlyList<LotMarginOption>> LoadLotMarginOptionsAsync(CancellationToken cancellationToken)
@@ -412,7 +429,8 @@ public partial class BacktestForm : Form
                 (estimate.Volume - _instrument.MinVolume) % _instrument.StepVolume == 0)
             .Select(estimate => new LotMarginOption(estimate.Volume,
                 estimate.Volume / (decimal)_instrument.LotSize,
-                Math.Max(estimate.BuyMargin, estimate.SellMargin)))
+                estimate.BuyMargin, estimate.SellMargin, estimate.RawBuyMargin,
+                estimate.RawSellMargin, estimate.MoneyDigits))
             .Where(option => option.MarginEur > 0m)
             .GroupBy(option => option.Volume)
             .Select(group => group.First())
@@ -460,7 +478,8 @@ public partial class BacktestForm : Form
                             (estimate.Volume - _instrument.MinVolume) % _instrument.StepVolume == 0)
                         .Select(estimate => new LotMarginOption(
                             estimate.Volume, estimate.Volume / (decimal)_instrument.LotSize,
-                            Math.Max(estimate.BuyMargin, estimate.SellMargin)))
+                            estimate.BuyMargin, estimate.SellMargin, estimate.RawBuyMargin,
+                            estimate.RawSellMargin, estimate.MoneyDigits))
                         .Where(option => option.MarginEur > 0m));
                 }
             }
@@ -483,13 +502,9 @@ public partial class BacktestForm : Form
             .FirstOrDefault() ?? affordableOptions.OrderBy(option => option.Volume).First();
     }
 
-    private LotMarginOption GetSizingForMargin(decimal marginEur) => _lotMarginOptions
-        .Where(option => option.MarginEur == marginEur)
-        .OrderByDescending(option => option.Volume)
-        .FirstOrDefault()
-        ?? throw new InvalidOperationException($"Pro optimalizovanou marži {marginEur:N2} EUR nebyla nalezena odpovídající platná šarže.");
-
-    private decimal GetLotsForMargin(decimal marginEur) => GetSizingForMargin(marginEur).Lots;
+    private LotMarginOption GetSizingForVolume(long volume) => _lotMarginOptions
+        .FirstOrDefault(option => option.Volume == volume)
+        ?? throw new InvalidOperationException($"Pro API objem {volume} nebyla nalezena odpovídající marže BUY/SELL.");
 
     private void UpdateLotSizingHeader(decimal requestedMarginEur, decimal percent, LotMarginOption selected)
     {
@@ -498,7 +513,7 @@ public partial class BacktestForm : Form
         string stepLots = _instrument.StepLots?.ToString("G29", System.Globalization.CultureInfo.CurrentCulture) ?? "n/d";
         lblFreeMargin.Text =
             $"Kapitál simulace: {_freeMarginEur:N2} EUR | Cíl marže: {requestedMarginEur:N2} EUR ({percent:N2} %)\n" +
-            $"Šarže: {selected.Lots:G29} lot (min {minLots} – max {maxLots}, krok {stepLots}); odhad marže cTrader BUY/SELL: {selected.MarginEur:N2} EUR";
+            $"Šarže: {selected.Lots:G29} lot (min {minLots} – max {maxLots}, krok {stepLots}); cTrader marže BUY/SELL: {selected.BuyMarginEur:N2}/{selected.SellMarginEur:N2} EUR (použito {selected.MarginEur:N2} EUR)";
     }
 
     private void BacktestForm_KeyDown(object? sender, KeyEventArgs e)
@@ -510,11 +525,23 @@ public partial class BacktestForm : Form
         }
     }
 
-    private void ShowResult(BacktestResult result)
+    private void ShowResult(BacktestResult result, InstrumentLeverageProfile leverageProfile)
     {
         _chart?.SetMeasurementContext(result.Parameters, result.Parameters.MarginPerTradeEur);
         var parameters = result.Parameters;
-        var sizing = GetSizingForMargin(parameters.MarginPerTradeEur);
+        var sizing = GetSizingForVolume(parameters.Volume);
+        parameters.MarginPerTradeEur = sizing.MarginEur;
+        parameters.ExpectedBuyMarginEur = sizing.BuyMarginEur;
+        parameters.ExpectedSellMarginEur = sizing.SellMarginEur;
+        parameters.ExpectedMarginVolume = sizing.Volume;
+        parameters.ExpectedMarginRawBuy = sizing.RawBuyMargin;
+        parameters.ExpectedMarginRawSell = sizing.RawSellMargin;
+        parameters.ExpectedMarginMoneyDigits = sizing.MoneyDigits;
+        parameters.CommissionStatus = GetCommissionStatus(_instrument.FinancialMetadata);
+        parameters.PnlConversionFeeStatus = GetPnlConversionFeeStatus(_instrument.FinancialMetadata,
+            _instrument.QuoteAssetCode, _accountCurrency);
+        parameters.InstrumentMetadataFromCTrader = _instrument.FinancialMetadata is
+            { RawLotSizeProtocol: > 0, MeasurementUnits: { Length: > 0 } };
         string strategyName = parameters.StrategyType == "ReversalEntry" ? "Vstup po obratu" : "Pokračování v trendu";
         string reversalParameter = parameters.StrategyType == "ReversalEntry"
             ? $"; druhý pohyb {parameters.ReversalMoveEur:N2} EUR"
@@ -533,7 +560,8 @@ public partial class BacktestForm : Form
             $"{FormatLargestTrade("Největší zisk", result.LargestWinningTrade)}\n{FormatLargestTrade("Největší ztráta", result.LargestLosingTrade)}\n" +
             $"Marže {parameters.MarginPerTradeEur:N2} EUR, {sizing.Lots:G29} lot, páka 1:{parameters.EffectiveLeverage:N2}; {strategyName}, pohyb {parameters.EntryMoveEur:N2} EUR{reversalParameter}; " +
             $"SL(config) {parameters.StopLossEur:N2}, TP {parameters.TakeProfitEur:N2}, trailing {parameters.TrailingStopEur:N2} EUR; spread {_instrument.SpreadPips:N2} pips ({result.SpreadModel})\n" +
-            $"FX: {result.FxStatus}; {result.PricePrecisionStatus}; {result.AmbiguousM1Rule}; {result.SwapStatus}; bez komisí. {result.ExposureValidationStatus}";
+            $"FX: {result.FxStatus}; {result.PricePrecisionStatus}; {result.AmbiguousM1Rule}; {result.SwapStatus}; " +
+            $"{result.CommissionStatus} {result.PnlConversionFeeStatus} {result.ExposureValidationStatus}";
 
         SaveGridWidths(gridTrades, "BacktestTradeColumnWidthsV2");
         gridTrades.AutoGenerateColumns = true;
@@ -541,9 +569,20 @@ public partial class BacktestForm : Form
         decimal cumulativeProfit = 0m;
         foreach (var trade in trades)
         {
+            trade.ExpectedBuyMarginEur = sizing.BuyMarginEur;
+            trade.ExpectedSellMarginEur = sizing.SellMarginEur;
+            trade.ExpectedMarginVolume = sizing.Volume;
+            trade.ExpectedMarginRawBuy = sizing.RawBuyMargin;
+            trade.ExpectedMarginRawSell = sizing.RawSellMargin;
+            trade.ExpectedMarginMoneyDigits = sizing.MoneyDigits;
+            trade.MeasurementUnits = _instrument.FinancialMetadata?.MeasurementUnits ?? "";
+            trade.RawLotSizeProtocol = _instrument.FinancialMetadata?.RawLotSizeProtocol;
             cumulativeProfit += trade.ProfitEur;
             trade.CumulativeProfitEur = cumulativeProfit;
         }
+        result.FinancialSnapshot = BuildFinancialSnapshot(result, sizing, leverageProfile);
+        _financialSnapshot = result.FinancialSnapshot;
+        _btnExportTrades.Text = "Export obchodů CSV + JSON";
         gridTrades.DataSource = new BindingList<BacktestTrade>(trades);
         _btnExportTrades.Enabled = trades.Count > 0;
         ConfigureTradeColumns();
@@ -556,13 +595,111 @@ public partial class BacktestForm : Form
             _chart?.HighlightTrade(selectedTrade);
     }
 
+    private BacktestFinancialSnapshot BuildFinancialSnapshot(BacktestResult result,
+        LotMarginOption sizing, InstrumentLeverageProfile leverageProfile)
+    {
+        InstrumentFinancialMetadata? metadata = _instrument.FinancialMetadata;
+        var parameters = result.Parameters;
+        return new BacktestFinancialSnapshot
+        {
+            CapturedAtUtc = DateTimeOffset.UtcNow,
+            AccountName = string.IsNullOrWhiteSpace(_api.AccountBrokerName)
+                ? "cTrader DEMO account"
+                : $"{_api.AccountBrokerName} DEMO account",
+            AccountNameSource = "Broker/environment label; cTrader Open API does not expose a separate display name here. Trader login is intentionally excluded.",
+            AccountId = _api.AccountId,
+            AccountCurrency = _accountCurrency,
+            MarginCurrency = _accountCurrency,
+            MarginCurrencySource = "ExpectedMarginRes carries no separate currency field; this is the authenticated account deposit currency.",
+            SymbolId = _instrument.Id,
+            SymbolCode = _instrument.Code,
+            SymbolName = _instrument.Name,
+            BaseAssetCode = _instrument.BaseAssetCode,
+            QuoteAssetCode = _instrument.QuoteAssetCode,
+            InstrumentMetadata = metadata,
+            ApiVolume = sizing.Volume,
+            RawLotSizeProtocol = metadata?.RawLotSizeProtocol,
+            Lots = sizing.Lots,
+            ContractSizePerLot = _instrument.ContractSizePerLot,
+            ContractUnits = sizing.Lots * (_instrument.ContractSizePerLot
+                ?? throw new InvalidOperationException("Snapshot nelze vytvořit bez contract size instrumentu.")),
+            BuyMarginEur = sizing.BuyMarginEur,
+            SellMarginEur = sizing.SellMarginEur,
+            AppliedSizingMarginEur = sizing.MarginEur,
+            MarginResponseVolume = sizing.Volume,
+            MarginRawBuy = sizing.RawBuyMargin,
+            MarginRawSell = sizing.RawSellMargin,
+            MarginMoneyDigits = sizing.MoneyDigits,
+            AccountLeverage = leverageProfile.AccountLeverage,
+            EffectiveConservativeLeverage = leverageProfile.EffectiveConservativeLeverage,
+            EffectiveLeverageDerivation = "min(account leverage, lowest positive leverage tier); cTrader returned USD-volume thresholds and all tier values are retained. The API expected margin remains the sizing authority.",
+            LeverageId = leverageProfile.LeverageId,
+            DynamicLeverageTiers = leverageProfile.Tiers,
+            HistoricalFxSourceSymbolId = parameters.HistoricalCurrencyRates?.SourceSymbolId,
+            HistoricalFxSourceSymbolCode = parameters.HistoricalCurrencyRates?.SourceSymbolCode,
+            HistoricalFxSourceWasInverse = parameters.HistoricalCurrencyRates?.SourceIsInverse ?? false,
+            TradeExposures = result.Trades.Select(trade => new BacktestTradeExposureSnapshot
+            {
+                TradeNumber = trade.TradeNumber,
+                EntryTimeUtc = trade.EntryTimeUtc,
+                Side = trade.Side,
+                EntryMarketPrice = trade.EntryMarketPrice,
+                EntryPrice = trade.EntryPrice,
+                QuoteToAccountCurrencyRate = trade.EntryQuoteToAccountCurrencyRate ?? 1m,
+                FxSourceCandleStartUtc = trade.EntryFxSourceTimeUtc,
+                FxAvailableAtUtc = trade.EntryFxAvailableAtUtc,
+                FxSourceClose = trade.EntryFxSourceClose,
+                FxSourceSymbolId = trade.EntryFxSourceSymbolId,
+                FxSourceSymbolCode = trade.EntryFxSourceSymbolCode,
+                FxSourceWasInverse = trade.EntryFxSourceIsInverse,
+                PositionNotionalEur = trade.PositionNotionalEur,
+                MarginLeverageNotionalEstimateEur = trade.MarginLeverageNotionalEstimateEur,
+                ExposureDifferencePercent = trade.ExposureDifferencePercent
+            }).ToArray(),
+            SpreadPips = parameters.SpreadPips,
+            SpreadPrice = parameters.SpreadPrice,
+            StopLossEur = parameters.StopLossEur,
+            TakeProfitEur = parameters.TakeProfitEur,
+            TrailingStopEur = parameters.TrailingStopEur,
+            SpreadModel = result.SpreadModel,
+            CommissionStatus = result.CommissionStatus,
+            PnlConversionFeeStatus = result.PnlConversionFeeStatus,
+            Costs = new BacktestCostInclusionSnapshot
+            {
+                SpreadIncluded = true,
+                SwapIncluded = _swapFree || result.SwapStatus == "Swapy: model cTrader metadat a rollover pravidel.",
+                TradingCommissionIncluded = result.CommissionsIncluded,
+                PnlConversionFeeIncluded = result.PnlConversionFeeIncluded,
+                OtherBrokerFeesIncluded = false,
+                ExclusionReason = "Komisní sazba a P/L conversion fee jsou v JSON zachyceny v původních jednotkách; nejsou odečteny, protože chybí ověření pravidel minima, měny účtování a částek účtovaných za konkrétní fill/close události."
+            }
+        };
+    }
+
+    private static string GetCommissionStatus(InstrumentFinancialMetadata? metadata)
+    {
+        if (metadata?.CommissionTypeValue.HasValue == true && metadata.PreciseTradingCommissionRateRaw.HasValue)
+            return $"cTrader poskytl metadata komise: typ {metadata.CommissionType}, sazba {metadata.TradingCommissionRate} {metadata.TradingCommissionRateUnit}; komise není odečtena do ověření minima a účtování za fill.";
+        return "cTrader neposkytl úplný typ/sazbu komise; komise není odečtena a výsledek je neúplný.";
+    }
+
+    private static string GetPnlConversionFeeStatus(InstrumentFinancialMetadata? metadata,
+        string quoteCurrency, string accountCurrency)
+    {
+        if (quoteCurrency.Equals(accountCurrency, StringComparison.OrdinalIgnoreCase))
+            return "Měna kotace a účtu se shodují; pravidlo cTrader P/L conversion fee se neuplatní.";
+        if (metadata?.PnlConversionFeeRateRaw is int rawRate)
+            return $"cTrader P/L conversion fee metadata={rawRate} (dekódováno {metadata.PnlConversionFeePercent}%); poplatek není odečten do ověření účtování na obchodu.";
+        return "Měna kotace a účtu se liší, ale cTrader neposkytl metadata P/L conversion fee; poplatek není odečten a výsledek je neúplný.";
+    }
+
     private static string FormatLargestTrade(string caption, BacktestTrade? trade)
     {
         if (trade is null)
             return $"{caption}: n/a";
 
         string entryFx = trade.EntryFxSourceTimeUtc.HasValue
-            ? $"{trade.EntryQuoteToAccountCurrencyRate:N6} (M1 {trade.EntryFxSourceTimeUtc:O}, dostupný {trade.EntryFxAvailableAtUtc:O})"
+            ? $"{trade.EntryQuoteToAccountCurrencyRate:N6} ({trade.EntryFxSourceSymbolCode ?? "FX source n/a"}{(trade.EntryFxSourceIsInverse ? " inverted" : " direct")}, M1 {trade.EntryFxSourceTimeUtc:O}, dostupný {trade.EntryFxAvailableAtUtc:O})"
             : $"{trade.EntryQuoteToAccountCurrencyRate?.ToString("N6") ?? "1"} (bez FX převodu)";
         string exitFx = trade.ExitFxSourceTimeUtc.HasValue
             ? $"{trade.QuoteToAccountCurrencyRate:N6} (M1 {trade.ExitFxSourceTimeUtc:O}, dostupný {trade.ExitFxAvailableAtUtc:O})"
@@ -584,6 +721,12 @@ public partial class BacktestForm : Form
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
+        if (_financialSnapshot is null)
+        {
+            MessageBox.Show(this, "Pro tuto simulaci chybí finanční snapshot; export nelze bezpečně vytvořit.",
+                "Export obchodů", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
 
         using var dialog = new SaveFileDialog
         {
@@ -598,6 +741,12 @@ public partial class BacktestForm : Form
 
         try
         {
+            string jsonPath = Path.ChangeExtension(dialog.FileName, ".json");
+            if (File.Exists(jsonPath) && MessageBox.Show(this,
+                $"Soubor JSON již existuje. Přepsat oba soubory?\n{jsonPath}", "Potvrdit přepsání",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                return;
+
             var properties = typeof(BacktestTrade).GetProperties()
                 .OrderBy(property => property.MetadataToken)
                 .ToArray();
@@ -609,7 +758,13 @@ public partial class BacktestForm : Form
                     EscapeCsv(FormatCsvValue(property.GetValue(trade))))));
             }
             File.WriteAllText(dialog.FileName, csv.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            MessageBox.Show(this, $"Exportováno {trades.Count} obchodů do souboru:\n{dialog.FileName}",
+            string json = JsonSerializer.Serialize(_financialSnapshot, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+            });
+            File.WriteAllText(jsonPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            MessageBox.Show(this, $"Exportováno {trades.Count} obchodů:\nCSV: {dialog.FileName}\nJSON: {jsonPath}",
                 "Export obchodů", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception exception)
@@ -1310,7 +1465,11 @@ public partial class BacktestForm : Form
         grid.ColumnHeadersHeight = 24;
     }
 
-    private sealed record LotMarginOption(long Volume, decimal Lots, decimal MarginEur);
+    private sealed record LotMarginOption(long Volume, decimal Lots, decimal BuyMarginEur,
+        decimal SellMarginEur, long? RawBuyMargin, long? RawSellMargin, uint? MoneyDigits)
+    {
+        public decimal MarginEur => Math.Max(BuyMarginEur, SellMarginEur);
+    }
 
     private sealed class OptimizationRow
     {
