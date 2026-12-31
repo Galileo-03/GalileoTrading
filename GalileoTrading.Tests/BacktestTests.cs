@@ -559,6 +559,17 @@ public sealed class BacktestTests
     }
 
     [Fact]
+    public async Task HistoricalM1Load_CancelsBeforeConnectionWhenRequested()
+    {
+        using var api = new CTraderApi();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => api.LoadM1Async(
+            1, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow, _ => { }, cancellation.Token));
+    }
+
+    [Fact]
     public void Optimize_CarriesConfiguredInitialStopLossToCandidates()
     {
         var parameters = ValidParameters();

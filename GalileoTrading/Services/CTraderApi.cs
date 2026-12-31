@@ -595,17 +595,25 @@ public sealed class CTraderApi : IDisposable
             response.Position.HasTakeProfit ? (decimal)response.Position.TakeProfit : null);
     }
 
-    public async Task<IReadOnlyList<CandleRow>> LoadM1Async(long symbolId, DateTimeOffset from, DateTimeOffset to, Action<string> log)
+    public async Task<IReadOnlyList<CandleRow>> LoadM1Async(
+        long symbolId,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        Action<string> log,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (_client is null || _accountId == 0) throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
         var result = new List<CandleRow>();
         var cursor = from;
         while (cursor < to)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var chunkEnd = cursor.AddDays(1);
             if (chunkEnd > to) chunkEnd = to;
             var responseTask = _client.OfType<ProtoOAGetTrendbarsRes>()
-                .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
+                .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             await _client.SendMessage(new ProtoOAGetTrendbarsReq
             {
                 CtidTraderAccountId = _accountId,
@@ -614,7 +622,7 @@ public sealed class CTraderApi : IDisposable
                 FromTimestamp = cursor.ToUnixTimeMilliseconds(),
                 ToTimestamp = chunkEnd.ToUnixTimeMilliseconds()
             }, ProtoOAPayloadType.ProtoOaGetTrendbarsReq);
-            var response = await responseTask.WaitAsync(TimeSpan.FromSeconds(30));
+            var response = await responseTask.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
             foreach (var bar in response.Trendbar)
             {
                 decimal low = (decimal)bar.Low / 100000m;
@@ -630,7 +638,7 @@ public sealed class CTraderApi : IDisposable
             }
             log($"Historie: {result.Count:N0} svíček načteno...");
             cursor = chunkEnd;
-            await Task.Delay(250); // Rezerva vůči limitu historických požadavků.
+            await Task.Delay(250, cancellationToken); // Rezerva vůči limitu historických požadavků.
         }
         return result.OrderBy(c => c.TimeUtc).ToArray();
     }

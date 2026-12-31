@@ -33,6 +33,7 @@ public partial class BacktestForm : Form
     private bool _initializingStrategyControls;
     private int _lastSelectedStrategyIndex = -1;
     private IReadOnlyList<LotMarginOption> _lotMarginOptions = [];
+    private CancellationTokenSource? _simulationCancellation;
 
     public BacktestForm(HistoryDatabase database, CTraderApi api, long accountId, InstrumentConfig instrument,
         AppConfig appConfig, decimal freeMarginEur, decimal accountLeverage, string accountCurrency, bool swapFree, Action persistConfiguration)
@@ -103,6 +104,12 @@ public partial class BacktestForm : Form
 
     private async Task RunSimulationAsync(bool optimize)
     {
+        if (_simulationCancellation is not null)
+            return;
+
+        var cancellation = new CancellationTokenSource();
+        _simulationCancellation = cancellation;
+        CancellationToken cancellationToken = cancellation.Token;
         try
         {
             SetBusy(true);
@@ -114,6 +121,7 @@ public partial class BacktestForm : Form
             var from = fromDate.ToUniversalTime();
             var to = toDate.AddDays(1).AddTicks(-1).ToUniversalTime();
             var candles = await _database.LoadCandlesAsync(_accountId, _instrument.Id, "M1", from, to);
+            cancellationToken.ThrowIfCancellationRequested();
             _candles = candles;
 
             if (candles.Count == 0)
@@ -130,6 +138,7 @@ public partial class BacktestForm : Form
                 ? "Připravuji simulaci..."
                 : "Obnovuji spojení s cTraderem...";
             await _api.EnsureConnectedAsync();
+            cancellationToken.ThrowIfCancellationRequested();
             if (!wasApiConnected)
             {
                 _appConfig.ProtectedRefreshToken = ConfigStore.Protect(_api.GetRefreshTokenFromLastConnection());
@@ -154,12 +163,16 @@ public partial class BacktestForm : Form
                 throw new InvalidOperationException($"Instrument {_instrument.Code}: chybí platná objemová metadata LotSize/MinVolume/MaxVolume/StepVolume.");
 
             var historicalCurrencyRates = await LoadHistoricalCurrencyRatesAsync(
-                _instrument.QuoteAssetCode, accountCurrency, from, to);
+                _instrument.QuoteAssetCode, accountCurrency, from, to, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             decimal requestedMarginEur = _freeMarginEur * nudMarginPercent.Value / 100m;
-            _lotMarginOptions = await LoadLotMarginOptionsAsync();
-            var selectedSizing = await SelectLotMarginAsync(requestedMarginEur);
+            _lotMarginOptions = await LoadLotMarginOptionsAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            var selectedSizing = await SelectLotMarginAsync(requestedMarginEur, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             UpdateLotSizingHeader(requestedMarginEur, nudMarginPercent.Value, selectedSizing);
             decimal effectiveLeverage = await _api.GetEffectiveLeverageAsync(_instrument.Id);
+            cancellationToken.ThrowIfCancellationRequested();
             var parameters = new ReversalStrategyParameters
             {
                 StrategyType = cboStrategyType.SelectedIndex == 1 ? "ReversalEntry" : "TrendContinuation",
@@ -213,7 +226,10 @@ public partial class BacktestForm : Form
                 optimizationMarginTargets = optimizationMarginTargets.Distinct().ToArray();
                 var optimizationSizingOptions = new List<LotMarginOption>();
                 foreach (decimal target in optimizationMarginTargets)
-                    optimizationSizingOptions.Add(await SelectLotMarginAsync(target));
+                {
+                    optimizationSizingOptions.Add(await SelectLotMarginAsync(target, cancellationToken));
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
 
                 var validSizingOptions = optimizationSizingOptions
                     .Select(option => new BacktestSizingOption(option.MarginEur, option.Volume))
@@ -283,6 +299,13 @@ public partial class BacktestForm : Form
                 lblStatus.Text = BuildSimulationStatus(candles.Count, parameters);
             }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (IsDisposed || Disposing)
+        {
+            System.Diagnostics.Debug.WriteLine(ex);
+        }
         catch (Exception ex)
         {
             lblStatus.Text = "Simulace se nezdařila: " + ex.Message;
@@ -290,7 +313,11 @@ public partial class BacktestForm : Form
         }
         finally
         {
-            SetBusy(false);
+            if (ReferenceEquals(_simulationCancellation, cancellation))
+                _simulationCancellation = null;
+            if (!IsDisposed && !Disposing)
+                SetBusy(false);
+            cancellation.Dispose();
         }
     }
 
@@ -324,7 +351,8 @@ public partial class BacktestForm : Form
     }
 
     private async Task<HistoricalCurrencyRateSeries?> LoadHistoricalCurrencyRatesAsync(
-        string quoteCurrency, string accountCurrency, DateTime fromUtc, DateTime toUtc)
+        string quoteCurrency, string accountCurrency, DateTime fromUtc, DateTime toUtc,
+        CancellationToken cancellationToken)
     {
         if (quoteCurrency.Equals(accountCurrency, StringComparison.OrdinalIgnoreCase))
             return null;
@@ -338,7 +366,12 @@ public partial class BacktestForm : Form
         lblStatus.Text = $"Načítám historický měnový kurz {conversionSymbol.Instrument.Code}...";
         var conversionCandles = await _api.LoadM1Async(
             conversionSymbol.Instrument.Id, new DateTimeOffset(fromUtc.AddDays(-7)), new DateTimeOffset(toUtc),
-            _ => lblStatus.Text = $"Načítám historický měnový kurz {conversionSymbol.Instrument.Code}...");
+            _ =>
+            {
+                if (!cancellationToken.IsCancellationRequested && !IsDisposed && !Disposing)
+                    lblStatus.Text = $"Načítám historický měnový kurz {conversionSymbol.Instrument.Code}...";
+            }, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (conversionCandles.Count == 0)
             throw new InvalidOperationException(
                 $"Instrument {_instrument.Code}: pro převod {quoteCurrency}/{accountCurrency} nejsou dostupná historická M1 data symbolu {conversionSymbol.Instrument.Code}.");
@@ -349,7 +382,7 @@ public partial class BacktestForm : Form
             conversionCandles.Select(candle => new HistoricalFxRate(candle.TimeUtc, candle.Close)));
     }
 
-    private async Task<IReadOnlyList<LotMarginOption>> LoadLotMarginOptionsAsync()
+    private async Task<IReadOnlyList<LotMarginOption>> LoadLotMarginOptionsAsync(CancellationToken cancellationToken)
     {
         if (_instrument.LotSize <= 0 || _instrument.MinVolume <= 0 ||
             _instrument.MaxVolume < _instrument.MinVolume || _instrument.StepVolume <= 0)
@@ -367,6 +400,7 @@ public partial class BacktestForm : Form
         }
 
         var estimates = await _api.GetExpectedMarginsAsync(_instrument.Id, volumes.ToArray());
+        cancellationToken.ThrowIfCancellationRequested();
         var options = estimates
             .Where(estimate => estimate.Volume >= _instrument.MinVolume && estimate.Volume <= alignedMaxVolume &&
                 (estimate.Volume - _instrument.MinVolume) % _instrument.StepVolume == 0)
@@ -383,7 +417,8 @@ public partial class BacktestForm : Form
         return options;
     }
 
-    private async Task<LotMarginOption> SelectLotMarginAsync(decimal requestedMarginEur)
+    private async Task<LotMarginOption> SelectLotMarginAsync(
+        decimal requestedMarginEur, CancellationToken cancellationToken)
     {
         var options = _lotMarginOptions.ToList();
         long alignedMaxVolume = _instrument.MinVolume +
@@ -413,6 +448,7 @@ public partial class BacktestForm : Form
                 if (candidateVolumes.Length > 0)
                 {
                     var refinedEstimates = await _api.GetExpectedMarginsAsync(_instrument.Id, candidateVolumes);
+                    cancellationToken.ThrowIfCancellationRequested();
                     options.AddRange(refinedEstimates
                         .Where(estimate => estimate.Volume >= _instrument.MinVolume && estimate.Volume <= alignedMaxVolume &&
                             (estimate.Volume - _instrument.MinVolume) % _instrument.StepVolume == 0)
@@ -905,7 +941,10 @@ public partial class BacktestForm : Form
             e.Cancel = true;
             MessageBox.Show(this, ex.Message, "Uložení nastavení simulace se nezdařilo",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
         }
+
+        _simulationCancellation?.Cancel();
     }
 
     private void SaveWindowSettings()
