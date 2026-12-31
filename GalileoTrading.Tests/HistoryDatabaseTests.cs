@@ -767,14 +767,36 @@ public sealed class HistoryDatabaseTests
                 Assert.Equal("Galileo Trading – cTrader API test", form.Text);
                 var favoritesGrid = (DataGridView)typeof(MainForm).GetField("gridFavorites", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form)!;
                 var instrumentsGrid = (DataGridView)typeof(MainForm).GetField("gridInstruments", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form)!;
-                Assert.Contains(favoritesGrid.Columns.Cast<DataGridViewColumn>(), column => column.Name == "FavoriteCode" && column.Visible && column.HeaderText == "Kód");
-                Assert.Contains(favoritesGrid.Columns.Cast<DataGridViewColumn>(), column => column.Name == "FavoriteName" && column.Visible && column.HeaderText == "Název instrumentu");
-                Assert.Contains(instrumentsGrid.Columns.Cast<DataGridViewColumn>(), column => column.Name == "InstrumentCode" && column.Visible && column.HeaderText == "Kód");
-                Assert.Contains(instrumentsGrid.Columns.Cast<DataGridViewColumn>(), column => column.Name == "InstrumentName" && column.Visible && column.HeaderText == "Název instrumentu");
-                Assert.All(favoritesGrid.Columns.Cast<DataGridViewColumn>(), column => Assert.True(column.Visible));
-                Assert.All(instrumentsGrid.Columns.Cast<DataGridViewColumn>(), column => Assert.True(column.Visible));
-                Assert.Equal(16, favoritesGrid.Columns.Count);
-                Assert.Equal(9, instrumentsGrid.Columns.Count);
+                var favoriteColumns = favoritesGrid.Columns.Cast<DataGridViewColumn>().ToDictionary(column => column.Name);
+                Assert.Equal(16, favoriteColumns.Count);
+                AssertFavoriteColumn(favoriteColumns, "FavoriteId", "Id", "ID instrumentu", typeof(DataGridViewTextBoxColumn));
+                AssertFavoriteColumn(favoriteColumns, "FavoriteCode", "Code", "Kód", typeof(DataGridViewTextBoxColumn));
+                AssertFavoriteColumn(favoriteColumns, "FavoriteName", "Name", "Název instrumentu", typeof(DataGridViewTextBoxColumn));
+                AssertFavoriteColumn(favoriteColumns, "FavoriteMinLots", "MinLots", "Min. loty", typeof(DataGridViewTextBoxColumn));
+                AssertFavoriteColumn(favoriteColumns, "FavoriteWatch", "Watch", "Sledovat", typeof(DataGridViewCheckBoxColumn));
+                AssertFavoriteColumn(favoriteColumns, "FavoriteAutoTrading", "AutoTrading", "Auto", typeof(DataGridViewCheckBoxColumn));
+                AssertFavoriteColumn(favoriteColumns, "FavoriteTradeApproval", "TradeApprovalEnabled", "Schvalovat", typeof(DataGridViewCheckBoxColumn));
+                AssertFavoriteColumn(favoriteColumns, "FavoriteMaxLots", "MaxLots", "Max. loty", typeof(DataGridViewTextBoxColumn));
+                AssertFavoriteColumn(favoriteColumns, "FavoriteStepLots", "StepLots", "Krok lotů", typeof(DataGridViewTextBoxColumn));
+                AssertFavoriteColumn(favoriteColumns, "FavoriteMarginEur", "MarginEur", "Marže / obchod (EUR)", typeof(DataGridViewTextBoxColumn));
+                AssertFavoriteColumn(favoriteColumns, "FavoriteSpreadPips", "SpreadPips", "Spread (pips)", typeof(DataGridViewTextBoxColumn));
+                AssertFavoriteColumn(favoriteColumns, "BacktestAction", "", "Backtest", typeof(DataGridViewButtonColumn));
+                AssertFavoriteColumn(favoriteColumns, "DemoTradeAction", "", "Demo", typeof(DataGridViewButtonColumn));
+                AssertFavoriteColumn(favoriteColumns, "MonitorAction", "", "Monitor", typeof(DataGridViewButtonColumn));
+                AssertFavoriteColumn(favoriteColumns, "StrategyAction", "", "Strategie", typeof(DataGridViewButtonColumn));
+                AssertFavoriteColumn(favoriteColumns, "RemoveFavorite", "", "Odebrat", typeof(DataGridViewButtonColumn));
+
+                var instrumentColumns = instrumentsGrid.Columns.Cast<DataGridViewColumn>().ToDictionary(column => column.Name);
+                Assert.Equal(9, instrumentColumns.Count);
+                AssertInstrumentColumn(instrumentColumns, "InstrumentId", "Id", "ID instrumentu", typeof(DataGridViewTextBoxColumn));
+                AssertInstrumentColumn(instrumentColumns, "InstrumentCode", "Code", "Kód", typeof(DataGridViewTextBoxColumn));
+                AssertInstrumentColumn(instrumentColumns, "InstrumentName", "Name", "Název instrumentu", typeof(DataGridViewTextBoxColumn));
+                AssertInstrumentColumn(instrumentColumns, "InstrumentDigits", "Digits", "Desetinná místa", typeof(DataGridViewTextBoxColumn));
+                AssertInstrumentColumn(instrumentColumns, "InstrumentMinLots", "MinLots", "Min. loty", typeof(DataGridViewTextBoxColumn));
+                AssertInstrumentColumn(instrumentColumns, "InstrumentMaxLots", "MaxLots", "Max. loty", typeof(DataGridViewTextBoxColumn));
+                AssertInstrumentColumn(instrumentColumns, "InstrumentStepLots", "StepLots", "Krok lotů", typeof(DataGridViewTextBoxColumn));
+                AssertInstrumentColumn(instrumentColumns, "InstrumentLotSizeUnits", "LotSizeUnits", "Jednotek / lot", typeof(DataGridViewTextBoxColumn));
+                AssertInstrumentColumn(instrumentColumns, "FavoriteAction", "", "Oblíbené", typeof(DataGridViewButtonColumn));
                 Assert.Null(typeof(MainForm).GetField("_api", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form));
                 Assert.Null(typeof(MainForm).GetField("_configStore", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form));
                 Assert.Null(typeof(MainForm).GetField("_database", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form));
@@ -995,6 +1017,20 @@ public sealed class HistoryDatabaseTests
         await connection.OpenAsync();
         return connection;
     }
+
+    private static void AssertFavoriteColumn(IReadOnlyDictionary<string, DataGridViewColumn> columns,
+        string name, string dataPropertyName, string headerText, Type columnType)
+    {
+        Assert.True(columns.TryGetValue(name, out var column), $"Chybí sloupec {name}.");
+        Assert.Equal(columnType, column!.GetType());
+        Assert.True(column.Visible, $"Sloupec {name} není viditelný.");
+        Assert.Equal(headerText, column.HeaderText);
+        Assert.Equal(dataPropertyName, column.DataPropertyName);
+    }
+
+    private static void AssertInstrumentColumn(IReadOnlyDictionary<string, DataGridViewColumn> columns,
+        string name, string dataPropertyName, string headerText, Type columnType) =>
+        AssertFavoriteColumn(columns, name, dataPropertyName, headerText, columnType);
 
     private static async Task<object?> ScalarAsync(SqliteConnection connection, string sql)
     {

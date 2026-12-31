@@ -305,6 +305,7 @@ partial class MainForm
         dataGridViewButtonColumn1.Name = "BacktestAction";
         dataGridViewButtonColumn1.Text = "Simulace";
         dataGridViewButtonColumn1.UseColumnTextForButtonValue = true;
+        dataGridViewButtonColumn1.Visible = true;
         // 
         // dataGridViewButtonColumn2
         // 
@@ -312,6 +313,7 @@ partial class MainForm
         dataGridViewButtonColumn2.Name = "DemoTradeAction";
         dataGridViewButtonColumn2.Text = "Demo obchod";
         dataGridViewButtonColumn2.UseColumnTextForButtonValue = true;
+        dataGridViewButtonColumn2.Visible = true;
         // 
         // dataGridViewButtonColumn3
         // 
@@ -319,6 +321,7 @@ partial class MainForm
         dataGridViewButtonColumn3.Name = "MonitorAction";
         dataGridViewButtonColumn3.Text = "Sledovat obchody";
         dataGridViewButtonColumn3.UseColumnTextForButtonValue = true;
+        dataGridViewButtonColumn3.Visible = true;
         // 
         // dataGridViewButtonColumn4
         // 
@@ -326,6 +329,7 @@ partial class MainForm
         dataGridViewButtonColumn4.Name = "StrategyAction";
         dataGridViewButtonColumn4.Text = "Parametry strategie";
         dataGridViewButtonColumn4.UseColumnTextForButtonValue = true;
+        dataGridViewButtonColumn4.Visible = true;
         // 
         // dataGridViewButtonColumn5
         // 
@@ -333,48 +337,60 @@ partial class MainForm
         dataGridViewButtonColumn5.Name = "RemoveFavorite";
         dataGridViewButtonColumn5.Text = "Odebrat z oblíbených";
         dataGridViewButtonColumn5.UseColumnTextForButtonValue = true;
+        dataGridViewButtonColumn5.Visible = true;
         dataGridViewTextBoxColumn27.DataPropertyName = "Id";
         dataGridViewTextBoxColumn27.HeaderText = "ID instrumentu";
         dataGridViewTextBoxColumn27.Name = "FavoriteId";
         dataGridViewTextBoxColumn27.ReadOnly = true;
+        dataGridViewTextBoxColumn27.Visible = true;
         dataGridViewTextBoxColumn27.Width = 90;
         dataGridViewTextBoxColumn12.DataPropertyName = "Code";
         dataGridViewTextBoxColumn12.HeaderText = "Kód";
         dataGridViewTextBoxColumn12.Name = "FavoriteCode";
         dataGridViewTextBoxColumn12.ReadOnly = true;
+        dataGridViewTextBoxColumn12.Visible = true;
         dataGridViewTextBoxColumn12.Width = 120;
         dataGridViewTextBoxColumn13.DataPropertyName = "Name";
         dataGridViewTextBoxColumn13.HeaderText = "Název instrumentu";
         dataGridViewTextBoxColumn13.Name = "FavoriteName";
         dataGridViewTextBoxColumn13.ReadOnly = true;
+        dataGridViewTextBoxColumn13.Visible = true;
         dataGridViewTextBoxColumn13.Width = 170;
         dataGridViewTextBoxColumn14.DataPropertyName = "MinLots";
         dataGridViewTextBoxColumn14.HeaderText = "Min. loty";
         dataGridViewTextBoxColumn14.Name = "FavoriteMinLots";
         dataGridViewTextBoxColumn14.ReadOnly = true;
+        dataGridViewTextBoxColumn14.Visible = true;
         dataGridViewCheckBoxColumn1.DataPropertyName = "Watch";
         dataGridViewCheckBoxColumn1.HeaderText = "Sledovat";
         dataGridViewCheckBoxColumn1.Name = "FavoriteWatch";
+        dataGridViewCheckBoxColumn1.Visible = true;
         dataGridViewCheckBoxColumn2.DataPropertyName = "AutoTrading";
         dataGridViewCheckBoxColumn2.HeaderText = "Auto";
         dataGridViewCheckBoxColumn2.Name = "FavoriteAutoTrading";
+        dataGridViewCheckBoxColumn2.Visible = true;
         dataGridViewCheckBoxColumn3.DataPropertyName = "TradeApprovalEnabled";
         dataGridViewCheckBoxColumn3.HeaderText = "Schvalovat";
         dataGridViewCheckBoxColumn3.Name = "FavoriteTradeApproval";
+        dataGridViewCheckBoxColumn3.Visible = true;
         dataGridViewTextBoxColumn15.DataPropertyName = "MaxLots";
         dataGridViewTextBoxColumn15.HeaderText = "Max. loty";
         dataGridViewTextBoxColumn15.Name = "FavoriteMaxLots";
         dataGridViewTextBoxColumn15.ReadOnly = true;
+        dataGridViewTextBoxColumn15.Visible = true;
         dataGridViewTextBoxColumn16.DataPropertyName = "StepLots";
         dataGridViewTextBoxColumn16.HeaderText = "Krok lotů";
         dataGridViewTextBoxColumn16.Name = "FavoriteStepLots";
         dataGridViewTextBoxColumn16.ReadOnly = true;
+        dataGridViewTextBoxColumn16.Visible = true;
         dataGridViewTextBoxColumn17.DataPropertyName = "MarginEur";
         dataGridViewTextBoxColumn17.HeaderText = "Marže / obchod (EUR)";
         dataGridViewTextBoxColumn17.Name = "FavoriteMarginEur";
+        dataGridViewTextBoxColumn17.Visible = true;
         dataGridViewTextBoxColumn18.DataPropertyName = "SpreadPips";
         dataGridViewTextBoxColumn18.HeaderText = "Spread (pips)";
         dataGridViewTextBoxColumn18.Name = "FavoriteSpreadPips";
+        dataGridViewTextBoxColumn18.Visible = true;
         // 
         // tabInstruments
         // 
@@ -434,41 +450,50 @@ partial class MainForm
         dataGridViewButtonColumn6.Name = "FavoriteAction";
         dataGridViewButtonColumn6.Text = "Přidat do oblíbených";
         dataGridViewButtonColumn6.UseColumnTextForButtonValue = true;
+        dataGridViewButtonColumn6.Visible = true;
         dataGridViewTextBoxColumn26.DataPropertyName = "Id";
         dataGridViewTextBoxColumn26.HeaderText = "ID instrumentu";
         dataGridViewTextBoxColumn26.Name = "InstrumentId";
         dataGridViewTextBoxColumn26.ReadOnly = true;
+        dataGridViewTextBoxColumn26.Visible = true;
         dataGridViewTextBoxColumn26.Width = 90;
         dataGridViewTextBoxColumn19.DataPropertyName = "Code";
         dataGridViewTextBoxColumn19.HeaderText = "Kód";
         dataGridViewTextBoxColumn19.Name = "InstrumentCode";
         dataGridViewTextBoxColumn19.ReadOnly = true;
+        dataGridViewTextBoxColumn19.Visible = true;
         dataGridViewTextBoxColumn19.Width = 120;
         dataGridViewTextBoxColumn20.DataPropertyName = "Name";
         dataGridViewTextBoxColumn20.HeaderText = "Název instrumentu";
         dataGridViewTextBoxColumn20.Name = "InstrumentName";
         dataGridViewTextBoxColumn20.ReadOnly = true;
+        dataGridViewTextBoxColumn20.Visible = true;
         dataGridViewTextBoxColumn20.Width = 170;
         dataGridViewTextBoxColumn21.DataPropertyName = "Digits";
         dataGridViewTextBoxColumn21.HeaderText = "Desetinná místa";
         dataGridViewTextBoxColumn21.Name = "InstrumentDigits";
         dataGridViewTextBoxColumn21.ReadOnly = true;
+        dataGridViewTextBoxColumn21.Visible = true;
         dataGridViewTextBoxColumn22.DataPropertyName = "MinLots";
         dataGridViewTextBoxColumn22.HeaderText = "Min. loty";
         dataGridViewTextBoxColumn22.Name = "InstrumentMinLots";
         dataGridViewTextBoxColumn22.ReadOnly = true;
+        dataGridViewTextBoxColumn22.Visible = true;
         dataGridViewTextBoxColumn23.DataPropertyName = "MaxLots";
         dataGridViewTextBoxColumn23.HeaderText = "Max. loty";
         dataGridViewTextBoxColumn23.Name = "InstrumentMaxLots";
         dataGridViewTextBoxColumn23.ReadOnly = true;
+        dataGridViewTextBoxColumn23.Visible = true;
         dataGridViewTextBoxColumn24.DataPropertyName = "StepLots";
         dataGridViewTextBoxColumn24.HeaderText = "Krok lotů";
         dataGridViewTextBoxColumn24.Name = "InstrumentStepLots";
         dataGridViewTextBoxColumn24.ReadOnly = true;
+        dataGridViewTextBoxColumn24.Visible = true;
         dataGridViewTextBoxColumn25.DataPropertyName = "LotSizeUnits";
         dataGridViewTextBoxColumn25.HeaderText = "Jednotek / lot";
         dataGridViewTextBoxColumn25.Name = "InstrumentLotSizeUnits";
         dataGridViewTextBoxColumn25.ReadOnly = true;
+        dataGridViewTextBoxColumn25.Visible = true;
         // 
         // tabAccount
         // 
