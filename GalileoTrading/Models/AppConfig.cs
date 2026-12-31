@@ -21,6 +21,7 @@ public sealed class AppConfig
 
 public sealed class CandleRow
 {
+    /// <summary>UTC open time of the bar; the Close is not available until the bar ends.</summary>
     public DateTime TimeUtc { get; set; }
     public decimal Open { get; set; }
     public decimal High { get; set; }

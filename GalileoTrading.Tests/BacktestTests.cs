@@ -262,8 +262,14 @@ public sealed class BacktestTests
         Assert.Equal(1, result.LosingTrades);
         Assert.Equal(5m, result.TotalLosingProfitEur);
         Assert.Equal(5m, result.AverageLosingProfitEur);
+        Assert.Equal(5m, result.MedianLosingProfitEur);
+        Assert.Equal(-5m, result.LargestLosingProfitEur);
         Assert.Equal(0m, result.ProfitFactor!.Value);
         Assert.Equal(1, result.StopLossExitCount);
+        Assert.Equal(1, result.SameMinuteExitCount);
+        Assert.Equal(1, result.SameMinuteStopLossExitCount);
+        Assert.Equal(0, result.OneMinuteDurationTradeCount);
+        Assert.Same(trade, result.LargestLosingTrade);
     }
 
     [Fact]
@@ -468,10 +474,11 @@ public sealed class BacktestTests
     }
 
     [Theory]
-    [InlineData(1, 102, 2, 1)]
-    [InlineData(4, 97, -3, 0)]
+    [InlineData(1, 102, 2, 2, 0, 1)]
+    [InlineData(4, 97, -3, 5, 0, 1)]
     public void UnhitProtection_TradeContinuesAndDurationIsReported(
-        int heldMinutes, int finalClose, int expectedProfit, int expectedOneMinuteCount)
+        int heldMinutes, int finalClose, int expectedProfit, int expectedDuration,
+        int expectedOneMinuteCount, int expectedTwoToFiveMinuteCount)
     {
         var parameters = ValidParameters();
         parameters.EntryMoveEur = 0m;
@@ -495,11 +502,11 @@ public sealed class BacktestTests
         var trade = Assert.Single(result.Trades);
         Assert.Equal("Mark-to-market (konec historie)", trade.ExitReason);
         Assert.Equal(CandleTime(2), trade.EntryTimeUtc);
-        Assert.Equal(CandleTime(2 + heldMinutes), trade.ExitTimeUtc);
-        Assert.Equal((decimal)heldMinutes, trade.DurationMinutes);
+        Assert.Equal(CandleTime(2 + heldMinutes).AddMinutes(1), trade.ExitTimeUtc);
+        Assert.Equal((decimal)expectedDuration, trade.DurationMinutes);
         Assert.Equal((decimal)expectedProfit, trade.ProfitEur);
         Assert.Equal(expectedOneMinuteCount, result.OneMinuteDurationTradeCount);
-        Assert.Equal(heldMinutes == 4 ? 1 : 0, result.TwoToFiveMinuteDurationTradeCount);
+        Assert.Equal(expectedTwoToFiveMinuteCount, result.TwoToFiveMinuteDurationTradeCount);
         Assert.Equal(0, result.SameMinuteExitCount);
     }
 
@@ -551,9 +558,15 @@ public sealed class BacktestTests
         parameters.ContractSizePerLot = 25m;
         parameters.SpreadPrice = 0.02m;
         parameters.SpreadPips = 2m;
+        parameters.InstrumentMetadataFromCTrader = true;
         parameters.QuoteCurrency = "USD";
         parameters.AccountCurrency = "EUR";
-        parameters.QuoteToAccountCurrencyRate = 1.25m;
+        parameters.HistoricalCurrencyRates = new HistoricalCurrencyRateSeries("USD", "EUR",
+        [
+            new HistoricalFxRate(CandleTime(0).AddMinutes(-1), 1.25m),
+            new HistoricalFxRate(CandleTime(0), 1.25m),
+            new HistoricalFxRate(CandleTime(1), 1.25m)
+        ]);
         CandleRow[] candles =
         [
             C(0, 100m, 100m, 100m, 100m),
@@ -576,9 +589,16 @@ public sealed class BacktestTests
         Assert.Equal(99.94m, trade.ExitMarketPrice);
         Assert.Equal(99.93m, trade.ExitPrice);
         Assert.Equal(-3.75m, trade.GrossPriceProfitEur);
+        Assert.Equal(-5m, trade.GrossProfitEur);
         Assert.Equal(1.25m, trade.SpreadEur);
         Assert.Equal(-5m, trade.ProfitEur);
         Assert.Equal(-5m, trade.GrossPriceProfitEur - trade.SpreadEur + trade.SwapEur);
+        Assert.Equal(6250m, trade.PositionNotionalEur);
+        Assert.Equal(100m, trade.MarginLeverageNotionalEstimateEur);
+        Assert.Equal(6150m, trade.ExposureDifferencePercent);
+        Assert.True(trade.ExposureDifferenceExceedsThreshold);
+        Assert.Equal(1, result.MaterialExposureMismatchCount);
+        Assert.Equal(0, result.TradesWithUnverifiedMetadataCount);
     }
 
     [Fact]
@@ -626,8 +646,9 @@ public sealed class BacktestTests
         parameters.AccountCurrency = "EUR";
         parameters.HistoricalCurrencyRates = new HistoricalCurrencyRateSeries("USD", "EUR",
         [
-            new HistoricalFxRate(CandleTime(0), 0.8m),
-            new HistoricalFxRate(CandleTime(3), 0.5m)
+            new HistoricalFxRate(CandleTime(0).AddMinutes(-1), 0.8m),
+            new HistoricalFxRate(CandleTime(1), 0.8m),
+            new HistoricalFxRate(CandleTime(2), 0.5m)
         ]);
         CandleRow[] candles =
         [

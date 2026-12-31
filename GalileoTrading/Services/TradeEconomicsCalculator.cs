@@ -6,9 +6,9 @@ public static class TradeEconomicsCalculator
 {
     public static long GetApiUnitsPerLot(long lotSizeCents)
     {
-        if (lotSizeCents <= 0 || lotSizeCents % 100 != 0)
+        if (lotSizeCents <= 0)
             return 0;
-        return lotSizeCents / 100;
+        return lotSizeCents;
     }
 
     public static decimal GetContractSizePerLot(long lotSizeCents)
@@ -276,6 +276,16 @@ public static class TradeEconomicsCalculator
         DateTime timeUtc,
         TimeSpan maximumAge)
     {
+        return GetHistoricalCurrencyConversion(rates, sourceCurrency, targetCurrency, timeUtc, maximumAge).Rate;
+    }
+
+    public static HistoricalCurrencyConversion GetHistoricalCurrencyConversion(
+        HistoricalCurrencyRateSeries rates,
+        string sourceCurrency,
+        string targetCurrency,
+        DateTime timeUtc,
+        TimeSpan maximumAge)
+    {
         ArgumentNullException.ThrowIfNull(rates);
         if (string.IsNullOrWhiteSpace(sourceCurrency) || string.IsNullOrWhiteSpace(targetCurrency))
             throw new InvalidOperationException("Měna zdroje i cíle musí být dostupná pro převod.");
@@ -285,7 +295,7 @@ public static class TradeEconomicsCalculator
         string source = sourceCurrency.Trim();
         string target = targetCurrency.Trim();
         if (source.Equals(target, StringComparison.OrdinalIgnoreCase))
-            return 1m;
+            return new HistoricalCurrencyConversion(1m, null);
 
         bool inverse;
         if (rates.BaseCurrency.Equals(source, StringComparison.OrdinalIgnoreCase) &&
@@ -304,7 +314,7 @@ public static class TradeEconomicsCalculator
         while (low <= high)
         {
             int middle = low + (high - low) / 2;
-            if (rates.Rates[middle].TimeUtc <= timeUtc)
+            if (rates.Rates[middle].AvailableAtUtc <= timeUtc)
             {
                 latestIndex = middle;
                 low = middle + 1;
@@ -316,7 +326,7 @@ public static class TradeEconomicsCalculator
         }
 
         if (latestIndex < 0)
-            throw new InvalidOperationException($"Pro čas {timeUtc:O} chybí historický kurz {source}/{target}.");
+            throw new InvalidOperationException($"Pro čas {timeUtc:O} chybí dokončený historický M1 kurz {source}/{target}.");
         var latest = rates.Rates[latestIndex];
         if (latest.Close <= 0m)
             throw new InvalidOperationException($"Historický kurz {rates.BaseCurrency}/{rates.QuoteCurrency} není kladný.");
@@ -324,12 +334,13 @@ public static class TradeEconomicsCalculator
         if (maximumAge <= TimeSpan.Zero)
             throw new InvalidOperationException(
                 $"Historický kurz {source}/{target} nemá povolenou horní hranici stáří; backtest nesmí používat neomezený carry-forward.");
-        TimeSpan age = timeUtc - latest.TimeUtc;
+        TimeSpan age = timeUtc - latest.AvailableAtUtc;
         if (age > maximumAge)
             throw new InvalidOperationException(
-                $"Historický kurz {source}/{target} je starý {age.TotalHours:N1} hodin; povolený limit je {maximumAge.TotalHours:N1} hodin (poslední kurz {latest.TimeUtc:O}).");
+                $"Historický kurz {source}/{target} je starý {age.TotalHours:N1} hodin; povolený limit je {maximumAge.TotalHours:N1} hodin (svíčka {latest.TimeUtc:O}, dostupná od {latest.AvailableAtUtc:O}).");
 
-        return inverse ? 1m / latest.Close : latest.Close;
+        decimal conversionRate = inverse ? 1m / latest.Close : latest.Close;
+        return new HistoricalCurrencyConversion(conversionRate, latest);
     }
 
     public static decimal CalculatePriceProfitEur(

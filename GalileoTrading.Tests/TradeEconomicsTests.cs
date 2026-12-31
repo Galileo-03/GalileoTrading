@@ -70,13 +70,30 @@ public sealed class TradeEconomicsTests
     [Fact]
     public void CTraderLotSizeCents_ConvertsToApiUnitsAndContractSize()
     {
-        Assert.Equal(100000, TradeEconomicsCalculator.GetApiUnitsPerLot(10000000));
+        Assert.Equal(10000000, TradeEconomicsCalculator.GetApiUnitsPerLot(10000000));
         Assert.Equal(100000m, TradeEconomicsCalculator.GetContractSizePerLot(10000000));
-        Assert.Equal(100, TradeEconomicsCalculator.GetApiUnitsPerLot(10000));
+        Assert.Equal(10000, TradeEconomicsCalculator.GetApiUnitsPerLot(10000));
         Assert.Equal(100m, TradeEconomicsCalculator.GetContractSizePerLot(10000));
         Assert.Equal(0, TradeEconomicsCalculator.GetApiUnitsPerLot(0));
-        Assert.Equal(0, TradeEconomicsCalculator.GetApiUnitsPerLot(101));
+        Assert.Equal(101, TradeEconomicsCalculator.GetApiUnitsPerLot(101));
         Assert.Equal(0m, TradeEconomicsCalculator.GetContractSizePerLot(0));
+    }
+
+    [Fact]
+    public void CTraderVolumeAndLotSizeUseSameCentiUnitScaleForExposureAndPnl()
+    {
+        const long protocolLotSize = 10_000_000;
+        const long protocolVolume = 100_000;
+        decimal lots = TradeEconomicsCalculator.CalculateLots(protocolVolume, protocolLotSize);
+        decimal contractUnits = lots * TradeEconomicsCalculator.GetContractSizePerLot(protocolLotSize);
+        decimal profit = TradeEconomicsCalculator.CalculatePriceProfitEur(
+            "BUY", protocolVolume, protocolLotSize, 100_000m,
+            entryPrice: 1.1000m, exitPrice: 1.1001m,
+            quoteCurrency: "EUR", accountCurrency: "EUR", quoteToAccountCurrencyRate: null);
+
+        Assert.Equal(0.01m, lots);
+        Assert.Equal(1_000m, contractUnits);
+        Assert.Equal(0.1m, profit);
     }
 
     [Fact]
@@ -198,10 +215,31 @@ public sealed class TradeEconomicsTests
             new HistoricalFxRate(Utc(10, 1), 1.5m)
         ]);
 
-        Assert.Equal(1.25m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
-            rates, "EUR", "USD", Utc(10, 0), TimeSpan.FromMinutes(5)));
         Assert.Equal(1.5m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            rates, "EUR", "USD", Utc(10, 2), TimeSpan.FromMinutes(5)));
+        Assert.Equal(1.25m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
             rates, "EUR", "USD", Utc(10, 1), TimeSpan.FromMinutes(5)));
+    }
+
+    [Fact]
+    public void HistoricalFxRate_DoesNotUseCloseFromTheSameUnfinishedMinute()
+    {
+        var rates = new HistoricalCurrencyRateSeries("EUR", "USD",
+        [
+            new HistoricalFxRate(Utc(10, 0), 1.25m),
+            new HistoricalFxRate(Utc(10, 1), 1.5m)
+        ]);
+
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+                rates, "EUR", "USD", Utc(10, 0), TimeSpan.FromMinutes(5)));
+        var conversion = TradeEconomicsCalculator.GetHistoricalCurrencyConversion(
+            rates, "EUR", "USD", Utc(10, 1), TimeSpan.FromMinutes(5));
+
+        Assert.Contains("dokončený historický M1 kurz", exception.Message);
+        Assert.Equal(1.25m, conversion.Rate);
+        Assert.Equal(Utc(10, 0), conversion.SourceRate?.TimeUtc);
+        Assert.Equal(Utc(10, 1), conversion.SourceRate?.AvailableAtUtc);
     }
 
     [Fact]
@@ -211,7 +249,7 @@ public sealed class TradeEconomicsTests
             [new HistoricalFxRate(Utc(10, 0), 1.25m)]);
 
         decimal usdToEur = TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
-            rates, "USD", "EUR", Utc(10, 0), TimeSpan.FromMinutes(5));
+            rates, "USD", "EUR", Utc(10, 1), TimeSpan.FromMinutes(5));
         decimal profitEur = TradeEconomicsCalculator.CalculatePriceProfitEur(
             "BUY", volume: 100, lotSize: 100, contractSizePerLot: 100m,
             entryPrice: 2000m, exitPrice: 2001m, quoteCurrency: "USD", accountCurrency: "EUR",
@@ -229,12 +267,12 @@ public sealed class TradeEconomicsTests
 
         Assert.Throws<InvalidOperationException>(() =>
             TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
-                rates, "USD", "EUR", Utc(10, 6), TimeSpan.FromMinutes(5)));
+                rates, "USD", "EUR", Utc(10, 7), TimeSpan.FromMinutes(5)));
         Assert.Equal(0.8m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
             rates, "USD", "EUR", Utc(10, 0).AddDays(7), TimeSpan.FromDays(7)));
-        Assert.Contains("chybí historický kurz", Assert.Throws<InvalidOperationException>(() =>
+        Assert.Contains("chybí dokončený historický M1 kurz", Assert.Throws<InvalidOperationException>(() =>
             TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
-                rates, "USD", "EUR", Utc(9, 59), TimeSpan.Zero)).Message);
+                rates, "USD", "EUR", Utc(9, 58), TimeSpan.Zero)).Message);
     }
 
     [Fact]
@@ -263,7 +301,7 @@ public sealed class TradeEconomicsTests
 
         Assert.Equal(2, rates.Rates.Count);
         Assert.Equal(1.25m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
-            rates, "EUR", "USD", timestamp, TimeSpan.FromMinutes(5)));
+            rates, "EUR", "USD", timestamp.AddMinutes(1), TimeSpan.FromMinutes(5)));
     }
 
     [Fact]
@@ -355,7 +393,7 @@ public sealed class TradeEconomicsTests
     }
 
     [Fact]
-    public void Backtest_AcceptsLiveScalarFxWhenHistoricalSeriesIsNotNeeded()
+    public void Backtest_RejectsScalarFxForHistoricalSimulation()
     {
         var parameters = ValidBacktestParameters();
         parameters.QuoteCurrency = "USD";
@@ -363,9 +401,10 @@ public sealed class TradeEconomicsTests
         parameters.HistoricalCurrencyRates = null;
         parameters.QuoteToAccountCurrencyRate = 0.90m;
 
-        var result = new ReversalBacktester().Run([], 1000m, parameters);
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            new ReversalBacktester().Run([], 1000m, parameters));
 
-        Assert.Empty(result.Trades);
+        Assert.Contains("skalární ani aktuální kurz není pro historický backtest povolen", exception.Message);
     }
 
     [Fact]
@@ -381,7 +420,7 @@ public sealed class TradeEconomicsTests
             new ReversalBacktester().Run([], 1000m, parameters));
 
         Assert.Contains("GOLD", exception.Message);
-        Assert.Contains("platný aktuální kurz", exception.Message);
+        Assert.Contains("historická M1 řada", exception.Message);
     }
 
     [Fact]
@@ -399,10 +438,11 @@ public sealed class TradeEconomicsTests
     {
         var parameters = ValidBacktestParameters();
         parameters.QuoteCurrency = "USD";
+        parameters.InstrumentMetadataFromCTrader = true;
         var historicalRates = new HistoricalCurrencyRateSeries("EUR", "USD",
         [
-            new HistoricalFxRate(Utc(10, 0), 1.25m),
-            new HistoricalFxRate(Utc(10, 1), 1.25m)
+            new HistoricalFxRate(Utc(9, 59), 1.25m),
+            new HistoricalFxRate(Utc(10, 0), 1.25m)
         ]);
         parameters.HistoricalCurrencyRates = historicalRates;
         var candles = new[]
@@ -419,6 +459,7 @@ public sealed class TradeEconomicsTests
         Assert.Equal(100, results[0].Parameters.LotSize);
         Assert.Equal(2m, results[0].Parameters.ContractSizePerLot);
         Assert.Equal("USD", results[0].Parameters.QuoteCurrency);
+        Assert.True(results[0].Parameters.InstrumentMetadataFromCTrader);
         Assert.Same(historicalRates, results[0].Parameters.HistoricalCurrencyRates);
     }
 

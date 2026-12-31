@@ -1,6 +1,11 @@
 namespace GalileoTrading.Models;
 
-public sealed record HistoricalFxRate(DateTime TimeUtc, decimal Close);
+public sealed record HistoricalFxRate(DateTime TimeUtc, decimal Close)
+{
+    public DateTime AvailableAtUtc => TimeUtc.AddMinutes(1);
+}
+
+public sealed record HistoricalCurrencyConversion(decimal Rate, HistoricalFxRate? SourceRate);
 
 public sealed class HistoricalCurrencyRateSeries
 {
@@ -18,8 +23,9 @@ public sealed class HistoricalCurrencyRateSeries
         var uniqueRates = new List<HistoricalFxRate>(orderedRates.Length);
         foreach (var rate in orderedRates)
         {
-            if (rate.TimeUtc.Kind != DateTimeKind.Utc || rate.Close <= 0m)
-                throw new ArgumentException("Historické kurzy musí mít čas v UTC a kladnou zavírací cenu.", nameof(rates));
+            if (rate.TimeUtc.Kind != DateTimeKind.Utc ||
+                rate.TimeUtc.Ticks % TimeSpan.TicksPerMinute != 0 || rate.Close <= 0m)
+                throw new ArgumentException("Historické M1 kurzy musí mít čas začátku v celé minutě UTC a kladnou zavírací cenu.", nameof(rates));
             if (uniqueRates.Count > 0 && uniqueRates[^1].TimeUtc == rate.TimeUtc)
             {
                 if (uniqueRates[^1].Close != rate.Close)
@@ -79,6 +85,7 @@ public sealed class ReversalStrategyParameters
     public decimal? QuoteToAccountCurrencyRate { get; set; }
     public HistoricalCurrencyRateSeries? HistoricalCurrencyRates { get; set; }
     public TimeSpan HistoricalCurrencyRateMaximumAge { get; set; } = TimeSpan.FromDays(7);
+    public bool InstrumentMetadataFromCTrader { get; set; }
     public bool SwapFree { get; set; }
     public bool IncludePreviousTradePeriod { get; set; } = true;
     public decimal StopLossEur { get; set; } = 5m;
@@ -98,6 +105,13 @@ public sealed class BacktestTrade
     public string AccountCurrency { get; set; } = "";
     public decimal? EntryQuoteToAccountCurrencyRate { get; set; }
     public decimal? QuoteToAccountCurrencyRate { get; set; }
+    public DateTime? EntryFxSourceTimeUtc { get; set; }
+    public DateTime? EntryFxAvailableAtUtc { get; set; }
+    public decimal? EntryFxSourceClose { get; set; }
+    public DateTime? ExitFxSourceTimeUtc { get; set; }
+    public DateTime? ExitFxAvailableAtUtc { get; set; }
+    public decimal? ExitFxSourceClose { get; set; }
+    public bool FxRateUsedFromCompletedPriorCandle { get; set; }
     public long Volume { get; set; }
     public decimal Lots { get; set; }
     public long LotSize { get; set; }
@@ -110,6 +124,10 @@ public sealed class BacktestTrade
     public decimal EntryCandleHigh { get; set; }
     public decimal EntryCandleLow { get; set; }
     public decimal EntryCandleClose { get; set; }
+    public decimal ExitCandleOpen { get; set; }
+    public decimal ExitCandleHigh { get; set; }
+    public decimal ExitCandleLow { get; set; }
+    public decimal ExitCandleClose { get; set; }
     public decimal InitialStopLossEur { get; set; }
     public decimal? InitialStopLossLevelMarketPrice { get; set; }
     public bool StopLossAlreadyCrossedAtEntryOpen { get; set; }
@@ -126,6 +144,13 @@ public sealed class BacktestTrade
     public decimal SpreadEur { get; set; }
     public decimal MarginEur { get; set; }
     public decimal PositionNotionalEur { get; set; }
+    public decimal MarginLeverageNotionalEstimateEur { get; set; }
+    public decimal ExposureDifferencePercent { get; set; }
+    public bool ExposureMetadataFromCTrader { get; set; }
+    public bool ExposureDifferenceExceedsThreshold { get; set; }
+    public bool IsGapExit { get; set; }
+    public decimal GapPriceDifference { get; set; }
+    public bool MultipleExitLevelsHit { get; set; }
     public decimal GrossProfitEur { get; set; }
     public decimal ProfitEur { get; set; }
     public decimal GrossPriceProfitEur { get; set; }
@@ -169,6 +194,10 @@ public sealed class BacktestResult
     public decimal TotalLosingProfitEur { get; set; }
     public decimal AverageWinningProfitEur { get; set; }
     public decimal AverageLosingProfitEur { get; set; }
+    public decimal MedianWinningProfitEur { get; set; }
+    public decimal MedianLosingProfitEur { get; set; }
+    public decimal LargestWinningProfitEur { get; set; }
+    public decimal LargestLosingProfitEur { get; set; }
     public decimal? ProfitFactor { get; set; }
     public int TakeProfitExitCount { get; set; }
     public int TrailingStopExitCount { get; set; }
@@ -185,7 +214,18 @@ public sealed class BacktestResult
     public int SixToFifteenMinuteDurationTradeCount { get; set; }
     public int OverFifteenMinuteDurationTradeCount { get; set; }
     public int SameCandleStopLossAndTakeProfitCount { get; set; }
+    public int ProfitsOverTwoTimesTakeProfitCount { get; set; }
+    public int ProfitsOverFiveTimesTakeProfitCount { get; set; }
+    public int ProfitsOverTenTimesTakeProfitCount { get; set; }
+    public int LossesOverTwoTimesStopLossCount { get; set; }
+    public int LossesOverFiveTimesStopLossCount { get; set; }
+    public int GapExitCount { get; set; }
+    public int MultipleExitLevelsHitCount { get; set; }
+    public int MaterialExposureMismatchCount { get; set; }
+    public int TradesUsingCompletedHistoricalFxCount { get; set; }
+    public int TradesWithUnverifiedMetadataCount { get; set; }
     public decimal MaximumDrawdownEur { get; set; }
+    public decimal ExposureMismatchThresholdPercent { get; set; } = 5m;
     public int TimeframeMinutes { get; set; } = 1;
     public string SpreadModel { get; set; } = "Konstantní modelový spread z instrument metadata";
     public string SwapStatus { get; set; } = "Neověřeno";
@@ -193,6 +233,10 @@ public sealed class BacktestResult
     public string CommissionStatus { get; set; } = "Komise nejsou dostupná data; výsledky nejsou počítány s komisemi.";
     public bool HistoricalFxUsed { get; set; }
     public string FxStatus { get; set; } = "Nejsou použity historické měnové kurzy.";
+    public string ExposureValidationStatus { get; set; } = "Expozice není ověřena.";
+    public string PricePrecisionStatus { get; set; } = "Minimální cenový krok instrumentu není ověřen.";
+    public BacktestTrade? LargestWinningTrade { get; set; }
+    public BacktestTrade? LargestLosingTrade { get; set; }
     public string AmbiguousM1Rule { get; set; } = "Při nejednoznačném TP/SL je vybrán horší výsledek.";
     public IReadOnlyList<BacktestTrade> Trades { get; set; } = [];
 }
