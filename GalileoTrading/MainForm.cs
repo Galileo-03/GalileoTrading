@@ -11,6 +11,7 @@ public partial class MainForm : Form
     private readonly CTraderApi _api = null!;
     private AppConfig _config = null!;
     private bool _runtimeInitialized;
+    private bool _refreshingAccount;
     private AccountSummary? _accountSummary;
     private IReadOnlyList<InstrumentCatalogItem> _catalogItems = [];
     private IReadOnlyList<OpenPosition> _openPositions = [];
@@ -438,16 +439,28 @@ public partial class MainForm : Form
         }
         else if (columnName == "BacktestAction")
         {
+            if (_refreshingAccount)
+            {
+                MessageBox.Show(this, "Probíhá načítání aktuálního stavu účtu. Simulaci spusť až po jeho dokončení.",
+                    "Načítání účtu", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
             if (_api.AccountId == 0)
             {
                 MessageBox.Show(this, "Nejprve se přihlas k cTraderu.", "Simulace", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            SimulationCapitalSelection capital;
+            long accountId = _api.AccountId;
+            BacktestAccountContext? accountContext;
             try
             {
-                capital = SimulationCapitalResolver.Resolve(_accountSummary);
+                accountContext = await BacktestAccountContextLoader.LoadAsync(RefreshAccountAsync);
+                if (accountContext is null)
+                    return;
+                if (_api.AccountId != accountId || accountContext.Account.AccountId != accountId)
+                    throw new InvalidOperationException("Účet cTrader se během načítání změnil; simulace nebyla spuštěna.");
             }
             catch (InvalidOperationException exception)
             {
@@ -456,11 +469,11 @@ public partial class MainForm : Form
                 Log("Simulaci nelze spustit: " + exception.Message);
                 return;
             }
-            decimal accountLeverage = _accountSummary?.Leverage ?? 0m;
-            bool swapFree = _accountSummary?.SwapFree ?? false;
-            string accountCurrency = _accountSummary?.DepositCurrency ?? _api.AccountCurrency;
-            using var dialog = new BacktestForm(_database, _api, _api.AccountId, item, _config,
-                capital.Amount, accountLeverage, accountCurrency, swapFree, SaveConfig, capital, Log);
+            AccountSummary currentAccount = accountContext.Account;
+            SimulationCapitalSelection capital = accountContext.Capital;
+            using var dialog = new BacktestForm(_database, _api, currentAccount.AccountId, item, _config,
+                capital.Amount, currentAccount.Leverage, currentAccount.DepositCurrency,
+                currentAccount.SwapFree, SaveConfig, capital, Log);
             dialog.ShowDialog(this);
             SaveConfig();
         }
@@ -695,8 +708,12 @@ public partial class MainForm : Form
         }
     }
 
-    private async Task RefreshAccountAsync()
+    private async Task<AccountSummary?> RefreshAccountAsync()
     {
+        if (_refreshingAccount)
+            return null;
+
+        _refreshingAccount = true;
         try
         {
             SetBusy(true);
@@ -729,15 +746,18 @@ public partial class MainForm : Form
                 $"IB bonus: {summary.IbBonus:N2} {currency}\n" +
                 $"Nevyplatitelný bonus: {summary.NonWithdrawableBonus:N2} {currency}\n\n" +
                 $"Načteno: {summary.UpdatedAtUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}";
+            return summary;
         }
         catch (Exception ex)
         {
             lblAccountSummary.Text = "Údaje účtu se nepodařilo načíst.";
             Log("CHYBA ÚČTU: " + ex.Message);
             ShowError("Načtení informací o účtu se nezdařilo", ex);
+            return null;
         }
         finally
         {
+            _refreshingAccount = false;
             SetBusy(false);
         }
     }

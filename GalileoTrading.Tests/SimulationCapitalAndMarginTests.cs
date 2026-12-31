@@ -6,6 +6,79 @@ namespace GalileoTrading.Tests;
 public sealed class SimulationCapitalAndMarginTests
 {
     [Fact]
+    public async Task BacktestAccountContextLoader_UsesFreshRefreshResultRatherThanStaleSummary()
+    {
+        var stale = new AccountSummary
+        {
+            AccountId = 42,
+            DepositCurrency = "EUR",
+            Balance = 1000m,
+            BalanceIsAvailable = true,
+            UsedMargin = 900m,
+            UsedMarginIsAvailable = true
+        };
+        var refreshed = new AccountSummary
+        {
+            AccountId = 42,
+            DepositCurrency = "EUR",
+            Balance = 1200m,
+            BalanceIsAvailable = true,
+            UsedMargin = 475m,
+            UsedMarginIsAvailable = true
+        };
+        int refreshCalls = 0;
+
+        var context = await BacktestAccountContextLoader.LoadAsync(() =>
+        {
+            refreshCalls++;
+            return Task.FromResult<AccountSummary?>(refreshed);
+        });
+
+        Assert.Equal(1, refreshCalls);
+        Assert.NotSame(stale, context?.Account);
+        Assert.Same(refreshed, context?.Account);
+        Assert.Equal(725m, context?.Capital.Amount);
+    }
+
+    [Fact]
+    public async Task BacktestAccountContextLoader_ReturnsNoContextWhenRefreshIsUnavailable()
+    {
+        var context = await BacktestAccountContextLoader.LoadAsync(
+            () => Task.FromResult<AccountSummary?>(null));
+
+        Assert.Null(context);
+    }
+
+    [Fact]
+    public async Task BacktestAccountContextLoader_RejectsIncompleteFreshAccountData()
+    {
+        var incomplete = new AccountSummary
+        {
+            AccountId = 42,
+            DepositCurrency = "EUR",
+            Balance = 1200m,
+            BalanceIsAvailable = true,
+            UsedMargin = 0m,
+            UsedMarginIsAvailable = false
+        };
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            BacktestAccountContextLoader.LoadAsync(() => Task.FromResult<AccountSummary?>(incomplete)));
+
+        Assert.Contains("UsedMargin nelze bezpečně ověřit", exception.Message);
+    }
+
+    [Fact]
+    public async Task BacktestAccountContextLoader_PropagatesRefreshApiFailure()
+    {
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            BacktestAccountContextLoader.LoadAsync(() =>
+                Task.FromException<AccountSummary?>(new InvalidOperationException("API offline"))));
+
+        Assert.Equal("API offline", exception.Message);
+    }
+
+    [Fact]
     public void Resolve_UsesReportedFreeMarginWhenAvailable()
     {
         var account = new AccountSummary

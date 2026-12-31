@@ -2,6 +2,21 @@ using GalileoTrading.Models;
 
 namespace GalileoTrading.Services;
 
+public sealed record BacktestAccountContext(AccountSummary Account, SimulationCapitalSelection Capital);
+
+public static class BacktestAccountContextLoader
+{
+    public static async Task<BacktestAccountContext?> LoadAsync(
+        Func<Task<AccountSummary?>> refreshCurrentAccountAsync)
+    {
+        ArgumentNullException.ThrowIfNull(refreshCurrentAccountAsync);
+        AccountSummary? account = await refreshCurrentAccountAsync();
+        return account is null
+            ? null
+            : new BacktestAccountContext(account, SimulationCapitalResolver.Resolve(account));
+    }
+}
+
 public static class SimulationCapitalResolver
 {
     public static SimulationCapitalSelection Resolve(AccountSummary? account)
