@@ -173,9 +173,10 @@ public sealed class CTraderApi : IDisposable
                         ? GetAssetCode(quoteAsset) : "",
                     Digits = metadata?.Digits ?? 0,
                     PipPosition = metadata?.HasPipPosition == true ? metadata.PipPosition : null,
-                    LotSizeUnits = metadata?.HasLotSize == true ? (decimal)metadata.LotSize / 100m : 0m,
+                    LotSizeUnits = metadata?.HasLotSize == true
+                        ? TradeEconomicsCalculator.GetContractSizePerLot(metadata.LotSize) : 0m,
                     ContractSizePerLot = metadata?.HasLotSize == true && metadata.LotSize > 0
-                        ? (decimal)metadata.LotSize / 100m : null,
+                        ? TradeEconomicsCalculator.GetContractSizePerLot(metadata.LotSize) : null,
                     SwapLong = metadata?.HasSwapLong == true ? (decimal)metadata.SwapLong : null,
                     SwapShort = metadata?.HasSwapShort == true ? (decimal)metadata.SwapShort : null,
                     SwapCalculationType = metadata?.HasSwapCalculationType == true ? metadata.SwapCalculationType.ToString() : "",
@@ -187,7 +188,8 @@ public sealed class CTraderApi : IDisposable
                     MinVolume = metadata?.MinVolume ?? 0,
                     MaxVolume = metadata?.HasMaxVolume == true ? metadata.MaxVolume : 0,
                     StepVolume = metadata?.StepVolume ?? 0,
-                    LotSize = metadata?.LotSize ?? 0
+                    LotSize = metadata?.HasLotSize == true
+                        ? TradeEconomicsCalculator.GetApiUnitsPerLot(metadata.LotSize) : 0
                 };
             })
             .OrderBy(symbol => symbol.Code, StringComparer.OrdinalIgnoreCase)

@@ -68,6 +68,18 @@ public sealed class TradeEconomicsTests
     }
 
     [Fact]
+    public void CTraderLotSizeCents_ConvertsToApiUnitsAndContractSize()
+    {
+        Assert.Equal(100000, TradeEconomicsCalculator.GetApiUnitsPerLot(10000000));
+        Assert.Equal(100000m, TradeEconomicsCalculator.GetContractSizePerLot(10000000));
+        Assert.Equal(100, TradeEconomicsCalculator.GetApiUnitsPerLot(10000));
+        Assert.Equal(100m, TradeEconomicsCalculator.GetContractSizePerLot(10000));
+        Assert.Equal(0, TradeEconomicsCalculator.GetApiUnitsPerLot(0));
+        Assert.Equal(0, TradeEconomicsCalculator.GetApiUnitsPerLot(101));
+        Assert.Equal(0m, TradeEconomicsCalculator.GetContractSizePerLot(0));
+    }
+
+    [Fact]
     public void CalculateLots_ConvertsApiUnitsToLots()
     {
         Assert.Equal(2.5m, TradeEconomicsCalculator.CalculateLots(250, 100));
@@ -210,17 +222,18 @@ public sealed class TradeEconomicsTests
     }
 
     [Fact]
-    public void HistoricalFxRate_RejectsStaleOrUnavailableRate()
+    public void HistoricalFxRate_CarriesLastRateForwardAcrossHolidayGap()
     {
         var rates = new HistoricalCurrencyRateSeries("EUR", "USD",
             [new HistoricalFxRate(Utc(10, 0), 1.25m)]);
 
-        Assert.Contains("zastaralý", Assert.Throws<InvalidOperationException>(() =>
-            TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
-                rates, "USD", "EUR", Utc(10, 6), TimeSpan.FromMinutes(5))).Message);
+        Assert.Equal(0.8m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            rates, "USD", "EUR", Utc(10, 6), TimeSpan.FromMinutes(5)));
+        Assert.Equal(0.8m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            rates, "USD", "EUR", Utc(10, 0).AddDays(7), TimeSpan.Zero));
         Assert.Contains("chybí historický kurz", Assert.Throws<InvalidOperationException>(() =>
             TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
-                rates, "USD", "EUR", Utc(9, 59), TimeSpan.FromMinutes(5))).Message);
+                rates, "USD", "EUR", Utc(9, 59), TimeSpan.Zero)).Message);
     }
 
     [Fact]
@@ -338,6 +351,36 @@ public sealed class TradeEconomicsTests
 
         Assert.Contains("GOLD", exception.Message);
         Assert.Contains("historická M1", exception.Message);
+    }
+
+    [Fact]
+    public void Backtest_AcceptsLiveScalarFxWhenHistoricalSeriesIsNotNeeded()
+    {
+        var parameters = ValidBacktestParameters();
+        parameters.QuoteCurrency = "USD";
+        parameters.AccountCurrency = "EUR";
+        parameters.HistoricalCurrencyRates = null;
+        parameters.QuoteToAccountCurrencyRate = 0.90m;
+
+        var result = new ReversalBacktester().Run([], 1000m, parameters);
+
+        Assert.Empty(result.Trades);
+    }
+
+    [Fact]
+    public void Backtest_RejectsMissingLiveAndHistoricalFx()
+    {
+        var parameters = ValidBacktestParameters();
+        parameters.QuoteCurrency = "USD";
+        parameters.AccountCurrency = "EUR";
+        parameters.HistoricalCurrencyRates = null;
+        parameters.QuoteToAccountCurrencyRate = null;
+
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            new ReversalBacktester().Run([], 1000m, parameters));
+
+        Assert.Contains("GOLD", exception.Message);
+        Assert.Contains("platný aktuální kurz", exception.Message);
     }
 
     [Fact]

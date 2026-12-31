@@ -250,11 +250,12 @@ EUR. Nejde o nominální hodnotu pozice.
 
 -   UI má zobrazovat a umožnit zadat marži v EUR.
 -   Minimální objem a krok objemu načítej z API metadat instrumentu.
--   Objem Open API i `LotSize` jsou podle cTrader protokolu v setinách
-     jednotky; poměr `Volume / LotSize` určuje počet lotů a velikost
-     kontraktu na lot se odvozuje ze symbolového `LotSize / 100`. Pokud
-     symbol `LotSize` neposkytne, výpočet se odmítne místo univerzálního
-     fallbacku. Minimum, maximum a krok se validují proti konkrétnímu symbolu.
+-   cTrader pole `LotSize` je podle Open API dokumentace velikost lotu v centech.
+     Aplikace převede `LotSize / 100` na API units na jeden lot i na ekonomickou
+     velikost kontraktu. Pole `Volume` reprezentuje Open API units a počet lotů
+     se vypočte jako `Volume / API_units_na_lot`. Pokud `LotSize` chybí nebo není
+     dělitelné 100, výpočet se odmítne místo univerzálního fallbacku. Minimum,
+     maximum a krok se validují proti konkrétnímu symbolu.
      Reálné zadání objemu a příkazu je třeba ověřit na demo účtu.
 -   Monitor při prvním spuštění odhaduje marži pro platné objemy v rozsahu
      instrumentu a volí největší objem, jehož konzervativní BUY/SELL marže
@@ -367,8 +368,10 @@ zobrazuje odhad nákladu celého spreadu v EUR vedle swapu. Měny kotace se mapu
 asset ID a kódu assetu cTrader; pro rozdílnou měnu kotace a EUR účet simulace
 načte přímý nebo obrácený měnový symbol podle asset ID a použije jeho historické
 M1 Close kurzy zarovnané podle času. Obrácený pár se matematicky invertuje.
-Kurz starší než pět minut nebo chybějící historické pokrytí zastaví výpočet;
-aktuální/ruční kurz se nikdy nepoužívá jako náhrada historického. Převodní M1
+Poslední dostupný historický kurz se při chybějících svíčkách nebo svátcích
+přenáší (carry-forward) až do vydání dalšího kurzu. Budoucí kurz se nikdy nepoužije;
+chybějící kurz před první dostupnou svíčkou stále zastaví výpočet. Aktuální/ruční
+kurz se nikdy nepoužívá jako náhrada historického. Převodní M1
 řada se načítá při běhu a neukládá do SQLite. Grid obsahuje ceny instrumentu i ceny exekuce. Pokud je limit
 souběžných obchodů plný, signálový extrém se nespotřebuje a lze jej otevřít po
 uvolnění slotu, pokud podmínka stále platí. Použitý extrém se eviduje podle

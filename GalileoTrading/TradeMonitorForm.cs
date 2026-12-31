@@ -16,6 +16,11 @@ public sealed partial class TradeMonitorForm : Form
     private Action<string>? _log;
     private Action? _persist;
     private IDisposable? _spotSubscription;
+    private IDisposable? _fxSpotSubscription;
+    private CurrencyConversionSymbol? _fxConversion;
+    private decimal? _liveFxRate;
+    private DateTimeOffset _lastFxQuoteAtUtc;
+    private TaskCompletionSource<decimal>? _fxQuoteReceived;
     private ReversalStrategyParameters? _strategyParameters;
     private CandleRow? _liveCandle;
     private decimal? _bid;
@@ -292,8 +297,17 @@ public sealed partial class TradeMonitorForm : Form
         }
         if (!string.Equals(_instrument.QuoteAssetCode, _accountCurrency, StringComparison.OrdinalIgnoreCase))
         {
-            reason = $"Sledování instrumentu {_instrument.Code} v měně kotace {_instrument.QuoteAssetCode} zatím nemá bezpečně dostupnou živou/historickou konverzi na EUR.";
-            return false;
+            _fxConversion = CurrencyConversionResolver.ResolveQuoteToAccount(
+                _instrument.QuoteAssetCode, _accountCurrency, _api.Symbols);
+            if (_fxConversion is null)
+            {
+                reason = $"Instrument {_instrument.Code}: chybí dostupný měnový pár pro převod {_instrument.QuoteAssetCode}/{_accountCurrency}.";
+                return false;
+            }
+        }
+        else
+        {
+            _fxConversion = null;
         }
         if (_instrument.ContractSizePerLot is not > 0m)
         {
@@ -335,6 +349,7 @@ public sealed partial class TradeMonitorForm : Form
         {
             _effectiveLeverage = await api.GetEffectiveLeverageAsync(instrument.Id);
             await InitializeVolumeSizingAsync(api, instrument);
+            await EnsureLiveFxAsync(api);
             _strategyParameters = BuildStrategyParameters(instrument);
             chartLive.SetMeasurementContext(_strategyParameters, _strategyParameters.MarginPerTradeEur);
             DateTimeOffset to = DateTimeOffset.UtcNow;
@@ -383,6 +398,8 @@ public sealed partial class TradeMonitorForm : Form
         }
         catch
         {
+            _fxSpotSubscription?.Dispose();
+            _fxSpotSubscription = null;
             _monitoring = false;
             monitorTimer.Stop();
             grpParameters.Enabled = true;
@@ -393,6 +410,70 @@ public sealed partial class TradeMonitorForm : Form
             UseWaitCursor = false;
             btnMonitor.Enabled = true;
         }
+    }
+
+    private async Task EnsureLiveFxAsync(CTraderApi api)
+    {
+        var instrument = _instrument;
+        if (instrument is null)
+            throw new InvalidOperationException("Instrument pro živý měnový převod není vybraný.");
+        if (string.Equals(instrument.QuoteAssetCode, _accountCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            _liveFxRate = null;
+            _lastFxQuoteAtUtc = DateTimeOffset.UtcNow;
+            return;
+        }
+
+        var conversion = _fxConversion ?? throw new InvalidOperationException(
+            $"Instrument {instrument.Code}: měnový převod {instrument.QuoteAssetCode}/{_accountCurrency} nebyl vyřešen.");
+        _liveFxRate = null;
+        _lastFxQuoteAtUtc = DateTimeOffset.MinValue;
+        _fxQuoteReceived = new TaskCompletionSource<decimal>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fxSpotSubscription?.Dispose();
+        _fxSpotSubscription = await api.SubscribeSpotsAsync(conversion.Instrument.Id, ApplyFxQuote);
+        try
+        {
+            await _fxQuoteReceived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        catch
+        {
+            _fxSpotSubscription.Dispose();
+            _fxSpotSubscription = null;
+            throw new InvalidOperationException(
+                $"Instrument {instrument.Code}: měnový převodný pár {conversion.Instrument.Code} neposkytl aktuální kurz během 10 sekund.");
+        }
+    }
+
+    private void ApplyFxQuote(SpotQuote quote)
+    {
+        if (InvokeRequired)
+        {
+            BeginInvoke((Action)(() => ApplyFxQuote(quote)));
+            return;
+        }
+
+        if (quote.Bid is not > 0m && quote.Ask is not > 0m)
+            return;
+        decimal conversionPrice = quote.Bid.HasValue && quote.Ask.HasValue
+            ? (quote.Bid.Value + quote.Ask.Value) / 2m
+            : quote.Bid ?? quote.Ask!.Value;
+        if (conversionPrice <= 0m)
+            return;
+
+        var conversion = _fxConversion;
+        if (conversion is null)
+            return;
+        decimal rate = conversion.Inverse ? 1m / conversionPrice : conversionPrice;
+        if (rate <= 0m)
+            return;
+
+        _liveFxRate = rate;
+        _lastFxQuoteAtUtc = quote.ReceivedAtUtc;
+        if (_instrument is not null)
+            _instrument.QuoteToAccountCurrencyRate = rate;
+        if (_strategyParameters is not null)
+            _strategyParameters.QuoteToAccountCurrencyRate = rate;
+        _fxQuoteReceived?.TrySetResult(rate);
     }
 
     private async Task InitializeVolumeSizingAsync(CTraderApi api, InstrumentConfig instrument)
@@ -528,7 +609,7 @@ public sealed partial class TradeMonitorForm : Form
             ContractSizePerLot = instrument.ContractSizePerLot ?? 0m,
             QuoteCurrency = instrument.QuoteAssetCode,
             AccountCurrency = _accountCurrency,
-            QuoteToAccountCurrencyRate = instrument.QuoteToAccountCurrencyRate,
+            QuoteToAccountCurrencyRate = _liveFxRate ?? instrument.QuoteToAccountCurrencyRate,
             SwapFree = _swapFree,
             IncludePreviousTradePeriod = chkIncludePreviousTradePeriod.Checked,
             TakeProfitEur = nudTakeProfit.Value,
@@ -709,7 +790,15 @@ public sealed partial class TradeMonitorForm : Form
     private async Task EvaluateSignalsAsync()
     {
         if (!_monitoring || _strategyParameters is null)
+        {
             return;
+        }
+        if (!string.Equals(_strategyParameters.QuoteCurrency, _strategyParameters.AccountCurrency, StringComparison.OrdinalIgnoreCase) &&
+            (!_liveFxRate.HasValue || DateTimeOffset.UtcNow - _lastFxQuoteAtUtc > TimeSpan.FromSeconds(15)))
+        {
+            lblStatus.Text = "Signál pozastaven: měnový převodný kurz není čerstvý.";
+            return;
+        }
         if (_handlingSignal)
         {
             _evaluationRequested = true;
@@ -868,8 +957,14 @@ public sealed partial class TradeMonitorForm : Form
         monitorTimer.Stop();
         _monitoring = false;
         _spotSubscription?.Dispose();
+        _fxSpotSubscription?.Dispose();
         bool hadSubscription = _spotSubscription is not null;
+        bool hadFxSubscription = _fxSpotSubscription is not null;
+        var fxInstrumentId = _fxConversion?.Instrument.Id;
         _spotSubscription = null;
+        _fxSpotSubscription = null;
+        _liveFxRate = null;
+        _lastFxQuoteAtUtc = DateTimeOffset.MinValue;
         if (!_closing && !IsDisposed)
         {
             btnMonitor.Text = "Spustit sledování";
@@ -892,6 +987,17 @@ public sealed partial class TradeMonitorForm : Form
                 if (!_closing && !IsDisposed)
                     MessageBox.Show(this, ex.Message, "Odhlášení spot streamu se nezdařilo",
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        if (hadFxSubscription && api is not null && fxInstrumentId.HasValue)
+        {
+            try
+            {
+                await api.UnsubscribeSpotsAsync(fxInstrumentId.Value);
+            }
+            catch (Exception ex)
+            {
+                _log?.Invoke($"CHYBA odhlášení měnového spot streamu: {ex.Message}");
             }
         }
     }

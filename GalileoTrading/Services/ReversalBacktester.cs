@@ -29,9 +29,10 @@ public sealed class ReversalBacktester
         if (string.IsNullOrWhiteSpace(parameters.AccountCurrency))
             throw new InvalidOperationException($"Instrument {parameters.InstrumentCode}: chybí měna depozitního účtu.");
         if (!parameters.QuoteCurrency.Equals(parameters.AccountCurrency, StringComparison.OrdinalIgnoreCase) &&
-            parameters.HistoricalCurrencyRates is null)
+            parameters.HistoricalCurrencyRates is null &&
+            parameters.QuoteToAccountCurrencyRate is not > 0m)
             throw new InvalidOperationException(
-                $"Instrument {parameters.InstrumentCode}: chybí historická M1 řada pro převod {parameters.QuoteCurrency}/{parameters.AccountCurrency}.");
+                $"Instrument {parameters.InstrumentCode}: chybí historická M1 řada ani platný aktuální kurz pro převod {parameters.QuoteCurrency}/{parameters.AccountCurrency}.");
         if (parameters.StrategyType is not ("TrendContinuation" or "ReversalEntry"))
             throw new ArgumentException($"Nepodporovaný typ strategie '{parameters.StrategyType}'.", nameof(parameters));
         bool isReversalStrategy = parameters.StrategyType == "ReversalEntry";
@@ -45,10 +46,9 @@ public sealed class ReversalBacktester
             .Select(g => g.First())
             .Where(c => c.Close > 0m && c.Low > 0m && c.High > 0m)
             .ToArray();
-        if (!parameters.QuoteCurrency.Equals(parameters.AccountCurrency, StringComparison.OrdinalIgnoreCase))
+        if (!parameters.QuoteCurrency.Equals(parameters.AccountCurrency, StringComparison.OrdinalIgnoreCase) &&
+            parameters.HistoricalCurrencyRates is not null)
         {
-            if (parameters.HistoricalCurrencyRateMaximumAge <= TimeSpan.Zero)
-                throw new InvalidOperationException("Maximální stáří historického měnového kurzu musí být kladné.");
             foreach (var candle in ordered)
             {
                 try
@@ -557,7 +557,8 @@ public sealed class ReversalBacktester
     {
         if (trade.Volume <= 0 || trade.LotSize <= 0 || trade.ContractSizePerLot <= 0m)
             throw new InvalidOperationException($"Instrument {parameters.InstrumentCode}: objemové nebo kontraktové metadata nejsou dostupná pro výpočet cílové ceny.");
-        decimal conversionRate = GetHistoricalQuoteToAccountCurrencyRate(parameters, timeUtc) ?? 1m;
+        decimal conversionRate = GetHistoricalQuoteToAccountCurrencyRate(parameters, timeUtc)
+            ?? throw new InvalidOperationException("Kurz měny kotace účtu není dostupný pro výpočet cílové ceny.");
 
         decimal direction = trade.Side == "BUY" ? 1m : -1m;
         decimal lots = TradeEconomicsCalculator.CalculateLots(trade.Volume, trade.LotSize);
@@ -592,12 +593,16 @@ public sealed class ReversalBacktester
     {
         if (parameters.QuoteCurrency.Equals(parameters.AccountCurrency, StringComparison.OrdinalIgnoreCase))
             return null;
-        var rates = parameters.HistoricalCurrencyRates
-            ?? throw new InvalidOperationException(
-                $"Chybí historická řada {parameters.QuoteCurrency}/{parameters.AccountCurrency}.");
-        return TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
-            rates, parameters.QuoteCurrency, parameters.AccountCurrency, timeUtc,
-            parameters.HistoricalCurrencyRateMaximumAge);
+        if (parameters.HistoricalCurrencyRates is not null)
+        {
+            return TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+                parameters.HistoricalCurrencyRates, parameters.QuoteCurrency, parameters.AccountCurrency, timeUtc,
+                parameters.HistoricalCurrencyRateMaximumAge);
+        }
+        if (parameters.QuoteToAccountCurrencyRate is > 0m)
+            return parameters.QuoteToAccountCurrencyRate;
+        throw new InvalidOperationException(
+            $"Chybí historická řada ani platný aktuální kurz {parameters.QuoteCurrency}/{parameters.AccountCurrency}.");
     }
 
     private static decimal GetExecutionPrice(decimal midPrice, string side, decimal spread, bool isEntry)

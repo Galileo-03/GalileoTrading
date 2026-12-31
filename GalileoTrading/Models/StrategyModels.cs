@@ -78,7 +78,7 @@ public sealed class ReversalStrategyParameters
     public string AccountCurrency { get; set; } = "";
     public decimal? QuoteToAccountCurrencyRate { get; set; }
     public HistoricalCurrencyRateSeries? HistoricalCurrencyRates { get; set; }
-    public TimeSpan HistoricalCurrencyRateMaximumAge { get; set; } = TimeSpan.FromMinutes(5);
+    public TimeSpan HistoricalCurrencyRateMaximumAge { get; set; } = TimeSpan.Zero;
     public bool SwapFree { get; set; }
     public bool IncludePreviousTradePeriod { get; set; } = true;
     public decimal TakeProfitEur { get; set; } = 10m;

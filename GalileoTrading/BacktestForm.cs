@@ -190,7 +190,7 @@ public partial class BacktestForm : Form
                 QuoteCurrency = _instrument.QuoteAssetCode,
                 AccountCurrency = accountCurrency,
                 HistoricalCurrencyRates = historicalCurrencyRates,
-                HistoricalCurrencyRateMaximumAge = TimeSpan.FromMinutes(5),
+                HistoricalCurrencyRateMaximumAge = TimeSpan.Zero,
                 PipPosition = _instrument.PipPosition ?? 0,
                 Digits = _instrument.Digits,
                 SwapFree = _swapFree,
@@ -336,7 +336,7 @@ public partial class BacktestForm : Form
 
         lblStatus.Text = $"Načítám historický měnový kurz {conversionSymbol.Instrument.Code}...";
         var conversionCandles = await _api.LoadM1Async(
-            conversionSymbol.Instrument.Id, new DateTimeOffset(fromUtc), new DateTimeOffset(toUtc),
+            conversionSymbol.Instrument.Id, new DateTimeOffset(fromUtc.AddDays(-7)), new DateTimeOffset(toUtc),
             _ => lblStatus.Text = $"Načítám historický měnový kurz {conversionSymbol.Instrument.Code}...");
         if (conversionCandles.Count == 0)
             throw new InvalidOperationException(

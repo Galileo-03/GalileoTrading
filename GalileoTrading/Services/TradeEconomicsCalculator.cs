@@ -4,6 +4,20 @@ namespace GalileoTrading.Services;
 
 public static class TradeEconomicsCalculator
 {
+    public static long GetApiUnitsPerLot(long lotSizeCents)
+    {
+        if (lotSizeCents <= 0 || lotSizeCents % 100 != 0)
+            return 0;
+        return lotSizeCents / 100;
+    }
+
+    public static decimal GetContractSizePerLot(long lotSizeCents)
+    {
+        if (lotSizeCents <= 0)
+            return 0m;
+        return lotSizeCents / 100m;
+    }
+
     public static decimal CalculateSpreadCostEur(
         decimal marginEur,
         decimal leverage,
@@ -196,8 +210,6 @@ public static class TradeEconomicsCalculator
             throw new InvalidOperationException("Měna zdroje i cíle musí být dostupná pro převod.");
         if (timeUtc.Kind != DateTimeKind.Utc)
             throw new ArgumentException("Čas převodu musí být v UTC.", nameof(timeUtc));
-        if (maximumAge <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(maximumAge), "Maximální stáří kurzu musí být kladné.");
 
         string source = sourceCurrency.Trim();
         string target = targetCurrency.Trim();
@@ -235,9 +247,6 @@ public static class TradeEconomicsCalculator
         if (latestIndex < 0)
             throw new InvalidOperationException($"Pro čas {timeUtc:O} chybí historický kurz {source}/{target}.");
         var latest = rates.Rates[latestIndex];
-        if (timeUtc - latest.TimeUtc > maximumAge)
-            throw new InvalidOperationException(
-                $"Historický kurz {source}/{target} z {latest.TimeUtc:O} je pro čas {timeUtc:O} zastaralý.");
         if (latest.Close <= 0m)
             throw new InvalidOperationException($"Historický kurz {rates.BaseCurrency}/{rates.QuoteCurrency} není kladný.");
 
