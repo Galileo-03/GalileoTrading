@@ -78,7 +78,7 @@ public sealed class ReversalStrategyParameters
     public string AccountCurrency { get; set; } = "";
     public decimal? QuoteToAccountCurrencyRate { get; set; }
     public HistoricalCurrencyRateSeries? HistoricalCurrencyRates { get; set; }
-    public TimeSpan HistoricalCurrencyRateMaximumAge { get; set; } = TimeSpan.Zero;
+    public TimeSpan HistoricalCurrencyRateMaximumAge { get; set; } = TimeSpan.FromDays(7);
     public bool SwapFree { get; set; }
     public bool IncludePreviousTradePeriod { get; set; } = true;
     public decimal TakeProfitEur { get; set; } = 10m;
@@ -104,6 +104,7 @@ public sealed class BacktestTrade
     public decimal PositionNotionalEur { get; set; }
     public decimal GrossProfitEur { get; set; }
     public decimal ProfitEur { get; set; }
+    public decimal GrossPriceProfitEur { get; set; }
     public decimal CumulativeProfitEur { get; set; }
     public decimal SwapEur { get; set; }
     public decimal EffectiveLeverage { get; set; }
@@ -138,5 +139,13 @@ public sealed class BacktestResult
     public int WinningTrades { get; set; }
     public decimal WinRatePercent { get; set; }
     public decimal MaximumDrawdownEur { get; set; }
+    public int TimeframeMinutes { get; set; } = 1;
+    public string SpreadModel { get; set; } = "Konstantní modelový spread z instrument metadata";
+    public string SwapStatus { get; set; } = "Neověřeno";
+    public bool CommissionsIncluded { get; set; }
+    public string CommissionStatus { get; set; } = "Komise nejsou dostupná data; výsledky nejsou počítány s komisemi.";
+    public bool HistoricalFxUsed { get; set; }
+    public string FxStatus { get; set; } = "Nejsou použity historické měnové kurzy.";
+    public string AmbiguousM1Rule { get; set; } = "Při nejednoznačném TP/SL je vybrán horší výsledek.";
     public IReadOnlyList<BacktestTrade> Trades { get; set; } = [];
 }

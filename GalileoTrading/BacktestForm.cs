@@ -190,7 +190,7 @@ public partial class BacktestForm : Form
                 QuoteCurrency = _instrument.QuoteAssetCode,
                 AccountCurrency = accountCurrency,
                 HistoricalCurrencyRates = historicalCurrencyRates,
-                HistoricalCurrencyRateMaximumAge = TimeSpan.Zero,
+                HistoricalCurrencyRateMaximumAge = TimeSpan.FromDays(7),
                 PipPosition = _instrument.PipPosition ?? 0,
                 Digits = _instrument.Digits,
                 SwapFree = _swapFree,
@@ -481,7 +481,9 @@ public partial class BacktestForm : Form
             $"Čistý zisk: {result.NetProfitEur:N2} EUR ({result.ReturnPercent:N2} %); max. pokles {result.MaximumDrawdownEur:N2} EUR; swapy {result.Trades.Sum(trade => trade.SwapEur):N2} EUR\n" +
             $"Marže: {parameters.MarginPerTradeEur:N2} EUR ({parameters.MarginPerTradeEur / _freeMarginEur * 100m:N2} % kapitálu); šarže {sizing.Lots:G29} lot; páka instrumentu 1:{parameters.EffectiveLeverage:N2} (účet 1:{_accountLeverage:N2})\n" +
             $"Parametry: {strategyName}; první pohyb {parameters.EntryMoveEur:N2} EUR{reversalParameter}; lookback {parameters.LookbackMinutes} min; předchozí období {(parameters.IncludePreviousTradePeriod ? "ano" : "ne")}\n" +
-            $"TP {parameters.TakeProfitEur:N2} EUR; trailing SL {parameters.TrailingStopEur:N2} EUR; souběžné obchody {parameters.ConcurrentTrades}; spread {_instrument.SpreadPips:N2} pips\n" +
+            $"TP {parameters.TakeProfitEur:N2} EUR; trailing SL {parameters.TrailingStopEur:N2} EUR; souběžné obchody {parameters.ConcurrentTrades}; spread {_instrument.SpreadPips:N2} pips (model: konst.)\n" +
+            $"FX: {(parameters.HistoricalCurrencyRates is not null ? "historické řady, max. stáří 7 dní" : "aktuální skalární kurz (ne použitého historického backtestu)")}; " +
+            $"M1: {result.AmbiguousM1Rule}; {result.SwapStatus}; {result.CommissionStatus}\n" +
             $"Konečný kapitál včetně otevřených pozic oceněných poslední cenou: {result.FinalFreeMarginEur:N2} EUR";
 
         SaveGridWidths(gridTrades, "BacktestTradeColumnWidthsV2");

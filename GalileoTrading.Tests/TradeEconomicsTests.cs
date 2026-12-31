@@ -227,10 +227,11 @@ public sealed class TradeEconomicsTests
         var rates = new HistoricalCurrencyRateSeries("EUR", "USD",
             [new HistoricalFxRate(Utc(10, 0), 1.25m)]);
 
+        Assert.Throws<InvalidOperationException>(() =>
+            TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+                rates, "USD", "EUR", Utc(10, 6), TimeSpan.FromMinutes(5)));
         Assert.Equal(0.8m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
-            rates, "USD", "EUR", Utc(10, 6), TimeSpan.FromMinutes(5)));
-        Assert.Equal(0.8m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
-            rates, "USD", "EUR", Utc(10, 0).AddDays(7), TimeSpan.Zero));
+            rates, "USD", "EUR", Utc(10, 0).AddDays(7), TimeSpan.FromDays(7)));
         Assert.Contains("chybí historický kurz", Assert.Throws<InvalidOperationException>(() =>
             TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
                 rates, "USD", "EUR", Utc(9, 59), TimeSpan.Zero)).Message);

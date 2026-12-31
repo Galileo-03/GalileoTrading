@@ -97,6 +97,77 @@ public static class TradeEconomicsCalculator
         return totalSwap;
     }
 
+    public static decimal CalculateSwapEur(
+        ReversalStrategyParameters parameters,
+        string side,
+        long volume,
+        long lotSize,
+        decimal contractSizePerLot,
+        decimal entryMarketPrice,
+        string quoteCurrency,
+        string accountCurrency,
+        decimal? quoteToAccountCurrencyRate,
+        DateTime fromUtc,
+        DateTime toUtc)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        if (parameters.SwapFree)
+            return 0m;
+        if (!parameters.SwapLong.HasValue || !parameters.SwapShort.HasValue ||
+            string.IsNullOrWhiteSpace(parameters.SwapCalculationType))
+            return 0m;
+        if (parameters.SwapTimeMinutes is < 0 or >= 1440)
+            throw new ArgumentOutOfRangeException(nameof(parameters), "Čas rolloveru musí být v rozsahu 0–1439 minut UTC.");
+        if (toUtc <= fromUtc)
+            return 0m;
+
+        int periodHours = parameters.SwapPeriodHours > 0 ? parameters.SwapPeriodHours : 24;
+        if (volume <= 0 || lotSize <= 0 || contractSizePerLot <= 0m || entryMarketPrice <= 0m)
+            throw new InvalidOperationException("Objem, kontrakt a vstupní cena musí být dostupné pro výpočet swapu.");
+
+        decimal conversionRate = 1m;
+        if (!quoteCurrency.Equals(accountCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            if (quoteToAccountCurrencyRate is null or <= 0m)
+                throw new InvalidOperationException($"Chybí kurz {quoteCurrency}/{accountCurrency} pro převod swapu.");
+            conversionRate = quoteToAccountCurrencyRate.Value;
+        }
+
+        decimal rate = side switch
+        {
+            "BUY" => parameters.SwapLong.Value,
+            "SELL" => parameters.SwapShort.Value,
+            _ => throw new ArgumentOutOfRangeException(nameof(side), side, "Směr obchodu musí být BUY nebo SELL.")
+        };
+        decimal lots = CalculateLots(volume, lotSize);
+        decimal quoteUnits = lots * contractSizePerLot;
+        var period = TimeSpan.FromHours(periodHours);
+        DateTime nextRollover = fromUtc.Date.AddMinutes(parameters.SwapTimeMinutes);
+        while (nextRollover <= fromUtc)
+            nextRollover = nextRollover.Add(period);
+
+        decimal totalSwap = 0m;
+        while (nextRollover <= toUtc)
+        {
+            if (parameters.ChargeSwapAtWeekends ||
+                nextRollover.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday))
+            {
+                decimal quoteSwap = parameters.SwapCalculationType switch
+                {
+                    "Pips" => quoteUnits * rate * Pow10(-parameters.PipPosition),
+                    "Points" => quoteUnits * rate * Pow10(-parameters.Digits),
+                    "Percentage" => quoteUnits * entryMarketPrice * rate / 100m * periodHours / (24m * 365m),
+                    _ => throw new InvalidOperationException(
+                        $"cTrader swap calculation type '{parameters.SwapCalculationType}' is not supported; swap was not calculated.")
+                };
+                decimal multiplier = parameters.SwapRollover3Days == ToCTraderDayOfWeek(nextRollover.DayOfWeek) ? 3m : 1m;
+                totalSwap += quoteSwap * conversionRate * multiplier;
+            }
+            nextRollover = nextRollover.Add(period);
+        }
+        return totalSwap;
+    }
+
     private static decimal CalculateOneSwap(
         decimal notionalEur,
         decimal entryPrice,
@@ -249,6 +320,14 @@ public static class TradeEconomicsCalculator
         var latest = rates.Rates[latestIndex];
         if (latest.Close <= 0m)
             throw new InvalidOperationException($"Historický kurz {rates.BaseCurrency}/{rates.QuoteCurrency} není kladný.");
+
+        if (maximumAge <= TimeSpan.Zero)
+            throw new InvalidOperationException(
+                $"Historický kurz {source}/{target} nemá povolenou horní hranici stáří; backtest nesmí používat neomezený carry-forward.");
+        TimeSpan age = timeUtc - latest.TimeUtc;
+        if (age > maximumAge)
+            throw new InvalidOperationException(
+                $"Historický kurz {source}/{target} je starý {age.TotalHours:N1} hodin; povolený limit je {maximumAge.TotalHours:N1} hodin (poslední kurz {latest.TimeUtc:O}).");
 
         return inverse ? 1m / latest.Close : latest.Close;
     }
