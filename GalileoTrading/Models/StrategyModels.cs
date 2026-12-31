@@ -81,6 +81,7 @@ public sealed class ReversalStrategyParameters
     public TimeSpan HistoricalCurrencyRateMaximumAge { get; set; } = TimeSpan.FromDays(7);
     public bool SwapFree { get; set; }
     public bool IncludePreviousTradePeriod { get; set; } = true;
+    public decimal StopLossEur { get; set; } = 5m;
     public decimal TakeProfitEur { get; set; } = 10m;
     public decimal TrailingStopEur { get; set; } = 5m;
     public int ConcurrentTrades { get; set; } = 1;
@@ -137,7 +138,18 @@ public sealed class BacktestResult
     public decimal ReturnPercent { get; set; }
     public int TradeCount { get; set; }
     public int WinningTrades { get; set; }
+    public int LosingTrades { get; set; }
+    public int BreakevenTrades { get; set; }
     public decimal WinRatePercent { get; set; }
+    public decimal TotalWinningProfitEur { get; set; }
+    public decimal TotalLosingProfitEur { get; set; }
+    public decimal AverageWinningProfitEur { get; set; }
+    public decimal AverageLosingProfitEur { get; set; }
+    public decimal? ProfitFactor { get; set; }
+    public int TakeProfitExitCount { get; set; }
+    public int TrailingStopExitCount { get; set; }
+    public int StopLossExitCount { get; set; }
+    public int EndOfHistoryExitCount { get; set; }
     public decimal MaximumDrawdownEur { get; set; }
     public int TimeframeMinutes { get; set; } = 1;
     public string SpreadModel { get; set; } = "Konstantní modelový spread z instrument metadata";

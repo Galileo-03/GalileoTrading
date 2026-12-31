@@ -195,6 +195,7 @@ public partial class BacktestForm : Form
                 Digits = _instrument.Digits,
                 SwapFree = _swapFree,
                 IncludePreviousTradePeriod = chkIncludePreviousTradePeriod.Checked,
+                StopLossEur = _instrument.StopLossEur,
                 TakeProfitEur = nudTakeProfit.Value,
                 TrailingStopEur = nudTrailingStop.Value,
                 ConcurrentTrades = (int)nudConcurrentTrades.Value
@@ -476,15 +477,18 @@ public partial class BacktestForm : Form
         string reversalParameter = parameters.StrategyType == "ReversalEntry"
             ? $"; druhý pohyb {parameters.ReversalMoveEur:N2} EUR"
             : "";
+        string profitFactor = result.ProfitFactor.HasValue
+            ? result.ProfitFactor.Value.ToString("N2")
+            : "n/a (bez ztrát)";
         lblResult.Text =
-            $"Výsledek: {result.TradeCount} obchodů, ziskových {result.WinningTrades} ({result.WinRatePercent:N2} %)\n" +
-            $"Čistý zisk: {result.NetProfitEur:N2} EUR ({result.ReturnPercent:N2} %); max. pokles {result.MaximumDrawdownEur:N2} EUR; swapy {result.Trades.Sum(trade => trade.SwapEur):N2} EUR\n" +
-            $"Marže: {parameters.MarginPerTradeEur:N2} EUR ({parameters.MarginPerTradeEur / _freeMarginEur * 100m:N2} % kapitálu); šarže {sizing.Lots:G29} lot; páka instrumentu 1:{parameters.EffectiveLeverage:N2} (účet 1:{_accountLeverage:N2})\n" +
-            $"Parametry: {strategyName}; první pohyb {parameters.EntryMoveEur:N2} EUR{reversalParameter}; lookback {parameters.LookbackMinutes} min; předchozí období {(parameters.IncludePreviousTradePeriod ? "ano" : "ne")}\n" +
-            $"TP {parameters.TakeProfitEur:N2} EUR; trailing SL {parameters.TrailingStopEur:N2} EUR; souběžné obchody {parameters.ConcurrentTrades}; spread {_instrument.SpreadPips:N2} pips (model: konst.)\n" +
-            $"FX: {(parameters.HistoricalCurrencyRates is not null ? "historické řady, max. stáří 7 dní" : "aktuální skalární kurz (ne použitého historického backtestu)")}; " +
-            $"M1: {result.AmbiguousM1Rule}; {result.SwapStatus}; {result.CommissionStatus}\n" +
-            $"Konečný kapitál včetně otevřených pozic oceněných poslední cenou: {result.FinalFreeMarginEur:N2} EUR";
+            $"M1 obchody {result.TradeCount}: ziskové {result.WinningTrades} ({result.WinRatePercent:N2} %), ztrátové {result.LosingTrades}, nulové {result.BreakevenTrades}\n" +
+            $"Zisky {result.TotalWinningProfitEur:N2} EUR (průměr {result.AverageWinningProfitEur:N2}); ztráty {result.TotalLosingProfitEur:N2} EUR (průměr {result.AverageLosingProfitEur:N2}); PF {profitFactor}\n" +
+            $"Výstupy TP {result.TakeProfitExitCount}, trailing {result.TrailingStopExitCount}, počáteční SL {result.StopLossExitCount}, historie {result.EndOfHistoryExitCount}\n" +
+            $"Net {result.NetProfitEur:N2} EUR ({result.ReturnPercent:N2} %), drawdown {result.MaximumDrawdownEur:N2}, swapy {result.Trades.Sum(trade => trade.SwapEur):N2}, equity {result.FinalFreeMarginEur:N2} EUR\n" +
+            $"Marže {parameters.MarginPerTradeEur:N2} EUR, {sizing.Lots:G29} lot, páka 1:{parameters.EffectiveLeverage:N2} (účet 1:{_accountLeverage:N2}); souběžně {parameters.ConcurrentTrades}\n" +
+            $"{strategyName}; pohyb {parameters.EntryMoveEur:N2} EUR{reversalParameter}; lookback {parameters.LookbackMinutes} min; předchozí období {(parameters.IncludePreviousTradePeriod ? "ano" : "ne")}\n" +
+            $"SL {parameters.StopLossEur:N2}, TP {parameters.TakeProfitEur:N2}, trailing {parameters.TrailingStopEur:N2} EUR; spread konst. {_instrument.SpreadPips:N2} pips\n" +
+            $"FX {(parameters.HistoricalCurrencyRates is not null ? "historický, max. stáří 7 dní" : "skalární kurz")}; {result.AmbiguousM1Rule}; {result.SwapStatus}; bez komisí";
 
         SaveGridWidths(gridTrades, "BacktestTradeColumnWidthsV2");
         gridTrades.AutoGenerateColumns = true;

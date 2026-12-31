@@ -612,6 +612,7 @@ public sealed partial class TradeMonitorForm : Form
             QuoteToAccountCurrencyRate = _liveFxRate ?? instrument.QuoteToAccountCurrencyRate,
             SwapFree = _swapFree,
             IncludePreviousTradePeriod = chkIncludePreviousTradePeriod.Checked,
+            StopLossEur = instrument.StopLossEur,
             TakeProfitEur = nudTakeProfit.Value,
             TrailingStopEur = GetDecimalSetting(instrument,
                 $"{(cboStrategy.SelectedIndex == 1 ? "Reversal" : "Trend")}.TrailingStopEur", 5m),

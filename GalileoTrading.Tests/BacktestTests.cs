@@ -25,6 +25,12 @@ public sealed class BacktestTests
         Assert.Equal("TP", trade.ExitReason);
         Assert.Equal(10m, trade.GrossPriceProfitEur);
         Assert.Equal(10m, trade.ProfitEur);
+        Assert.Equal(1, result.WinningTrades);
+        Assert.Equal(0, result.LosingTrades);
+        Assert.Equal(10m, result.TotalWinningProfitEur);
+        Assert.Equal(10m, result.AverageWinningProfitEur);
+        Assert.Null(result.ProfitFactor);
+        Assert.Equal(1, result.TakeProfitExitCount);
         Assert.Equal(CandleTime(2), trade.EntryTimeUtc);
     }
 
@@ -46,11 +52,13 @@ public sealed class BacktestTests
 
         var trade = Assert.Single(result.Trades);
         Assert.Equal("SELL", trade.Side);
-        Assert.Contains(trade.ExitReason, new[] { "TP", "Trailing SL" });
+        Assert.Equal("TP", trade.ExitReason);
+        Assert.Equal(10m, trade.ProfitEur);
+        Assert.Equal(10m, result.NetProfitEur);
     }
 
     [Fact]
-    public void TrailingActivationAndProtectionInOneBuyCandle_CloseAtTrailingLevel()
+    public void TrailingActivationAndProtectionInOneBuyCandle_DoesNotUseStopRetroactively()
     {
         var parameters = ValidParameters();
         parameters.EntryMoveEur = 0m;
@@ -66,8 +74,9 @@ public sealed class BacktestTests
         var result = new ReversalBacktester().Run(candles, 1000m, parameters);
 
         var trade = Assert.Single(result.Trades);
-        Assert.Equal("Trailing SL", trade.ExitReason);
-        Assert.Equal(14m, trade.GrossPriceProfitEur);
+        Assert.Equal("Mark-to-market (konec historie)", trade.ExitReason);
+        Assert.Equal(-1m, trade.GrossPriceProfitEur);
+        Assert.Equal(-1m, trade.ProfitEur);
     }
 
     [Fact]
@@ -226,6 +235,342 @@ public sealed class BacktestTests
         Assert.True(result.TradeCount <= parameters.ConcurrentTrades || result.TradeCount >= 0);
     }
 
+    [Fact]
+    public void BuyTrade_HitsInitialStopLossAndCountsLossInEquityAndWinRate()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 5m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 101m, 94m, 95m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("BUY", trade.Side);
+        Assert.Equal("Stop Loss", trade.ExitReason);
+        Assert.Equal(-5m, trade.ProfitEur);
+        Assert.Equal(995m, result.FinalFreeMarginEur);
+        Assert.Equal(-5m, result.NetProfitEur);
+        Assert.Equal(0m, result.WinRatePercent);
+        Assert.Equal(1, result.LosingTrades);
+        Assert.Equal(5m, result.TotalLosingProfitEur);
+        Assert.Equal(5m, result.AverageLosingProfitEur);
+        Assert.Equal(0m, result.ProfitFactor!.Value);
+        Assert.Equal(1, result.StopLossExitCount);
+    }
+
+    [Fact]
+    public void SellTrade_HitsInitialStopLossAtHigherPrice()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 5m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 100m, 99m, 99m),
+            C(2, 99m, 105m, 99m, 104m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("SELL", trade.Side);
+        Assert.Equal("Stop Loss", trade.ExitReason);
+        Assert.Equal(104m, trade.ExitMarketPrice);
+        Assert.Equal(-5m, trade.ProfitEur);
+    }
+
+    [Fact]
+    public void BuyTrailingActivatedDuringCandle_IsNotAppliedToThatCandlesLow()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 5m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 110m, 98m, 100m),
+            C(3, 110m, 111m, 108m, 110m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("Mark-to-market (konec historie)", trade.ExitReason);
+        Assert.Equal(10m, trade.ProfitEur);
+        Assert.Equal(0, result.TrailingStopExitCount);
+    }
+
+    [Fact]
+    public void SellTrailingActivatedDuringCandle_IsNotAppliedToThatCandlesHigh()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 5m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 100m, 99m, 99m),
+            C(2, 100m, 102m, 90m, 100m),
+            C(3, 90m, 92m, 89m, 90m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("SELL", trade.Side);
+        Assert.Equal("Mark-to-market (konec historie)", trade.ExitReason);
+        Assert.Equal(10m, trade.ProfitEur);
+        Assert.Equal(0, result.TrailingStopExitCount);
+    }
+
+    [Fact]
+    public void PreviouslyActiveBuyTrailingStop_IsAppliedOnFollowingCandle()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 10m;
+        parameters.TrailingStopEur = 5m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 106m, 100m, 106m),
+            C(3, 106m, 107m, 100m, 102m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("Trailing SL", trade.ExitReason);
+        Assert.Equal(101m, trade.ExitMarketPrice);
+        Assert.Equal(1m, trade.ProfitEur);
+    }
+
+    [Fact]
+    public void ExistingTrailingAndTakeProfitInSameCandle_ChooseWorsePnl()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 12m;
+        parameters.TrailingStopEur = 5m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 110m, 100m, 110m),
+            C(3, 110m, 115m, 104m, 110m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("Trailing SL", trade.ExitReason);
+        Assert.Equal(5m, trade.ProfitEur);
+        Assert.Equal(1, result.TrailingStopExitCount);
+        Assert.Equal(0, result.TakeProfitExitCount);
+    }
+
+    [Fact]
+    public void ExistingSellTrailingAndTakeProfitInSameCandle_ChooseWorsePnl()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 12m;
+        parameters.TrailingStopEur = 5m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 100m, 99m, 99m),
+            C(2, 100m, 100m, 90m, 90m),
+            C(3, 90m, 96m, 85m, 90m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("SELL", trade.Side);
+        Assert.Equal("Trailing SL", trade.ExitReason);
+        Assert.Equal(95m, trade.ExitMarketPrice);
+        Assert.Equal(5m, trade.ProfitEur);
+        Assert.Equal(1, result.TrailingStopExitCount);
+        Assert.Equal(0, result.TakeProfitExitCount);
+    }
+
+    [Fact]
+    public void GapThroughPreviouslyActiveTrailingStop_FillsAtOpen()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 5m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 106m, 100m, 106m),
+            C(3, 99m, 100m, 98m, 99m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("Trailing SL", trade.ExitReason);
+        Assert.Equal(99m, trade.ExitMarketPrice);
+        Assert.Equal(-1m, trade.ProfitEur);
+    }
+
+    [Fact]
+    public void OpenPositionAtEndOfHistory_IsMarkedToMarketAtLoss()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 100m, 94m, 95m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("Mark-to-market (konec historie)", trade.ExitReason);
+        Assert.Equal(-5m, trade.ProfitEur);
+        Assert.Equal(995m, result.FinalFreeMarginEur);
+        Assert.Equal(-5m, result.NetProfitEur);
+        Assert.Equal(1, result.EndOfHistoryExitCount);
+        Assert.Equal(0m, result.WinRatePercent);
+    }
+
+    [Fact]
+    public void SellPositionRisingAboveEntry_EndsAtLoss()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 100m, 99m, 99m),
+            C(2, 100m, 106m, 100m, 105m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("SELL", trade.Side);
+        Assert.Equal("Mark-to-market (konec historie)", trade.ExitReason);
+        Assert.Equal(-5m, trade.ProfitEur);
+        Assert.Equal(-5m, result.NetProfitEur);
+        Assert.Equal(1, result.LosingTrades);
+        Assert.Equal(5m, result.TotalLosingProfitEur);
+    }
+
+    [Fact]
+    public void FlatEndOfHistoryTrade_IsClassifiedAsBreakeven()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 100m, 100m, 100m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        Assert.Equal(0m, Assert.Single(result.Trades).ProfitEur);
+        Assert.Equal(1, result.BreakevenTrades);
+        Assert.Equal(0, result.WinningTrades);
+        Assert.Equal(0, result.LosingTrades);
+        Assert.Equal(0m, result.WinRatePercent);
+        Assert.Equal(1000m, result.FinalFreeMarginEur);
+    }
+
+    [Fact]
+    public void SmallFavorableMove_WithSpread_IsStillNetLoss()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.SpreadPrice = 0.2m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100.15m, 100.15m, 100.15m, 100.15m)
+        };
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal(100.25m, trade.EntryPrice);
+        Assert.Equal(100.05m, trade.ExitPrice);
+        Assert.Equal(-0.2m, trade.ProfitEur);
+        Assert.Equal(0.2m, trade.SpreadEur);
+        Assert.Equal(-0.2m, result.NetProfitEur);
+    }
+
+    [Fact]
+    public void InvalidOhlc_IsRejectedInsteadOfSilentlyDiscarded()
+    {
+        var parameters = ValidParameters();
+        CandleRow[] candles = new[]
+        {
+            C(0, 100m, 99m, 98m, 100m),
+            C(1, 100m, 101m, 99m, 101m)
+        };
+
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            new ReversalBacktester().Run(candles, 1000m, parameters));
+
+        Assert.Contains("OHLC", exception.Message);
+    }
+
+    [Fact]
+    public void Optimize_CarriesConfiguredInitialStopLossToCandidates()
+    {
+        var parameters = ValidParameters();
+        parameters.StopLossEur = 7m;
+
+        var result = new ReversalBacktester().Optimize(
+            Array.Empty<CandleRow>(), 1000m, parameters, maximumCombinations: 1,
+            validSizingOptions: new[] { new BacktestSizingOption(100m, 100) }, requestedMarginEur: 100m);
+
+        Assert.Equal(7m, Assert.Single(result).Parameters.StopLossEur);
+    }
+
     private static ReversalStrategyParameters ValidParameters() => new()
     {
         InstrumentCode = "TEST",
@@ -243,6 +588,7 @@ public sealed class BacktestTests
         EntryMoveEur = 5m,
         LookbackMinutes = 5,
         TakeProfitEur = 10m,
+        StopLossEur = 0m,
         TrailingStopEur = 5m,
         ConcurrentTrades = 1
     };
