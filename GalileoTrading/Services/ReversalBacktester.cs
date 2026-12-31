@@ -17,14 +17,21 @@ public sealed class ReversalBacktester
             parameters.SpreadPrice < 0m || parameters.SpreadPips < 0m || parameters.EffectiveLeverage <= 0m ||
             parameters.TakeProfitEur < 0m || parameters.TrailingStopEur < 0m || parameters.LookbackMinutes < 1)
             throw new ArgumentOutOfRangeException(nameof(parameters), "Marže musí být kladná, ostatní parametry nezáporné a referenční období alespoň jedna minuta.");
-        if (parameters.Volume <= 0 || parameters.LotSize <= 0)
-            throw new ArgumentOutOfRangeException(nameof(parameters), "Objem a velikost lotu backtestu musí být platné.");
+        if (!TradeEconomicsCalculator.IsValidVolume(parameters.Volume, parameters.LotSize,
+                parameters.MinVolume, parameters.MaxVolume, parameters.StepVolume))
+            throw new InvalidOperationException(
+                $"Instrument {parameters.InstrumentCode}: objem {parameters.Volume} neodpovídá platným metadatům lotu/minima/maxima/kroku.");
         if (parameters.ContractSizePerLot <= 0m)
-            throw new InvalidOperationException("Contract size jednoho lotu není dostupný; backtest P/L nelze bezpečně spočítat.");
-        if (parameters.AccountCurrency.Equals("EUR", StringComparison.OrdinalIgnoreCase) &&
-            !parameters.QuoteCurrency.Equals("EUR", StringComparison.OrdinalIgnoreCase) &&
-            parameters.QuoteToAccountCurrencyRate is null)
-            throw new InvalidOperationException($"Chybí kurz {parameters.QuoteCurrency}/EUR pro backtest.");
+            throw new InvalidOperationException(
+                $"Instrument {parameters.InstrumentCode}: contract size jednoho lotu není dostupný; backtest P/L nelze bezpečně spočítat.");
+        if (string.IsNullOrWhiteSpace(parameters.QuoteCurrency))
+            throw new InvalidOperationException($"Instrument {parameters.InstrumentCode}: chybí měna kotace (QuoteAssetCode).");
+        if (string.IsNullOrWhiteSpace(parameters.AccountCurrency))
+            throw new InvalidOperationException($"Instrument {parameters.InstrumentCode}: chybí měna depozitního účtu.");
+        if (!parameters.QuoteCurrency.Equals(parameters.AccountCurrency, StringComparison.OrdinalIgnoreCase) &&
+            parameters.HistoricalCurrencyRates is null)
+            throw new InvalidOperationException(
+                $"Instrument {parameters.InstrumentCode}: chybí historická M1 řada pro převod {parameters.QuoteCurrency}/{parameters.AccountCurrency}.");
         if (parameters.StrategyType is not ("TrendContinuation" or "ReversalEntry"))
             throw new ArgumentException($"Nepodporovaný typ strategie '{parameters.StrategyType}'.", nameof(parameters));
         bool isReversalStrategy = parameters.StrategyType == "ReversalEntry";
@@ -38,6 +45,22 @@ public sealed class ReversalBacktester
             .Select(g => g.First())
             .Where(c => c.Close > 0m && c.Low > 0m && c.High > 0m)
             .ToArray();
+        if (!parameters.QuoteCurrency.Equals(parameters.AccountCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            if (parameters.HistoricalCurrencyRateMaximumAge <= TimeSpan.Zero)
+                throw new InvalidOperationException("Maximální stáří historického měnového kurzu musí být kladné.");
+            foreach (var candle in ordered)
+            {
+                try
+                {
+                    _ = GetHistoricalQuoteToAccountCurrencyRate(parameters, candle.TimeUtc);
+                }
+                catch (InvalidOperationException exception)
+                {
+                    throw new InvalidOperationException($"Instrument {parameters.InstrumentCode}: {exception.Message}", exception);
+                }
+            }
+        }
         var trades = new List<BacktestTrade>();
         decimal equity = startingFreeMarginEur;
         decimal peakEquity = equity;
@@ -86,15 +109,15 @@ public sealed class ReversalBacktester
                 trade.LastSwapCheckTimeUtc = candle.TimeUtc;
 
                 decimal closeExitPrice = GetExecutionPrice(close, trade.Side, parameters.SpreadPrice, isEntry: false);
-                decimal closeProfit = CalculateTradePriceProfit(trade, closeExitPrice, parameters);
+                decimal closeProfit = CalculateTradePriceProfit(trade, closeExitPrice, parameters, candle.TimeUtc);
                 decimal pnl = closeProfit + trade.AccruedSwapEur;
                 decimal favorableMarketPrice = trade.Side == "BUY" ? candle.High : candle.Low;
                 decimal favorableExitPrice = GetExecutionPrice(favorableMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
-                decimal favorablePnl = CalculateTradePriceProfit(trade, favorableExitPrice, parameters)
+                decimal favorablePnl = CalculateTradePriceProfit(trade, favorableExitPrice, parameters, candle.TimeUtc)
                     + trade.AccruedSwapEur;
                 decimal adverseMarketPrice = trade.Side == "BUY" ? candle.Low : candle.High;
                 decimal adverseExitPrice = GetExecutionPrice(adverseMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
-                decimal adversePnl = CalculateTradePriceProfit(trade, adverseExitPrice, parameters)
+                decimal adversePnl = CalculateTradePriceProfit(trade, adverseExitPrice, parameters, candle.TimeUtc)
                     + trade.AccruedSwapEur;
                 trade.CurrentProfit = pnl;
 
@@ -117,9 +140,10 @@ public sealed class ReversalBacktester
                 {
                     reason = "Trailing SL";
                     decimal stopProfitExcludingSwap = currentPeakProfit - parameters.TrailingStopEur - trade.AccruedSwapEur;
-                    exitMarketPrice = GetMarketPriceAtProfit(trade, stopProfitExcludingSwap, parameters.SpreadPrice);
+                    exitMarketPrice = GetMarketPriceAtProfit(trade, stopProfitExcludingSwap, parameters.SpreadPrice,
+                        parameters, candle.TimeUtc);
                     exitPrice = GetExecutionPrice(exitMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
-                    exitPnl = CalculateTradePriceProfit(trade, exitPrice, parameters)
+                    exitPnl = CalculateTradePriceProfit(trade, exitPrice, parameters, candle.TimeUtc)
                         + trade.AccruedSwapEur;
                     trade.MaximumProfitEur = Math.Max(trade.MaximumProfitEur, Math.Max(0m, currentPeakProfit));
                     trade.MaximumLossEur = Math.Max(trade.MaximumLossEur, Math.Max(0m, -exitPnl));
@@ -128,9 +152,10 @@ public sealed class ReversalBacktester
                 {
                     reason = "TP";
                     decimal tpPriceProfit = parameters.TakeProfitEur - trade.AccruedSwapEur;
-                    exitMarketPrice = GetMarketPriceAtProfit(trade, tpPriceProfit, parameters.SpreadPrice);
+                    exitMarketPrice = GetMarketPriceAtProfit(trade, tpPriceProfit, parameters.SpreadPrice,
+                        parameters, candle.TimeUtc);
                     exitPrice = GetExecutionPrice(exitMarketPrice, trade.Side, parameters.SpreadPrice, isEntry: false);
-                    exitPnl = CalculateTradePriceProfit(trade, exitPrice, parameters)
+                    exitPnl = CalculateTradePriceProfit(trade, exitPrice, parameters, candle.TimeUtc)
                         + trade.AccruedSwapEur;
                     trade.PeakProfit = parameters.TakeProfitEur;
                     trade.TrailingReferencePrice = exitMarketPrice;
@@ -163,7 +188,8 @@ public sealed class ReversalBacktester
                     SpreadPips = parameters.SpreadPips,
                     SpreadEur = TradeEconomicsCalculator.CalculateSpreadCostEur(
                         trade.Volume, trade.LotSize, trade.ContractSizePerLot, parameters.SpreadPrice,
-                        trade.QuoteCurrency, trade.AccountCurrency, trade.QuoteToAccountCurrencyRate),
+                        trade.QuoteCurrency, trade.AccountCurrency,
+                        GetHistoricalQuoteToAccountCurrencyRate(parameters, candle.TimeUtc)),
                     MarginEur = trade.MarginEur,
                     PositionNotionalEur = trade.MarginEur * trade.EffectiveLeverage,
                     GrossProfitEur = exitPnl - trade.AccruedSwapEur,
@@ -300,7 +326,8 @@ public sealed class ReversalBacktester
             decimal initialProfit = TradeEconomicsCalculator.CalculatePriceProfitEur(
                 side, parameters.Volume, parameters.LotSize, parameters.ContractSizePerLot,
                 entryPrice, GetExecutionPrice(close, side, parameters.SpreadPrice, isEntry: false),
-                parameters.QuoteCurrency, parameters.AccountCurrency, parameters.QuoteToAccountCurrencyRate);
+                parameters.QuoteCurrency, parameters.AccountCurrency,
+                GetHistoricalQuoteToAccountCurrencyRate(parameters, candle.TimeUtc));
             active.Add(new ActiveTrade
             {
                 EntryTime = candle.TimeUtc,
@@ -324,7 +351,6 @@ public sealed class ReversalBacktester
                 ContractSizePerLot = parameters.ContractSizePerLot,
                 QuoteCurrency = parameters.QuoteCurrency,
                 AccountCurrency = parameters.AccountCurrency,
-                QuoteToAccountCurrencyRate = parameters.QuoteToAccountCurrencyRate,
                 CurrentProfit = initialProfit,
                 PeakProfit = initialProfit,
                 PeakProfitTimeUtc = candle.TimeUtc,
@@ -340,7 +366,7 @@ public sealed class ReversalBacktester
         foreach (var trade in active)
         {
             decimal exitPrice = GetExecutionPrice(lastCandle.Close, trade.Side, parameters.SpreadPrice, isEntry: false);
-            decimal priceProfit = CalculateTradePriceProfit(trade, exitPrice, parameters);
+            decimal priceProfit = CalculateTradePriceProfit(trade, exitPrice, parameters, lastCandle.TimeUtc);
             decimal pnl = priceProfit + trade.AccruedSwapEur;
             decimal exitChange = (lastCandle.Close - trade.EntryMidPrice) / trade.EntryMidPrice * 100m;
             if (trade.Side == "SELL") exitChange = -exitChange;
@@ -360,7 +386,8 @@ public sealed class ReversalBacktester
                 SpreadPips = parameters.SpreadPips,
                 SpreadEur = TradeEconomicsCalculator.CalculateSpreadCostEur(
                     trade.Volume, trade.LotSize, trade.ContractSizePerLot, parameters.SpreadPrice,
-                    trade.QuoteCurrency, trade.AccountCurrency, trade.QuoteToAccountCurrencyRate),
+                    trade.QuoteCurrency, trade.AccountCurrency,
+                    GetHistoricalQuoteToAccountCurrencyRate(parameters, lastCandle.TimeUtc)),
                 MarginEur = trade.MarginEur,
                 PositionNotionalEur = trade.MarginEur * trade.EffectiveLeverage,
                 GrossProfitEur = pnl - trade.AccruedSwapEur,
@@ -525,17 +552,12 @@ public sealed class ReversalBacktester
     private static decimal GetReferenceHigh(IReadOnlyList<CandleRow> candles, int index, int referenceStartIndex) =>
         index == referenceStartIndex ? candles[index].Open : candles[index].High;
 
-    private static decimal GetMarketPriceAtProfit(ActiveTrade trade, decimal targetPriceProfitEur, decimal spreadPrice)
+    private static decimal GetMarketPriceAtProfit(ActiveTrade trade, decimal targetPriceProfitEur,
+        decimal spreadPrice, ReversalStrategyParameters parameters, DateTime timeUtc)
     {
         if (trade.Volume <= 0 || trade.LotSize <= 0 || trade.ContractSizePerLot <= 0m)
-            throw new InvalidOperationException("Objemové nebo kontraktové metadata nejsou dostupná pro výpočet cílové ceny.");
-        decimal conversionRate = 1m;
-        if (!string.Equals(trade.QuoteCurrency, trade.AccountCurrency, StringComparison.OrdinalIgnoreCase))
-        {
-            if (trade.QuoteToAccountCurrencyRate is null or <= 0m)
-                throw new InvalidOperationException($"Chybí kurz {trade.QuoteCurrency}/{trade.AccountCurrency} pro výpočet cílové ceny.");
-            conversionRate = trade.QuoteToAccountCurrencyRate.Value;
-        }
+            throw new InvalidOperationException($"Instrument {parameters.InstrumentCode}: objemové nebo kontraktové metadata nejsou dostupná pro výpočet cílové ceny.");
+        decimal conversionRate = GetHistoricalQuoteToAccountCurrencyRate(parameters, timeUtc) ?? 1m;
 
         decimal direction = trade.Side == "BUY" ? 1m : -1m;
         decimal lots = TradeEconomicsCalculator.CalculateLots(trade.Volume, trade.LotSize);
@@ -551,7 +573,7 @@ public sealed class ReversalBacktester
     }
 
     private static decimal CalculateTradePriceProfit(ActiveTrade trade, decimal exitExecutionPrice,
-        ReversalStrategyParameters parameters)
+        ReversalStrategyParameters parameters, DateTime timeUtc)
     {
         return TradeEconomicsCalculator.CalculatePriceProfitEur(
             trade.Side,
@@ -562,7 +584,20 @@ public sealed class ReversalBacktester
             exitExecutionPrice,
             trade.QuoteCurrency,
             trade.AccountCurrency,
-            trade.QuoteToAccountCurrencyRate);
+            GetHistoricalQuoteToAccountCurrencyRate(parameters, timeUtc));
+    }
+
+    private static decimal? GetHistoricalQuoteToAccountCurrencyRate(
+        ReversalStrategyParameters parameters, DateTime timeUtc)
+    {
+        if (parameters.QuoteCurrency.Equals(parameters.AccountCurrency, StringComparison.OrdinalIgnoreCase))
+            return null;
+        var rates = parameters.HistoricalCurrencyRates
+            ?? throw new InvalidOperationException(
+                $"Chybí historická řada {parameters.QuoteCurrency}/{parameters.AccountCurrency}.");
+        return TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            rates, parameters.QuoteCurrency, parameters.AccountCurrency, timeUtc,
+            parameters.HistoricalCurrencyRateMaximumAge);
     }
 
     private static decimal GetExecutionPrice(decimal midPrice, string side, decimal spread, bool isEntry)
@@ -597,7 +632,6 @@ public sealed class ReversalBacktester
         public decimal ContractSizePerLot { get; set; }
         public string QuoteCurrency { get; set; } = "";
         public string AccountCurrency { get; set; } = "";
-        public decimal? QuoteToAccountCurrencyRate { get; set; }
         public decimal CurrentProfit { get; set; }
         public decimal AccruedSwapEur { get; set; }
         public decimal PeakProfit { get; set; }
@@ -613,46 +647,45 @@ public sealed class ReversalBacktester
         decimal startingFreeMarginEur,
         ReversalStrategyParameters baseParameters,
         int maximumCombinations = 2187,
-        IReadOnlyList<decimal>? validLotMarginsEur = null,
+        IReadOnlyList<BacktestSizingOption>? validSizingOptions = null,
         decimal? requestedMarginEur = null)
     {
         ArgumentNullException.ThrowIfNull(candles);
         ArgumentNullException.ThrowIfNull(baseParameters);
         CandleRow[] candleSnapshot = candles.ToArray();
+        if (startingFreeMarginEur <= 0m)
+            throw new ArgumentOutOfRangeException(nameof(startingFreeMarginEur));
         if (baseParameters.MarginPerTradeEur > startingFreeMarginEur)
             throw new ArgumentOutOfRangeException(nameof(baseParameters), "Marže na obchod převyšuje počáteční kapitál.");
+        if (validSizingOptions is null || validSizingOptions.Count == 0)
+            throw new InvalidOperationException("Optimalizace vyžaduje platné objemy a odpovídající odhady marže cTraderu.");
+        foreach (var sizing in validSizingOptions)
+        {
+            if (sizing.MarginEur <= 0m || sizing.MarginEur > startingFreeMarginEur ||
+                !TradeEconomicsCalculator.IsValidVolume(sizing.Volume, baseParameters.LotSize,
+                    baseParameters.MinVolume, baseParameters.MaxVolume, baseParameters.StepVolume))
+                throw new InvalidOperationException(
+                    $"Instrument {baseParameters.InstrumentCode}: optimalizační kandidát má neplatný objem {sizing.Volume} nebo marži {sizing.MarginEur:N2} EUR.");
+        }
 
+        var availableSizingOptions = validSizingOptions
+            .GroupBy(option => option.MarginEur)
+            .Select(group => group.OrderByDescending(option => option.Volume).First())
+            .OrderBy(option => option.MarginEur)
+            .ToArray();
         decimal targetMargin = requestedMarginEur ?? baseParameters.MarginPerTradeEur;
-        decimal[] marginValues;
-        if (validLotMarginsEur is { Count: > 0 })
-        {
-            decimal[] availableMargins = validLotMarginsEur
-                .Where(margin => margin > 0m && margin <= startingFreeMarginEur)
-                .Distinct()
-                .Order()
-                .ToArray();
-            if (availableMargins.Length == 0)
-                throw new InvalidOperationException("Žádný platný objem šarže nemá odhad marže v rámci kapitálu simulace.");
-            decimal[] targets =
-            [
-                Math.Max(0.01m, targetMargin * 0.5m),
-                targetMargin,
-                Math.Min(startingFreeMarginEur, targetMargin * 1.5m)
-            ];
-            marginValues = targets.Select(target =>
-                    availableMargins.Where(margin => margin <= target).DefaultIfEmpty(availableMargins[0]).Max())
-                .Distinct()
-                .ToArray();
-        }
-        else
-        {
-            marginValues = new[]
-            {
-                Math.Max(0.01m, baseParameters.MarginPerTradeEur * 0.5m),
-                baseParameters.MarginPerTradeEur,
-                Math.Min(startingFreeMarginEur, baseParameters.MarginPerTradeEur * 1.5m)
-            }.Distinct().ToArray();
-        }
+        decimal[] targets =
+        [
+            Math.Max(0.01m, targetMargin * 0.5m),
+            targetMargin,
+            Math.Min(startingFreeMarginEur, targetMargin * 1.5m)
+        ];
+        var sizingValues = targets.Select(target =>
+                availableSizingOptions.Where(option => option.MarginEur <= target)
+                    .DefaultIfEmpty(availableSizingOptions[0])
+                    .MaxBy(option => option.MarginEur)!)
+            .Distinct()
+            .ToArray();
         int[] concurrentValues = [1, 2, 3];
         decimal[] entryValues = [2m, 5m, 10m];
         int[] lookbackValues = [5, 15, 60];
@@ -663,7 +696,7 @@ public sealed class ReversalBacktester
             : [baseParameters.ReversalMoveEur];
 
         var candidates = (
-            from margin in marginValues
+            from sizing in sizingValues
             from concurrent in concurrentValues
             from entry in entryValues
             from lookback in lookbackValues
@@ -673,7 +706,19 @@ public sealed class ReversalBacktester
             select new ReversalStrategyParameters
             {
                 StrategyType = baseParameters.StrategyType,
-                MarginPerTradeEur = margin,
+                MarginPerTradeEur = sizing.MarginEur,
+                Volume = sizing.Volume,
+                LotSize = baseParameters.LotSize,
+                MinVolume = baseParameters.MinVolume,
+                MaxVolume = baseParameters.MaxVolume,
+                StepVolume = baseParameters.StepVolume,
+                ContractSizePerLot = baseParameters.ContractSizePerLot,
+                InstrumentCode = baseParameters.InstrumentCode,
+                QuoteCurrency = baseParameters.QuoteCurrency,
+                AccountCurrency = baseParameters.AccountCurrency,
+                QuoteToAccountCurrencyRate = baseParameters.QuoteToAccountCurrencyRate,
+                HistoricalCurrencyRates = baseParameters.HistoricalCurrencyRates,
+                HistoricalCurrencyRateMaximumAge = baseParameters.HistoricalCurrencyRateMaximumAge,
                 ConcurrentTrades = concurrent,
                 EntryMoveEur = entry,
                 ReversalMoveEur = reversal,

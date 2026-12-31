@@ -176,6 +176,74 @@ public static class TradeEconomicsCalculator
         return volume / (decimal)lotSize;
     }
 
+    public static bool IsValidVolume(long volume, long lotSize, long minVolume, long maxVolume, long stepVolume)
+    {
+        if (volume <= 0 || lotSize <= 0 || minVolume <= 0 || maxVolume < minVolume || stepVolume <= 0)
+            return false;
+        long alignedMaxVolume = minVolume + (maxVolume - minVolume) / stepVolume * stepVolume;
+        return volume >= minVolume && volume <= alignedMaxVolume && (volume - minVolume) % stepVolume == 0;
+    }
+
+    public static decimal GetHistoricalCurrencyConversionRate(
+        HistoricalCurrencyRateSeries rates,
+        string sourceCurrency,
+        string targetCurrency,
+        DateTime timeUtc,
+        TimeSpan maximumAge)
+    {
+        ArgumentNullException.ThrowIfNull(rates);
+        if (string.IsNullOrWhiteSpace(sourceCurrency) || string.IsNullOrWhiteSpace(targetCurrency))
+            throw new InvalidOperationException("Měna zdroje i cíle musí být dostupná pro převod.");
+        if (timeUtc.Kind != DateTimeKind.Utc)
+            throw new ArgumentException("Čas převodu musí být v UTC.", nameof(timeUtc));
+        if (maximumAge <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(maximumAge), "Maximální stáří kurzu musí být kladné.");
+
+        string source = sourceCurrency.Trim();
+        string target = targetCurrency.Trim();
+        if (source.Equals(target, StringComparison.OrdinalIgnoreCase))
+            return 1m;
+
+        bool inverse;
+        if (rates.BaseCurrency.Equals(source, StringComparison.OrdinalIgnoreCase) &&
+            rates.QuoteCurrency.Equals(target, StringComparison.OrdinalIgnoreCase))
+            inverse = false;
+        else if (rates.BaseCurrency.Equals(target, StringComparison.OrdinalIgnoreCase) &&
+                 rates.QuoteCurrency.Equals(source, StringComparison.OrdinalIgnoreCase))
+            inverse = true;
+        else
+            throw new InvalidOperationException(
+                $"Historický měnový pár {rates.BaseCurrency}/{rates.QuoteCurrency} nepřevádí {source}/{target}.");
+
+        int low = 0;
+        int high = rates.Rates.Count - 1;
+        int latestIndex = -1;
+        while (low <= high)
+        {
+            int middle = low + (high - low) / 2;
+            if (rates.Rates[middle].TimeUtc <= timeUtc)
+            {
+                latestIndex = middle;
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        if (latestIndex < 0)
+            throw new InvalidOperationException($"Pro čas {timeUtc:O} chybí historický kurz {source}/{target}.");
+        var latest = rates.Rates[latestIndex];
+        if (timeUtc - latest.TimeUtc > maximumAge)
+            throw new InvalidOperationException(
+                $"Historický kurz {source}/{target} z {latest.TimeUtc:O} je pro čas {timeUtc:O} zastaralý.");
+        if (latest.Close <= 0m)
+            throw new InvalidOperationException($"Historický kurz {rates.BaseCurrency}/{rates.QuoteCurrency} není kladný.");
+
+        return inverse ? 1m / latest.Close : latest.Close;
+    }
+
     public static decimal CalculatePriceProfitEur(
         string side,
         long volume,

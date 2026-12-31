@@ -13,7 +13,7 @@ public partial class BacktestForm : Form
     private readonly AppConfig _appConfig;
     private readonly decimal _freeMarginEur;
     private readonly decimal _accountLeverage;
-    private readonly string _accountCurrency;
+    private string _accountCurrency;
     private readonly Action _persistConfiguration;
     private readonly bool _swapFree;
     private IReadOnlyList<CandleRow> _candles = [];
@@ -136,6 +136,25 @@ public partial class BacktestForm : Form
                 _persistConfiguration();
             }
 
+            RefreshInstrumentMetadataFromApi();
+            _accountCurrency = _api.AccountCurrency;
+            string accountCurrency = _accountCurrency;
+            if (string.IsNullOrWhiteSpace(accountCurrency))
+                throw new InvalidOperationException($"Instrument {_instrument.Code}: chybí měna depozitního účtu z cTraderu.");
+            if (!accountCurrency.Equals("EUR", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Instrument {_instrument.Code}: marže a kapitál backtestu jsou v EUR, ale cTrader vrací účetní měnu {accountCurrency}; převod kapitálu pro sizing není implementován.");
+            if (string.IsNullOrWhiteSpace(_instrument.BaseAssetCode))
+                throw new InvalidOperationException($"Instrument {_instrument.Code}: cTrader neposkytl BaseAssetCode.");
+            if (string.IsNullOrWhiteSpace(_instrument.QuoteAssetCode))
+                throw new InvalidOperationException($"Instrument {_instrument.Code}: cTrader neposkytl QuoteAssetCode.");
+            if (_instrument.ContractSizePerLot is not > 0m)
+                throw new InvalidOperationException($"Instrument {_instrument.Code}: cTrader neposkytl platný LotSize pro ověřenou velikost kontraktu na lot.");
+            if (_instrument.LotSize <= 0 || _instrument.MinVolume <= 0 ||
+                _instrument.MaxVolume < _instrument.MinVolume || _instrument.StepVolume <= 0)
+                throw new InvalidOperationException($"Instrument {_instrument.Code}: chybí platná objemová metadata LotSize/MinVolume/MaxVolume/StepVolume.");
+
+            var historicalCurrencyRates = await LoadHistoricalCurrencyRatesAsync(
+                _instrument.QuoteAssetCode, accountCurrency, from, to);
             decimal requestedMarginEur = _freeMarginEur * nudMarginPercent.Value / 100m;
             _lotMarginOptions = await LoadLotMarginOptionsAsync();
             var selectedSizing = await SelectLotMarginAsync(requestedMarginEur);
@@ -163,10 +182,15 @@ public partial class BacktestForm : Form
                 HasWeekendSwapMetadata = _instrument.ChargeSwapAtWeekends.HasValue,
                 Volume = selectedSizing.Volume,
                 LotSize = _instrument.LotSize,
-                ContractSizePerLot = _instrument.ContractSizePerLot ?? _instrument.LotSizeUnits,
+                MinVolume = _instrument.MinVolume,
+                MaxVolume = _instrument.MaxVolume,
+                StepVolume = _instrument.StepVolume,
+                ContractSizePerLot = _instrument.ContractSizePerLot.Value,
+                InstrumentCode = _instrument.Code,
                 QuoteCurrency = _instrument.QuoteAssetCode,
-                AccountCurrency = _accountCurrency,
-                QuoteToAccountCurrencyRate = _instrument.QuoteToAccountCurrencyRate,
+                AccountCurrency = accountCurrency,
+                HistoricalCurrencyRates = historicalCurrencyRates,
+                HistoricalCurrencyRateMaximumAge = TimeSpan.FromMinutes(5),
                 PipPosition = _instrument.PipPosition ?? 0,
                 Digits = _instrument.Digits,
                 SwapFree = _swapFree,
@@ -190,12 +214,12 @@ public partial class BacktestForm : Form
                 foreach (decimal target in optimizationMarginTargets)
                     optimizationSizingOptions.Add(await SelectLotMarginAsync(target));
 
-                var validLotMargins = optimizationSizingOptions
-                    .Select(option => option.MarginEur)
+                var validSizingOptions = optimizationSizingOptions
+                    .Select(option => new BacktestSizingOption(option.MarginEur, option.Volume))
                     .Distinct()
                     .ToArray();
                 var optimized = backtester.Optimize(candles, _freeMarginEur, parameters,
-                    (int)nudCombinationCount.Value, validLotMargins, requestedMarginEur);
+                    (int)nudCombinationCount.Value, validSizingOptions, requestedMarginEur);
                 SaveGridWidths(gridOptimization, "OptimizationColumnWidthsV2");
                 gridOptimization.DataSource = new BindingList<OptimizationRow>(optimized.Select(r => new OptimizationRow
                 {
@@ -267,6 +291,61 @@ public partial class BacktestForm : Form
         {
             SetBusy(false);
         }
+    }
+
+    private void RefreshInstrumentMetadataFromApi()
+    {
+        var metadata = _api.Symbols.FirstOrDefault(symbol => symbol.Id == _instrument.Id)
+            ?? throw new InvalidOperationException($"Instrument {_instrument.Code} (ID {_instrument.Id}) není v aktuálním cTrader katalogu.");
+
+        _instrument.Code = metadata.Code;
+        _instrument.Name = metadata.Name;
+        _instrument.Description = metadata.Description;
+        _instrument.Digits = metadata.Digits;
+        _instrument.PipPosition = metadata.PipPosition;
+        _instrument.LotSizeUnits = metadata.LotSizeUnits;
+        _instrument.BaseAssetCode = metadata.BaseAssetCode;
+        _instrument.QuoteAssetCode = metadata.QuoteAssetCode;
+        _instrument.ContractSizePerLot = metadata.ContractSizePerLot;
+        _instrument.QuoteToAccountCurrencyRate = null;
+        _instrument.MinVolume = metadata.MinVolume;
+        _instrument.MaxVolume = metadata.MaxVolume;
+        _instrument.StepVolume = metadata.StepVolume;
+        _instrument.LotSize = metadata.LotSize;
+        if (metadata.SwapLong.HasValue) _instrument.SwapLong = metadata.SwapLong;
+        if (metadata.SwapShort.HasValue) _instrument.SwapShort = metadata.SwapShort;
+        if (!string.IsNullOrWhiteSpace(metadata.SwapCalculationType)) _instrument.SwapCalculationType = metadata.SwapCalculationType;
+        if (metadata.SwapRollover3Days.HasValue) _instrument.SwapRollover3Days = metadata.SwapRollover3Days;
+        if (metadata.SwapPeriodHours.HasValue) _instrument.SwapPeriodHours = metadata.SwapPeriodHours;
+        if (metadata.SwapTimeMinutes.HasValue) _instrument.SwapTimeMinutes = metadata.SwapTimeMinutes;
+        if (metadata.ChargeSwapAtWeekends.HasValue) _instrument.ChargeSwapAtWeekends = metadata.ChargeSwapAtWeekends;
+        _persistConfiguration();
+    }
+
+    private async Task<HistoricalCurrencyRateSeries?> LoadHistoricalCurrencyRatesAsync(
+        string quoteCurrency, string accountCurrency, DateTime fromUtc, DateTime toUtc)
+    {
+        if (quoteCurrency.Equals(accountCurrency, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var conversionSymbol = CurrencyConversionResolver.ResolveQuoteToAccount(
+            quoteCurrency, accountCurrency, _api.Symbols);
+        if (conversionSymbol is null)
+            throw new InvalidOperationException(
+                $"Instrument {_instrument.Code}: v cTrader katalogu chybí přímý nebo obrácený měnový pár {quoteCurrency}/{accountCurrency} podle asset ID.");
+
+        lblStatus.Text = $"Načítám historický měnový kurz {conversionSymbol.Instrument.Code}...";
+        var conversionCandles = await _api.LoadM1Async(
+            conversionSymbol.Instrument.Id, new DateTimeOffset(fromUtc), new DateTimeOffset(toUtc),
+            _ => lblStatus.Text = $"Načítám historický měnový kurz {conversionSymbol.Instrument.Code}...");
+        if (conversionCandles.Count == 0)
+            throw new InvalidOperationException(
+                $"Instrument {_instrument.Code}: pro převod {quoteCurrency}/{accountCurrency} nejsou dostupná historická M1 data symbolu {conversionSymbol.Instrument.Code}.");
+
+        return new HistoricalCurrencyRateSeries(
+            conversionSymbol.Instrument.BaseAssetCode,
+            conversionSymbol.Instrument.QuoteAssetCode,
+            conversionCandles.Select(candle => new HistoricalFxRate(candle.TimeUtc, candle.Close)));
     }
 
     private async Task<IReadOnlyList<LotMarginOption>> LoadLotMarginOptionsAsync()

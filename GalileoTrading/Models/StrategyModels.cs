@@ -1,5 +1,50 @@
 namespace GalileoTrading.Models;
 
+public sealed record HistoricalFxRate(DateTime TimeUtc, decimal Close);
+
+public sealed class HistoricalCurrencyRateSeries
+{
+    public HistoricalCurrencyRateSeries(string baseCurrency, string quoteCurrency, IEnumerable<HistoricalFxRate> rates)
+    {
+        ArgumentNullException.ThrowIfNull(rates);
+        BaseCurrency = NormalizeCurrency(baseCurrency, nameof(baseCurrency));
+        QuoteCurrency = NormalizeCurrency(quoteCurrency, nameof(quoteCurrency));
+        if (BaseCurrency == QuoteCurrency)
+            throw new ArgumentException("Základní a kotovací měna měnové řady se musí lišit.", nameof(quoteCurrency));
+
+        var orderedRates = rates.OrderBy(rate => rate.TimeUtc).ToArray();
+        if (orderedRates.Length == 0)
+            throw new ArgumentException("Historická měnová řada neobsahuje žádné kurzy.", nameof(rates));
+        var uniqueRates = new List<HistoricalFxRate>(orderedRates.Length);
+        foreach (var rate in orderedRates)
+        {
+            if (rate.TimeUtc.Kind != DateTimeKind.Utc || rate.Close <= 0m)
+                throw new ArgumentException("Historické kurzy musí mít čas v UTC a kladnou zavírací cenu.", nameof(rates));
+            if (uniqueRates.Count > 0 && uniqueRates[^1].TimeUtc == rate.TimeUtc)
+            {
+                if (uniqueRates[^1].Close != rate.Close)
+                    throw new ArgumentException($"Historická měnová řada obsahuje rozdílné kurzy ve stejném čase {rate.TimeUtc:O}.", nameof(rates));
+                continue;
+            }
+            uniqueRates.Add(rate);
+        }
+        Rates = Array.AsReadOnly(uniqueRates.ToArray());
+    }
+
+    public string BaseCurrency { get; }
+    public string QuoteCurrency { get; }
+    public IReadOnlyList<HistoricalFxRate> Rates { get; }
+
+    private static string NormalizeCurrency(string currency, string parameterName)
+    {
+        if (string.IsNullOrWhiteSpace(currency))
+            throw new ArgumentException("Kód měny nesmí být prázdný.", parameterName);
+        return currency.Trim().ToUpperInvariant();
+    }
+}
+
+public sealed record BacktestSizingOption(decimal MarginEur, long Volume);
+
 public sealed class ReversalStrategyParameters
 {
     public string StrategyType { get; set; } = "TrendContinuation";
@@ -24,10 +69,16 @@ public sealed class ReversalStrategyParameters
     public int Digits { get; set; }
     public long Volume { get; set; }
     public long LotSize { get; set; }
+    public long MinVolume { get; set; }
+    public long MaxVolume { get; set; }
+    public long StepVolume { get; set; }
     public decimal ContractSizePerLot { get; set; }
+    public string InstrumentCode { get; set; } = "";
     public string QuoteCurrency { get; set; } = "";
     public string AccountCurrency { get; set; } = "";
     public decimal? QuoteToAccountCurrencyRate { get; set; }
+    public HistoricalCurrencyRateSeries? HistoricalCurrencyRates { get; set; }
+    public TimeSpan HistoricalCurrencyRateMaximumAge { get; set; } = TimeSpan.FromMinutes(5);
     public bool SwapFree { get; set; }
     public bool IncludePreviousTradePeriod { get; set; } = true;
     public decimal TakeProfitEur { get; set; } = 10m;

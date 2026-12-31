@@ -280,10 +280,30 @@ public sealed partial class TradeMonitorForm : Form
             reason = $"Sledování v EUR nelze bezpečně použít pro účet v měně '{_accountCurrency}'.";
             return false;
         }
+        if (string.IsNullOrWhiteSpace(_instrument.BaseAssetCode))
+        {
+            reason = $"Instrument {_instrument.Code}: cTrader neposkytl BaseAssetCode.";
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(_instrument.QuoteAssetCode))
+        {
+            reason = $"Instrument {_instrument.Code}: cTrader neposkytl QuoteAssetCode.";
+            return false;
+        }
+        if (!string.Equals(_instrument.QuoteAssetCode, _accountCurrency, StringComparison.OrdinalIgnoreCase))
+        {
+            reason = $"Sledování instrumentu {_instrument.Code} v měně kotace {_instrument.QuoteAssetCode} zatím nemá bezpečně dostupnou živou/historickou konverzi na EUR.";
+            return false;
+        }
+        if (_instrument.ContractSizePerLot is not > 0m)
+        {
+            reason = $"Instrument {_instrument.Code}: chybí ověřená velikost kontraktu na lot.";
+            return false;
+        }
         if (_instrument.LotSize <= 0 || _instrument.MinVolume <= 0 ||
             _instrument.MaxVolume < _instrument.MinVolume || _instrument.StepVolume <= 0)
         {
-            reason = "Chybí ověřená objemová metadata min/max/krok.";
+            reason = $"Instrument {_instrument.Code}: chybí ověřená objemová metadata min/max/krok.";
             return false;
         }
         if (_startingCapitalEur <= 0m)
@@ -505,7 +525,7 @@ public sealed partial class TradeMonitorForm : Form
             Digits = instrument.Digits,
             Volume = volume,
             LotSize = instrument.LotSize,
-            ContractSizePerLot = instrument.ContractSizePerLot ?? instrument.LotSizeUnits,
+            ContractSizePerLot = instrument.ContractSizePerLot ?? 0m,
             QuoteCurrency = instrument.QuoteAssetCode,
             AccountCurrency = _accountCurrency,
             QuoteToAccountCurrencyRate = instrument.QuoteToAccountCurrencyRate,

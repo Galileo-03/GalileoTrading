@@ -197,9 +197,11 @@ public partial class MainForm : Form
             await _api.ConnectAsync(txtClientId.Text.Trim(), secret, txtRedirectUri.Text.Trim(), refresh, Log, forceOAuth);
             _config.ProtectedRefreshToken = ConfigStore.Protect(_api.GetRefreshTokenFromLastConnection());
             SaveConfig();
+            await RefreshAccountAsync();
+            if (string.IsNullOrWhiteSpace(_api.AccountCurrency))
+                throw new InvalidOperationException("cTrader neposkytl měnu depozitního účtu; katalog instrumentů nebyl aktualizován.");
             SetConnected(true);
             RefreshInstrumentGrid();
-            await RefreshAccountAsync();
             await RefreshPositionsAsync();
             await BackfillWatchedHistoryAsync();
             Log("Přihlášení dokončeno. Poloautomatické návrhy vyžadují Globální povolení, Auto a Schvalovat.");

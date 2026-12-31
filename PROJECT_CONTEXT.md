@@ -250,20 +250,23 @@ EUR. Nejde o nominální hodnotu pozice.
 
 -   UI má zobrazovat a umožnit zadat marži v EUR.
 -   Minimální objem a krok objemu načítej z API metadat instrumentu.
--   API může používat jednotky odlišné od lotů. Převod musí odpovídat
-     konkrétnímu instrumentu a brokerovi. Ruční formulář i monitor převádí
-     loty pomocí `LotSize` a validuje `MinVolume`/`MaxVolume`/`StepVolume`.
+-   Objem Open API i `LotSize` jsou podle cTrader protokolu v setinách
+     jednotky; poměr `Volume / LotSize` určuje počet lotů a velikost
+     kontraktu na lot se odvozuje ze symbolového `LotSize / 100`. Pokud
+     symbol `LotSize` neposkytne, výpočet se odmítne místo univerzálního
+     fallbacku. Minimum, maximum a krok se validují proti konkrétnímu symbolu.
      Reálné zadání objemu a příkazu je třeba ověřit na demo účtu.
 -   Monitor při prvním spuštění odhaduje marži pro platné objemy v rozsahu
      instrumentu a volí největší objem, jehož konzervativní BUY/SELL marže
      nepřekračuje strategickou marži; ruční volbu lotů ukládá do konfigurace.
      Odhad se před návrhem a po potvrzení ověřuje pro konkrétní směr.
--   Simulace a optimalizace také mapují procento kapitálu na cílovou marži,
+-   Simulace a optimalizace mapují procento kapitálu na cílovou marži,
      vybírají objem podle API odhadu marže a platného rozsahu/kroku šarže,
-     a do backtestu předávají zvolenou odhadovanou marži. V záhlaví a
-     výsledcích optimalizace se zobrazují šarže i odhad marže. Jde o
-     aktuální cTrader odhad použitý pro historickou simulaci, ne historickou
-     marži z konkrétního dne.
+     a každý optimalizační kandidát nese odpovídající objem i instrumentová
+     finanční metadata. V záhlaví a výsledcích optimalizace se zobrazují šarže
+     i odhad marže. Jde o aktuální cTrader odhad použitý pro historickou
+     simulaci, ne historickou marži z konkrétního dne; sizing je podporován
+     pouze pro EUR účet, protože ExpectedMargin je v měně depozitního účtu.
 -   Nepředpokládej univerzální páku ani univerzální velikost lotu.
 
 SL a TP se zadávají v peněžní hodnotě EUR, například: - SL = 5 EUR; - TP
@@ -360,8 +363,13 @@ obchodním formuláři. Backtest stále nemá historický bid/ask. Proto se typi
 spread zadává ručně v pipech ve sloupci instrumentu na záložce Oblíbené a simulace jej
 odtud načítá; jde o pevný předpoklad, nikoli historickou kotaci. Backtest aplikuje
 polovinu spreadu při vstupu a výstupu; grid obchodů
-zobrazuje odhad nákladu celého spreadu v EUR vedle swapu. Grid obsahuje ceny
-instrumentu i ceny exekuce. Pokud je limit
+zobrazuje odhad nákladu celého spreadu v EUR vedle swapu. Měny kotace se mapují z
+asset ID a kódu assetu cTrader; pro rozdílnou měnu kotace a EUR účet simulace
+načte přímý nebo obrácený měnový symbol podle asset ID a použije jeho historické
+M1 Close kurzy zarovnané podle času. Obrácený pár se matematicky invertuje.
+Kurz starší než pět minut nebo chybějící historické pokrytí zastaví výpočet;
+aktuální/ruční kurz se nikdy nepoužívá jako náhrada historického. Převodní M1
+řada se načítá při běhu a neukládá do SQLite. Grid obsahuje ceny instrumentu i ceny exekuce. Pokud je limit
 souběžných obchodů plný, signálový extrém se nespotřebuje a lze jej otevřít po
 uvolnění slotu, pokud podmínka stále platí. Použitý extrém se eviduje podle
 konkrétní M1 svíčky a směru otevřeného obchodu. Historická M1 data se ukládají

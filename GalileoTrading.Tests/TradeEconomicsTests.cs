@@ -1,3 +1,4 @@
+using GalileoTrading.Models;
 using GalileoTrading.Services;
 
 namespace GalileoTrading.Tests;
@@ -175,4 +176,223 @@ public sealed class TradeEconomicsTests
                 entryPrice: 100m, exitPrice: 101m,
                 quoteCurrency: "EUR", accountCurrency: "EUR", quoteToAccountCurrencyRate: null));
     }
+
+    [Fact]
+    public void HistoricalFxRate_UsesDirectPairAndTimeSpecificClose()
+    {
+        var rates = new HistoricalCurrencyRateSeries("EUR", "USD",
+        [
+            new HistoricalFxRate(Utc(10, 0), 1.25m),
+            new HistoricalFxRate(Utc(10, 1), 1.5m)
+        ]);
+
+        Assert.Equal(1.25m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            rates, "EUR", "USD", Utc(10, 0), TimeSpan.FromMinutes(5)));
+        Assert.Equal(1.5m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            rates, "EUR", "USD", Utc(10, 1), TimeSpan.FromMinutes(5)));
+    }
+
+    [Fact]
+    public void HistoricalFxRate_InvertsEurUsdForUsdToEur()
+    {
+        var rates = new HistoricalCurrencyRateSeries("EUR", "USD",
+            [new HistoricalFxRate(Utc(10, 0), 1.25m)]);
+
+        decimal usdToEur = TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            rates, "USD", "EUR", Utc(10, 0), TimeSpan.FromMinutes(5));
+        decimal profitEur = TradeEconomicsCalculator.CalculatePriceProfitEur(
+            "BUY", volume: 100, lotSize: 100, contractSizePerLot: 100m,
+            entryPrice: 2000m, exitPrice: 2001m, quoteCurrency: "USD", accountCurrency: "EUR",
+            quoteToAccountCurrencyRate: usdToEur);
+
+        Assert.Equal(0.8m, usdToEur);
+        Assert.Equal(80m, profitEur);
+    }
+
+    [Fact]
+    public void HistoricalFxRate_RejectsStaleOrUnavailableRate()
+    {
+        var rates = new HistoricalCurrencyRateSeries("EUR", "USD",
+            [new HistoricalFxRate(Utc(10, 0), 1.25m)]);
+
+        Assert.Contains("zastaralý", Assert.Throws<InvalidOperationException>(() =>
+            TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+                rates, "USD", "EUR", Utc(10, 6), TimeSpan.FromMinutes(5))).Message);
+        Assert.Contains("chybí historický kurz", Assert.Throws<InvalidOperationException>(() =>
+            TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+                rates, "USD", "EUR", Utc(9, 59), TimeSpan.FromMinutes(5))).Message);
+    }
+
+    [Fact]
+    public void HistoricalFxRate_RejectsWrongPairAndNonpositiveClose()
+    {
+        var rates = new HistoricalCurrencyRateSeries("EUR", "USD",
+            [new HistoricalFxRate(Utc(10, 0), 1.25m)]);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+                rates, "GBP", "EUR", Utc(10, 0), TimeSpan.FromMinutes(5)));
+        Assert.Throws<ArgumentException>(() => new HistoricalCurrencyRateSeries("EUR", "USD",
+            [new HistoricalFxRate(Utc(10, 0), 0m)]));
+    }
+
+    [Fact]
+    public void HistoricalFxRateSeries_DeduplicatesMatchingOverlappingCandles()
+    {
+        var timestamp = Utc(10, 0);
+        var rates = new HistoricalCurrencyRateSeries("EUR", "USD",
+        [
+            new HistoricalFxRate(timestamp, 1.25m),
+            new HistoricalFxRate(timestamp, 1.25m),
+            new HistoricalFxRate(Utc(10, 1), 1.26m)
+        ]);
+
+        Assert.Equal(2, rates.Rates.Count);
+        Assert.Equal(1.25m, TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            rates, "EUR", "USD", timestamp, TimeSpan.FromMinutes(5)));
+    }
+
+    [Fact]
+    public void HistoricalFxRateSeries_RejectsConflictingOverlappingCandles()
+    {
+        var timestamp = Utc(10, 0);
+
+        var exception = Assert.Throws<ArgumentException>(() => new HistoricalCurrencyRateSeries("EUR", "USD",
+        [
+            new HistoricalFxRate(timestamp, 1.25m),
+            new HistoricalFxRate(timestamp, 1.26m)
+        ]));
+
+        Assert.Contains("rozdílné kurzy", exception.Message);
+    }
+
+    [Fact]
+    public void CurrencyConversionResolver_UsesAssetCodesAndIdentifiesInversePair()
+    {
+        var eurUsd = new InstrumentCatalogItem
+        {
+            Id = 10, Code = "EURUSD", BaseAssetCode = "EUR", QuoteAssetCode = "USD"
+        };
+        var selected = CurrencyConversionResolver.ResolveQuoteToAccount("USD", "EUR", [eurUsd]);
+
+        Assert.NotNull(selected);
+        Assert.Same(eurUsd, selected.Instrument);
+        Assert.True(selected.Inverse);
+        Assert.Null(CurrencyConversionResolver.ResolveQuoteToAccount("GBP", "EUR", [eurUsd]));
+    }
+
+    [Theory]
+    [InlineData(0, 100, 100, 1000, 100)]
+    [InlineData(100, 0, 100, 1000, 100)]
+    [InlineData(100, 100, 200, 1000, 100)]
+    [InlineData(1100, 100, 100, 1000, 100)]
+    [InlineData(150, 100, 100, 1000, 100)]
+    public void IsValidVolume_RejectsZeroOrMisalignedVolume(
+        long volume, long lotSize, long minVolume, long maxVolume, long stepVolume)
+    {
+        Assert.False(TradeEconomicsCalculator.IsValidVolume(volume, lotSize, minVolume, maxVolume, stepVolume));
+    }
+
+    [Fact]
+    public void IsValidVolume_AcceptsMinAndMaxAllowedSteps()
+    {
+        Assert.True(TradeEconomicsCalculator.IsValidVolume(100, 100, 100, 1000, 100));
+        Assert.True(TradeEconomicsCalculator.IsValidVolume(1000, 100, 100, 1000, 100));
+    }
+
+    [Theory]
+    [InlineData(0, 100)]
+    [InlineData(100, 0)]
+    public void Backtest_RejectsInvalidVolumeOrLotSize(long volume, long lotSize)
+    {
+        var parameters = ValidBacktestParameters();
+        parameters.Volume = volume;
+        parameters.LotSize = lotSize;
+
+        Assert.Contains("objem", Assert.Throws<InvalidOperationException>(() =>
+            new ReversalBacktester().Run([], 1000m, parameters)).Message);
+    }
+
+    [Fact]
+    public void Backtest_RejectsMissingQuoteCurrencyAndContractSizeWithInstrumentName()
+    {
+        var parameters = ValidBacktestParameters();
+        parameters.QuoteCurrency = "";
+        Assert.Contains("GOLD", Assert.Throws<InvalidOperationException>(() =>
+            new ReversalBacktester().Run([], 1000m, parameters)).Message);
+
+        parameters = ValidBacktestParameters();
+        parameters.ContractSizePerLot = 0m;
+        Assert.Contains("GOLD", Assert.Throws<InvalidOperationException>(() =>
+            new ReversalBacktester().Run([], 1000m, parameters)).Message);
+    }
+
+    [Fact]
+    public void Backtest_RejectsMissingHistoricalFxSeriesBeforeRunning()
+    {
+        var parameters = ValidBacktestParameters();
+        parameters.QuoteCurrency = "USD";
+
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            new ReversalBacktester().Run([], 1000m, parameters));
+
+        Assert.Contains("GOLD", exception.Message);
+        Assert.Contains("historická M1", exception.Message);
+    }
+
+    [Fact]
+    public void Optimize_RejectsInvalidSizingCandidateBeforeRunning()
+    {
+        var parameters = ValidBacktestParameters();
+
+        Assert.Contains("kandidát", Assert.Throws<InvalidOperationException>(() =>
+            new ReversalBacktester().Optimize([], 1000m, parameters, 1,
+                [new BacktestSizingOption(100m, 0)], 100m)).Message);
+    }
+
+    [Fact]
+    public void Optimize_CarriesValidVolumeAndContractMetadataIntoCandidates()
+    {
+        var parameters = ValidBacktestParameters();
+        parameters.QuoteCurrency = "USD";
+        var historicalRates = new HistoricalCurrencyRateSeries("EUR", "USD",
+        [
+            new HistoricalFxRate(Utc(10, 0), 1.25m),
+            new HistoricalFxRate(Utc(10, 1), 1.25m)
+        ]);
+        parameters.HistoricalCurrencyRates = historicalRates;
+        var candles = new[]
+        {
+            new CandleRow { TimeUtc = Utc(10, 0), Open = 100m, High = 101m, Low = 99m, Close = 100m },
+            new CandleRow { TimeUtc = Utc(10, 1), Open = 100m, High = 101m, Low = 99m, Close = 100m }
+        };
+
+        var results = new ReversalBacktester().Optimize(candles, 1000m, parameters, 1,
+            [new BacktestSizingOption(100m, 200)], 100m);
+
+        Assert.Single(results);
+        Assert.Equal(200, results[0].Parameters.Volume);
+        Assert.Equal(100, results[0].Parameters.LotSize);
+        Assert.Equal(2m, results[0].Parameters.ContractSizePerLot);
+        Assert.Equal("USD", results[0].Parameters.QuoteCurrency);
+        Assert.Same(historicalRates, results[0].Parameters.HistoricalCurrencyRates);
+    }
+
+    private static DateTime Utc(int hour, int minute) =>
+        new(2025, 1, 2, hour, minute, 0, DateTimeKind.Utc);
+
+    private static ReversalStrategyParameters ValidBacktestParameters() => new()
+    {
+        InstrumentCode = "GOLD",
+        MarginPerTradeEur = 100m,
+        EffectiveLeverage = 10m,
+        Volume = 100,
+        LotSize = 100,
+        MinVolume = 100,
+        MaxVolume = 1000,
+        StepVolume = 100,
+        ContractSizePerLot = 2m,
+        QuoteCurrency = "EUR",
+        AccountCurrency = "EUR"
+    };
 }

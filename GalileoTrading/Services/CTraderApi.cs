@@ -174,6 +174,8 @@ public sealed class CTraderApi : IDisposable
                     Digits = metadata?.Digits ?? 0,
                     PipPosition = metadata?.HasPipPosition == true ? metadata.PipPosition : null,
                     LotSizeUnits = metadata?.HasLotSize == true ? (decimal)metadata.LotSize / 100m : 0m,
+                    ContractSizePerLot = metadata?.HasLotSize == true && metadata.LotSize > 0
+                        ? (decimal)metadata.LotSize / 100m : null,
                     SwapLong = metadata?.HasSwapLong == true ? (decimal)metadata.SwapLong : null,
                     SwapShort = metadata?.HasSwapShort == true ? (decimal)metadata.SwapShort : null,
                     SwapCalculationType = metadata?.HasSwapCalculationType == true ? metadata.SwapCalculationType.ToString() : "",
@@ -410,11 +412,9 @@ public sealed class CTraderApi : IDisposable
 
     private static string GetAssetCode(ProtoOAAsset? asset)
     {
-        if (asset is null)
-            return "";
-        if (!string.IsNullOrWhiteSpace(asset.DisplayName))
-            return asset.DisplayName.Trim();
-        return asset.HasName ? asset.Name.Trim() : "";
+        return asset is { HasName: true } && !string.IsNullOrWhiteSpace(asset.Name)
+            ? asset.Name.Trim()
+            : "";
     }
 
     private bool TryGetSymbolAssetIds(long symbolId, out long baseAssetId, out long quoteAssetId)
