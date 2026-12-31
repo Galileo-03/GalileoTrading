@@ -26,6 +26,32 @@ public sealed record BacktestFinancialSnapshot
     public string BaseAssetCode { get; init; } = "";
     public string QuoteAssetCode { get; init; } = "";
     public InstrumentFinancialMetadata? InstrumentMetadata { get; init; }
+    public HistoricalM1VerificationSnapshot? HistoricalM1Verification { get; init; }
+    public DateTime? SimulationFromUtc { get; init; }
+    public DateTime? SimulationToUtcExclusive { get; init; }
+    public int M1CandleCount { get; init; }
+    public DateTime? FirstM1CandleUtc { get; init; }
+    public DateTime? LastM1CandleUtc { get; init; }
+    public string StrategyType { get; init; } = "";
+    public decimal EntryMoveEur { get; init; }
+    public decimal ReversalMoveEur { get; init; }
+    public int LookbackMinutes { get; init; }
+    public bool IncludePreviousTradePeriod { get; init; }
+    public int ConcurrentTrades { get; init; }
+    public int TradeCount { get; init; }
+    public int BuyTradeCount { get; init; }
+    public int SellTradeCount { get; init; }
+    public IReadOnlyDictionary<string, int> ExitReasonCounts { get; init; } = new Dictionary<string, int>();
+    public decimal GrossPriceProfitEur { get; init; }
+    public decimal GrossProfitEur { get; init; }
+    public decimal SpreadCostEur { get; init; }
+    public decimal SwapEur { get; init; }
+    public decimal NetProfitEur { get; init; }
+    public decimal MaximumDrawdownEur { get; init; }
+    public int HistoricalFxRateCount { get; init; }
+    public DateTime? FirstHistoricalFxRateUtc { get; init; }
+    public DateTime? LastHistoricalFxRateUtc { get; init; }
+    public string HistoricalFxStatus { get; init; } = "";
     public long ApiVolume { get; init; }
     public long? RawLotSizeProtocol { get; init; }
     public decimal Lots { get; init; }

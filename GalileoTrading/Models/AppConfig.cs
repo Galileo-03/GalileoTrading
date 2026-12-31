@@ -34,6 +34,7 @@ public sealed record InstrumentFinancialMetadata
 {
     public string? MeasurementUnits { get; init; }
     public string MeasurementUnitsSource { get; init; } = "Not returned by the generated cTrader SDK model.";
+    public TradingCalendarSnapshot? TradingCalendar { get; init; }
     public long? RawLotSizeProtocol { get; init; }
     public decimal? ContractSizePerLotDerived { get; init; }
     public long? RawMinVolumeProtocol { get; init; }

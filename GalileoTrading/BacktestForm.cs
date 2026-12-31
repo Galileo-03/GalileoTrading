@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using GalileoTrading.Models;
 using GalileoTrading.Services;
 
@@ -40,6 +41,7 @@ public partial class BacktestForm : Form
     private int _lastSelectedStrategyIndex = -1;
     private IReadOnlyList<LotMarginOption> _lotMarginOptions = [];
     private BacktestFinancialSnapshot? _financialSnapshot;
+    private HistoricalM1VerificationSnapshot? _historyVerification;
     private CancellationTokenSource? _simulationCancellation;
     private readonly List<ExpectedMargin> _expectedMarginResults = [];
     private InstrumentLeverageProfile? _currentLeverageProfile;
@@ -133,6 +135,7 @@ public partial class BacktestForm : Form
         var totalTimer = Stopwatch.StartNew();
         var phaseTimings = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
         HistoricalFxCacheLoadResult? fxCacheDiagnostics = null;
+        _historyVerification = null;
         string runOutcome = "dokončeno";
         _expectedMarginResults.Clear();
         _expectedMarginRequestCount = 0;
@@ -146,6 +149,7 @@ public partial class BacktestForm : Form
                 throw new InvalidOperationException("Datum simulace do nesmí být před datem od.");
             var from = fromDate.ToUniversalTime();
             var to = toDate.AddDays(1).AddTicks(-1).ToUniversalTime();
+            DateTime toExclusive = toDate.AddDays(1).ToUniversalTime();
             var candles = await _database.LoadCandlesAsync(_accountId, _instrument.Id, "M1", from, to);
             cancellationToken.ThrowIfCancellationRequested();
             _candles = candles;
@@ -172,6 +176,28 @@ public partial class BacktestForm : Form
             }
 
             RefreshInstrumentMetadataFromApi();
+            var historyIntegrity = await new HistoricalM1IntegrityService().CheckAndRepairAsync(
+                _database,
+                _accountId,
+                _instrument.Id,
+                _instrument.Code,
+                from,
+                toExclusive,
+                _instrument.FinancialMetadata?.TradingCalendar,
+                (requestFrom, requestTo, token) => _api.LoadM1Async(
+                    _instrument.Id,
+                    requestFrom,
+                    requestTo,
+                    message =>
+                    {
+                        if (!IsDisposed && !Disposing)
+                            lblStatus.Text = message;
+                    },
+                    token),
+                cancellationToken);
+            candles = historyIntegrity.Candles;
+            _candles = candles;
+            _historyVerification = historyIntegrity.Verification;
             if (_instrument.SpreadPips <= 0m)
                 throw new InvalidOperationException(
                     $"Instrument {_instrument.Code}: chybí kladný explicitně nastavený modelový spread. Backtest nepoužije nulový spread jako implicitní náhradu; nastav spread v konfiguraci instrumentu.");
@@ -346,6 +372,7 @@ public partial class BacktestForm : Form
                     best.Parameters, cancellationToken), cancellationToken);
                 bestRunTimer.Stop();
                 phaseTimings["závěrečný backtest"] = bestRunTimer.Elapsed;
+                bestResult.HistoricalM1Verification = _historyVerification;
                 ShowResult(bestResult, leverageProfile);
                 string marginScenarios = string.Join("; ", optimizationMarginTargets.Zip(optimizationSizingOptions,
                     (target, option) => $"cíl {target:N2} EUR → {option.Lots:G29} lot / {option.MarginEur:N2} EUR"));
@@ -361,6 +388,7 @@ public partial class BacktestForm : Form
                     parameters, cancellationToken), cancellationToken);
                 backtestTimer.Stop();
                 phaseTimings["vlastní backtest"] = backtestTimer.Elapsed;
+                result.HistoricalM1Verification = _historyVerification;
                 ShowResult(result, leverageProfile);
                 lblStatus.Text = BuildSimulationStatus(candles.Count, parameters);
             }
@@ -685,6 +713,7 @@ public partial class BacktestForm : Form
             $"Marže {parameters.MarginPerTradeEur:N2} EUR, {sizing.Lots:G29} lot, páka 1:{parameters.EffectiveLeverage:N2}; {strategyName}, pohyb {parameters.EntryMoveEur:N2} EUR{reversalParameter}; " +
             $"SL(config) {parameters.StopLossEur:N2}, TP {parameters.TakeProfitEur:N2}, trailing {parameters.TrailingStopEur:N2} EUR; spread {_instrument.SpreadPips:N2} pips ({result.SpreadModel})\n" +
             $"FX: {result.FxStatus}; {result.PricePrecisionStatus}; {result.AmbiguousM1Rule}; {result.SwapStatus}; " +
+            $"M1 historie: {_historyVerification?.StatusText ?? "Unverifiable"} — {_historyVerification?.Diagnostic ?? "Ověření nebylo provedeno."}\n" +
             $"{result.CommissionStatus} {result.PnlConversionFeeStatus} {result.ExposureValidationStatus}";
 
         SaveGridWidths(gridTrades, "BacktestTradeColumnWidthsV2");
@@ -752,6 +781,36 @@ public partial class BacktestForm : Form
             BaseAssetCode = _instrument.BaseAssetCode,
             QuoteAssetCode = _instrument.QuoteAssetCode,
             InstrumentMetadata = metadata,
+            HistoricalM1Verification = result.HistoricalM1Verification,
+            SimulationFromUtc = _historyVerification?.FromUtc,
+            SimulationToUtcExclusive = _historyVerification?.ToUtcExclusive,
+            M1CandleCount = _candles.Count,
+            FirstM1CandleUtc = _candles.Count == 0 ? null : _candles[0].TimeUtc,
+            LastM1CandleUtc = _candles.Count == 0 ? null : _candles[^1].TimeUtc,
+            StrategyType = parameters.StrategyType,
+            EntryMoveEur = parameters.EntryMoveEur,
+            ReversalMoveEur = parameters.ReversalMoveEur,
+            LookbackMinutes = parameters.LookbackMinutes,
+            IncludePreviousTradePeriod = parameters.IncludePreviousTradePeriod,
+            ConcurrentTrades = parameters.ConcurrentTrades,
+            TradeCount = result.TradeCount,
+            BuyTradeCount = result.Trades.Count(trade => trade.Side == "BUY"),
+            SellTradeCount = result.Trades.Count(trade => trade.Side == "SELL"),
+            ExitReasonCounts = result.Trades.GroupBy(trade => trade.ExitReason)
+                .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal),
+            GrossPriceProfitEur = result.Trades.Sum(trade => trade.GrossPriceProfitEur),
+            GrossProfitEur = result.Trades.Sum(trade => trade.GrossProfitEur),
+            SpreadCostEur = result.Trades.Sum(trade => trade.SpreadEur),
+            SwapEur = result.Trades.Sum(trade => trade.SwapEur),
+            NetProfitEur = result.NetProfitEur,
+            MaximumDrawdownEur = result.MaximumDrawdownEur,
+            HistoricalFxRateCount = parameters.HistoricalCurrencyRates?.Rates.Count ?? 0,
+            FirstHistoricalFxRateUtc = parameters.HistoricalCurrencyRates?.Rates.FirstOrDefault()?.TimeUtc,
+            LastHistoricalFxRateUtc = parameters.HistoricalCurrencyRates?.Rates.LastOrDefault()?.TimeUtc,
+            HistoricalFxStatus = parameters.HistoricalCurrencyRates is null
+                ? $"Historický FX převod není potřeba ({_instrument.QuoteAssetCode}/{_accountCurrency})."
+                : $"Načteno {parameters.HistoricalCurrencyRates.Rates.Count:N0} historických M1 kurzů z {parameters.HistoricalCurrencyRates.SourceSymbolCode ?? "neznámého páru"}; " +
+                  $"pár {(parameters.HistoricalCurrencyRates.SourceIsInverse ? "obrácený" : "přímý")}, AvailableAtUtc = TimeUtc + 1 minuta.",
             ApiVolume = sizing.Volume,
             RawLotSizeProtocol = metadata?.RawLotSizeProtocol,
             Lots = sizing.Lots,
@@ -868,7 +927,8 @@ public partial class BacktestForm : Form
             AddExtension = true,
             DefaultExt = "csv",
             Filter = "CSV UTF-8 (*.csv)|*.csv",
-            FileName = $"backtest-{_instrument.Code}-{DateTime.UtcNow:yyyyMMdd-HHmmss}.csv",
+            InitialDirectory = GetBacktestExportDirectory(),
+            FileName = $"backtest-{SanitizeFileName(_instrument.Code)}-{_historyVerification?.FromUtc:yyyyMMdd}-{_historyVerification?.ToUtcExclusive.AddTicks(-1):yyyyMMdd}.csv",
             OverwritePrompt = true
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -896,7 +956,8 @@ public partial class BacktestForm : Form
             string json = JsonSerializer.Serialize(_financialSnapshot, new JsonSerializerOptions
             {
                 WriteIndented = true,
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                Converters = { new JsonStringEnumConverter() }
             });
             File.WriteAllText(jsonPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             MessageBox.Show(this, $"Exportováno {trades.Count} obchodů:\nCSV: {dialog.FileName}\nJSON: {jsonPath}",
@@ -918,6 +979,29 @@ public partial class BacktestForm : Form
     };
 
     private static string EscapeCsv(string value) => $"\"{value.Replace("\"", "\"\"")}\"";
+
+    private static string GetBacktestExportDirectory()
+    {
+        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "GalileoTrading.sln")))
+            {
+                string outputDirectory = Path.Combine(directory.FullName, "TestResults", "Backtests");
+                Directory.CreateDirectory(outputDirectory);
+                return outputDirectory;
+            }
+        }
+
+        string fallbackDirectory = Path.Combine(AppContext.BaseDirectory, "TestResults", "Backtests");
+        Directory.CreateDirectory(fallbackDirectory);
+        return fallbackDirectory;
+    }
+
+    private static string SanitizeFileName(string value)
+    {
+        char[] invalidCharacters = Path.GetInvalidFileNameChars();
+        return string.Concat(value.Select(character => invalidCharacters.Contains(character) ? '_' : character));
+    }
 
     private void ConfigureParameterControls()
     {

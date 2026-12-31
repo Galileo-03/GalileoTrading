@@ -277,6 +277,7 @@ public sealed class BacktestResult
     public string FxStatus { get; set; } = "Nejsou použity historické měnové kurzy.";
     public string ExposureValidationStatus { get; set; } = "Expozice není ověřena.";
     public string PricePrecisionStatus { get; set; } = "Minimální cenový krok instrumentu není ověřen.";
+    public HistoricalM1VerificationSnapshot? HistoricalM1Verification { get; set; }
     public BacktestTrade? LargestWinningTrade { get; set; }
     public BacktestTrade? LargestLosingTrade { get; set; }
     public string AmbiguousM1Rule { get; set; } = "Při nejednoznačném TP/SL je vybrán horší výsledek.";

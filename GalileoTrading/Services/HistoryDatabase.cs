@@ -3,6 +3,7 @@ using GalileoTrading.Models;
 
 namespace GalileoTrading.Services;
 
+/// <summary>Range successfully requested from the history provider; it does not prove that every market minute had a bar.</summary>
 public sealed record CandleCoverageRange(DateTime StartUtc, DateTime EndUtcExclusive);
 
 public sealed class HistoryDatabase

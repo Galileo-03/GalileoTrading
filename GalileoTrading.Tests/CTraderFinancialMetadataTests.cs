@@ -40,6 +40,47 @@ public sealed class CTraderFinancialMetadataTests
     }
 
     [Fact]
+    public void MapSymbol_RetainsPerSymbolScheduleTimezoneAndHolidayWithoutInventingHistoricalValidity()
+    {
+        DateTime capturedAtUtc = DateTime.SpecifyKind(new DateTime(2026, 12, 31, 12, 0, 0), DateTimeKind.Utc);
+        var symbol = new ProtoOASymbol
+        {
+            SymbolId = 41,
+            ScheduleTimeZone = "Europe/London"
+        };
+        symbol.Schedule.Add(new ProtoOAInterval { StartSecond = 86_400, EndSecond = 172_800 });
+        symbol.Holiday.Add(new ProtoOAHoliday
+        {
+            HolidayId = 9,
+            Name = "Test holiday",
+            ScheduleTimeZone = "Europe/London",
+            HolidayDate = 20_000,
+            IsRecurring = false,
+            StartSecond = 0,
+            EndSecond = 86_400
+        });
+
+        InstrumentFinancialMetadata mapped = CTraderFinancialMetadataMapper.MapSymbol(symbol, capturedAtUtc);
+        TradingCalendarSnapshot calendar = Assert.IsType<TradingCalendarSnapshot>(mapped.TradingCalendar);
+        TradingCalendarPeriodSnapshot period = Assert.Single(calendar.Periods);
+        TradingSessionIntervalSnapshot interval = Assert.Single(period.WeeklyIntervals);
+        TradingHolidaySnapshot holiday = Assert.Single(period.Holidays);
+
+        Assert.Equal(capturedAtUtc, calendar.CapturedAtUtc);
+        Assert.Equal(41, calendar.SymbolId);
+        Assert.Null(period.EffectiveFromUtc);
+        Assert.Null(period.EffectiveToUtcExclusive);
+        Assert.Equal("Europe/London", period.ScheduleTimeZone);
+        Assert.Equal(86_400u, interval.StartSecond);
+        Assert.Equal(172_800u, interval.EndSecond);
+        Assert.Equal(20_000L, holiday.HolidayDateEpochDays);
+        Assert.False(holiday.IsRecurring);
+        Assert.Equal("Europe/London", holiday.ScheduleTimeZone);
+        Assert.Equal(0, holiday.StartSecond);
+        Assert.Equal(86_400, holiday.EndSecond);
+    }
+
+    [Fact]
     public void MapSymbol_DistinguishesMissingOptionalMetadataFromZero()
     {
         var mapped = CTraderFinancialMetadataMapper.MapSymbol(new ProtoOASymbol
@@ -220,8 +261,34 @@ public sealed class CTraderFinancialMetadataTests
             InstrumentMetadata = new InstrumentFinancialMetadata
             {
                 MeasurementUnits = "troy ounce",
-                RawLotSizeProtocol = 100_000
+                RawLotSizeProtocol = 100_000,
+                TradingCalendar = new TradingCalendarSnapshot
+                {
+                    CapturedAtUtc = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc),
+                    Source = "cTrader current snapshot",
+                    Periods = [new TradingCalendarPeriodSnapshot
+                    {
+                        ScheduleTimeZone = "UTC",
+                        WeeklyIntervals = [new TradingSessionIntervalSnapshot(0, 60)]
+                    }]
+                }
             },
+            HistoricalM1Verification = new HistoricalM1VerificationSnapshot
+            {
+                Status = M1HistoryCompletenessStatus.Unverifiable,
+                Diagnostic = "Missing historical schedule validity",
+                FromUtc = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc),
+                ToUtcExclusive = DateTime.SpecifyKind(new DateTime(2026, 1, 2), DateTimeKind.Utc)
+            },
+            StrategyType = "TrendContinuation",
+            TradeCount = 3,
+            BuyTradeCount = 2,
+            SellTradeCount = 1,
+            GrossPriceProfitEur = -1m,
+            GrossProfitEur = -1.5m,
+            SpreadCostEur = 0.5m,
+            SwapEur = -0.1m,
+            NetProfitEur = -1.6m,
             ApiVolume = 100,
             Lots = 0.001m,
             ContractSizePerLot = 1_000m,
@@ -261,6 +328,15 @@ public sealed class CTraderFinancialMetadataTests
         Assert.Null(roundTrip.AccountEquity);
         Assert.Null(roundTrip.AccountFreeMargin);
         Assert.Equal(snapshot.InstrumentMetadata?.MeasurementUnits, roundTrip.InstrumentMetadata?.MeasurementUnits);
+        Assert.Equal(snapshot.InstrumentMetadata?.TradingCalendar?.Source,
+            roundTrip.InstrumentMetadata?.TradingCalendar?.Source);
+        Assert.Equal(snapshot.HistoricalM1Verification?.Status,
+            roundTrip.HistoricalM1Verification?.Status);
+        Assert.Equal(snapshot.StrategyType, roundTrip.StrategyType);
+        Assert.Equal(snapshot.BuyTradeCount, roundTrip.BuyTradeCount);
+        Assert.Equal(snapshot.SellTradeCount, roundTrip.SellTradeCount);
+        Assert.Equal(snapshot.GrossPriceProfitEur, roundTrip.GrossPriceProfitEur);
+        Assert.Equal(snapshot.NetProfitEur, roundTrip.NetProfitEur);
         Assert.Equal(snapshot.BuyMarginEur, roundTrip.BuyMarginEur);
         Assert.Equal(snapshot.SellMarginEur, roundTrip.SellMarginEur);
         Assert.Equal(snapshot.HistoricalFxSourceSymbolCode, roundTrip.HistoricalFxSourceSymbolCode);

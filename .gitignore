@@ -45,6 +45,12 @@ Generated\ Files/
 [Tt]est[Rr]esult*/
 [Bb]uild[Ll]og.*
 
+# Keep reviewed instrument backtest exports in Git.
+!TestResults/
+TestResults/*
+!TestResults/Backtests/
+!TestResults/Backtests/**
+
 # NUnit
 *.VisualState.xml
 TestResult.xml

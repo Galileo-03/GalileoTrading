@@ -16,7 +16,7 @@ public static class CTraderFinancialMetadataMapper
         return tiers.Select(tier => new DynamicLeverageTierSnapshot(tier.Volume, tier.Leverage)).ToArray();
     }
 
-    public static InstrumentFinancialMetadata MapSymbol(ProtoOASymbol symbol)
+    public static InstrumentFinancialMetadata MapSymbol(ProtoOASymbol symbol, DateTime? capturedAtUtc = null)
     {
         ArgumentNullException.ThrowIfNull(symbol);
 
@@ -29,6 +29,28 @@ public static class CTraderFinancialMetadataMapper
 
         return new InstrumentFinancialMetadata
         {
+            TradingCalendar = new TradingCalendarSnapshot
+            {
+                SymbolId = symbol.SymbolId,
+                CapturedAtUtc = (capturedAtUtc ?? DateTime.UtcNow).ToUniversalTime(),
+                Source = "cTrader ProtoOASymbol schedule/holiday snapshot; historical effective dates are not provided.",
+                Periods =
+                [
+                    new TradingCalendarPeriodSnapshot
+                    {
+                        ScheduleTimeZone = symbol.HasScheduleTimeZone ? symbol.ScheduleTimeZone : null,
+                        WeeklyIntervals = symbol.Schedule.Select(interval =>
+                            new TradingSessionIntervalSnapshot(interval.StartSecond, interval.EndSecond)).ToArray(),
+                        Holidays = symbol.Holiday.Select(holiday => new TradingHolidaySnapshot(
+                            holiday.HasHolidayDate ? holiday.HolidayDate : null,
+                            holiday.HasIsRecurring ? holiday.IsRecurring : null,
+                            holiday.HasScheduleTimeZone ? holiday.ScheduleTimeZone : null,
+                            holiday.HasStartSecond ? holiday.StartSecond : null,
+                            holiday.HasEndSecond ? holiday.EndSecond : null,
+                            holiday.HasName ? holiday.Name : "")).ToArray()
+                    }
+                ]
+            },
             MeasurementUnits = ReadMeasurementUnits(symbol),
             MeasurementUnitsSource = "ProtoOASymbol protobuf field 40 (measurementUnits); extracted from unknown fields because cTrader.OpenAPI.Net 1.4.4 does not generate this property.",
             RawLotSizeProtocol = symbol.HasLotSize ? symbol.LotSize : null,
