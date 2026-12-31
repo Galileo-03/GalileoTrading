@@ -304,18 +304,36 @@ public sealed class CTraderApi : IDisposable
         HasAccountTradingRights = trader.HasAccessRights && trader.AccessRights == ProtoOAAccessRights.FullAccess;
         log($"Práva demo účtu: {(trader.HasAccessRights ? trader.AccessRights.ToString() : "neznámá")}; nové pozice {(HasAccountTradingRights ? "povoleny" : "zakázány")}.");
         _accountLeverage = trader.LeverageInCents / 100m;
+        if (!trader.HasMoneyDigits || trader.MoneyDigits > 28)
+            throw new InvalidOperationException("cTrader nevrátil platné MoneyDigits pro Balance; kapitál účtu nelze bezpečně převést.");
         decimal traderScale = Scale(trader.MoneyDigits);
-        decimal balance = trader.Balance * traderScale;
+        bool balanceIsAvailable = trader.HasBalance;
+        decimal balance = balanceIsAvailable ? trader.Balance * traderScale : 0m;
         decimal managerBonus = trader.ManagerBonus * traderScale;
         decimal ibBonus = trader.IbBonus * traderScale;
         decimal nonWithdrawableBonus = trader.NonWithdrawableBonus * traderScale;
 
         decimal usedMargin = 0m;
+        bool positionMarginsAvailable = true;
         foreach (var position in reconcileResponse.Position)
         {
+            if (!position.HasUsedMargin || !position.HasMoneyDigits || position.MoneyDigits > 28)
+            {
+                positionMarginsAvailable = false;
+                continue;
+            }
             decimal positionScale = Scale(position.MoneyDigits);
             usedMargin += (decimal)position.UsedMargin * positionScale;
         }
+        bool hasPendingOrders = reconcileResponse.Order.Count > 0;
+        bool usedMarginIsAvailable = !hasPendingOrders && positionMarginsAvailable;
+        string usedMarginSource = hasPendingOrders
+            ? "Neúplné: Reconcile obsahuje čekající příkazy; jejich rezervovaná marže není zahrnuta do součtu pozic."
+            : positionMarginsAvailable
+                ? reconcileResponse.Position.Count == 0
+                    ? "Odvozeno: reconcile neobsahuje otevřené pozice ani čekající příkazy; UsedMargin = 0."
+                    : "Odvozeno jako součet UsedMargin otevřených pozic z reconcile, přepočtených jejich MoneyDigits; nejde o samostatné account-level pole."
+                : "Neúplné: alespoň jedné otevřené pozici chybí UsedMargin nebo MoneyDigits.";
 
         _assetsById.Clear();
         foreach (var asset in assetsResponse.Asset)
@@ -347,8 +365,11 @@ public sealed class CTraderApi : IDisposable
             DepositCurrency = depositCurrency,
             AccountType = trader.AccountType.ToString(),
             Balance = balance,
+            BalanceIsAvailable = balanceIsAvailable,
             Equity = null,
             UsedMargin = usedMargin,
+            UsedMarginIsAvailable = usedMarginIsAvailable,
+            UsedMarginSource = usedMarginSource,
             FreeMargin = null,
             MarginLevelPercent = null,
             GrossUnrealizedPnl = null,
@@ -613,7 +634,8 @@ public sealed class CTraderApi : IDisposable
         DateTimeOffset from,
         DateTimeOffset to,
         Action<string> log,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        HistoricalM1LoadMetrics? metrics = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (_client is null || _accountId == 0) throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
@@ -627,6 +649,7 @@ public sealed class CTraderApi : IDisposable
             var responseTask = _client.OfType<ProtoOAGetTrendbarsRes>()
                 .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
+            var requestTimer = Stopwatch.StartNew();
             await _client.SendMessage(new ProtoOAGetTrendbarsReq
             {
                 CtidTraderAccountId = _accountId,
@@ -636,6 +659,8 @@ public sealed class CTraderApi : IDisposable
                 ToTimestamp = chunkEnd.ToUnixTimeMilliseconds()
             }, ProtoOAPayloadType.ProtoOaGetTrendbarsReq);
             var response = await responseTask.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+            requestTimer.Stop();
+            metrics?.AddRequest(requestTimer.Elapsed);
             foreach (var bar in response.Trendbar)
             {
                 decimal low = (decimal)bar.Low / 100000m;
@@ -651,7 +676,16 @@ public sealed class CTraderApi : IDisposable
             }
             log($"Historie: {result.Count:N0} svíček načteno...");
             cursor = chunkEnd;
-            await Task.Delay(250, cancellationToken); // Rezerva vůči limitu historických požadavků.
+            var throttleTimer = Stopwatch.StartNew();
+            try
+            {
+                await Task.Delay(250, cancellationToken); // Rezerva vůči limitu historických požadavků.
+            }
+            finally
+            {
+                throttleTimer.Stop();
+                metrics?.AddThrottle(throttleTimer.Elapsed);
+            }
         }
         return result.OrderBy(c => c.TimeUtc).ToArray();
     }

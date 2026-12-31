@@ -9,8 +9,10 @@ public sealed class ReversalBacktester
     public BacktestResult Run(
         IEnumerable<CandleRow> candles,
         decimal startingFreeMarginEur,
-        ReversalStrategyParameters parameters)
+        ReversalStrategyParameters parameters,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(candles);
         ArgumentNullException.ThrowIfNull(parameters);
         if (startingFreeMarginEur <= 0m)
@@ -57,6 +59,7 @@ public sealed class ReversalBacktester
             .ToArray();
         foreach (var candle in ordered)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (candle.TimeUtc.Kind != DateTimeKind.Utc)
                 throw new InvalidOperationException($"Svíčka {candle.TimeUtc:O} nemá časovou značku UTC.");
             if (candle.Open <= 0m || candle.High <= 0m || candle.Low <= 0m || candle.Close <= 0m ||
@@ -69,6 +72,7 @@ public sealed class ReversalBacktester
         {
             foreach (var candle in ordered)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
                     _ = GetHistoricalQuoteToAccountCurrencyRate(parameters, candle.TimeUtc);
@@ -109,6 +113,7 @@ public sealed class ReversalBacktester
         int concurrentLimit = Math.Max(1, parameters.ConcurrentTrades);
         for (int candleIndex = 0; candleIndex < ordered.Length; candleIndex++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var candle = ordered[candleIndex];
             decimal close = candle.Close;
 
@@ -1046,8 +1051,10 @@ public sealed class ReversalBacktester
         ReversalStrategyParameters baseParameters,
         int maximumCombinations = 2187,
         IReadOnlyList<BacktestSizingOption>? validSizingOptions = null,
-        decimal? requestedMarginEur = null)
+        decimal? requestedMarginEur = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(candles);
         ArgumentNullException.ThrowIfNull(baseParameters);
         CandleRow[] candleSnapshot = candles.ToArray();
@@ -1059,6 +1066,7 @@ public sealed class ReversalBacktester
             throw new InvalidOperationException("Optimalizace vyžaduje platné objemy a odpovídající odhady marže cTraderu.");
         foreach (var sizing in validSizingOptions)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (sizing.MarginEur <= 0m || sizing.MarginEur > startingFreeMarginEur ||
                 !TradeEconomicsCalculator.IsValidVolume(sizing.Volume, baseParameters.LotSize,
                     baseParameters.MinVolume, baseParameters.MaxVolume, baseParameters.StepVolume))
@@ -1152,8 +1160,14 @@ public sealed class ReversalBacktester
                 .Select(index => candidates[(int)((long)index * (candidates.Length - 1) / Math.Max(1, combinationLimit - 1))]);
         }
 
-        return selectedCandidates
-            .Select(candidate => Run(candleSnapshot, startingFreeMarginEur, candidate))
+        var results = new List<BacktestResult>(combinationLimit);
+        foreach (var candidate in selectedCandidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            results.Add(Run(candleSnapshot, startingFreeMarginEur, candidate, cancellationToken));
+        }
+
+        return results
             .OrderByDescending(result => result.ReturnPercent)
             .ThenByDescending(result => result.WinRatePercent)
             .ToArray();

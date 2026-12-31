@@ -7,6 +7,17 @@ public sealed record BacktestFinancialSnapshot
     public string AccountNameSource { get; init; } = "";
     public long AccountId { get; init; }
     public string AccountCurrency { get; init; } = "";
+    public decimal SimulationCapital { get; init; }
+    public string SimulationCapitalCurrency { get; init; } = "";
+    public string SimulationCapitalSource { get; init; } = "";
+    public bool SimulationCapitalIsEstimatedFreeMargin { get; init; }
+    public decimal? AccountBalance { get; init; }
+    public bool AccountBalanceIsAvailable { get; init; }
+    public decimal? AccountUsedMargin { get; init; }
+    public bool AccountUsedMarginIsAvailable { get; init; }
+    public string AccountUsedMarginSource { get; init; } = "";
+    public decimal? AccountEquity { get; init; }
+    public decimal? AccountFreeMargin { get; init; }
     public string MarginCurrency { get; init; } = "";
     public string MarginCurrencySource { get; init; } = "";
     public long SymbolId { get; init; }

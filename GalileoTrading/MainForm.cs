@@ -444,14 +444,23 @@ public partial class MainForm : Form
                 return;
             }
 
-            decimal freeMargin = _accountSummary?.FreeMargin ?? 0m;
-            decimal startingFreeMargin = freeMargin > 0m
-                ? freeMargin
-                : _accountSummary?.Balance is decimal balance && balance > 0m ? balance : 10000m;
+            SimulationCapitalSelection capital;
+            try
+            {
+                capital = SimulationCapitalResolver.Resolve(_accountSummary);
+            }
+            catch (InvalidOperationException exception)
+            {
+                MessageBox.Show(this, exception.Message, "Kapitál simulace není dostupný",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Log("Simulaci nelze spustit: " + exception.Message);
+                return;
+            }
             decimal accountLeverage = _accountSummary?.Leverage ?? 0m;
             bool swapFree = _accountSummary?.SwapFree ?? false;
             string accountCurrency = _accountSummary?.DepositCurrency ?? _api.AccountCurrency;
-            using var dialog = new BacktestForm(_database, _api, _api.AccountId, item, _config, startingFreeMargin, accountLeverage, accountCurrency, swapFree, SaveConfig);
+            using var dialog = new BacktestForm(_database, _api, _api.AccountId, item, _config,
+                capital.Amount, accountLeverage, accountCurrency, swapFree, SaveConfig, capital, Log);
             dialog.ShowDialog(this);
             SaveConfig();
         }
@@ -709,10 +718,10 @@ public partial class MainForm : Form
                 $"Typ účtu: {(string.IsNullOrWhiteSpace(summary.AccountType) ? "Nepodáno" : summary.AccountType)}\n" +
                 $"Měna účtu: {currency}\n" +
                 $"Pákový poměr: {(summary.Leverage > 0m ? $"1:{summary.Leverage:N0}" : "Nepodáno")}\n\n" +
-                $"Aktuální stav (balance): {summary.Balance:N2} {currency}\n" +
+                $"Aktuální stav (balance): {(summary.BalanceIsAvailable ? $"{summary.Balance:N2} {currency}" : "Není dostupný v této verzi SDK")}\n" +
                 $"Vlastní kapitál (equity): {(summary.Equity.HasValue ? $"{summary.Equity.Value:N2} {currency}" : "Není dostupný v této verzi SDK")}\n" +
-                $"Použitá marže: {summary.UsedMargin:N2} {currency}\n" +
-                $"Volná marže: {(summary.FreeMargin.HasValue ? $"{summary.FreeMargin.Value:N2} {currency}" : "Není dostupná v této verzi SDK")}\n" +
+                $"Použitá marže: {(summary.UsedMarginIsAvailable ? $"{summary.UsedMargin:N2} {currency} ({summary.UsedMarginSource})" : "Nelze bezpečně určit z pozic/příkazů")}\n" +
+                $"Volná marže: {(summary.FreeMargin.HasValue ? $"{summary.FreeMargin.Value:N2} {currency} (cTrader)" : summary.BalanceIsAvailable && summary.UsedMarginIsAvailable && summary.Balance > summary.UsedMargin ? $"{summary.Balance - summary.UsedMargin:N2} {currency} (odhad Balance − UsedMargin)" : "Není dostupná ani bezpečně odhadnutelná")}\n" +
                 $"Úroveň marže: {marginLevel}\n\n" +
                 $"Hrubý nerealizovaný P/L: {(summary.GrossUnrealizedPnl.HasValue ? $"{summary.GrossUnrealizedPnl.Value:N2} {currency}" : "Není dostupný v této verzi SDK")}\n" +
                 $"Čistý nerealizovaný P/L: {(summary.NetUnrealizedPnl.HasValue ? $"{summary.NetUnrealizedPnl.Value:N2} {currency}" : "Není dostupný v této verzi SDK")}\n" +

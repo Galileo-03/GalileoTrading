@@ -10,9 +10,10 @@ WinForms aplikace v C# / .NET 10 pro připojení k cTrader Open API, práci s in
 - Připojení k demo Open API serveru.
 - Výběr prvního dostupného demo obchodního účtu autorizovaného pro aplikaci.
 - Načtení seznamu aktivních instrumentů.
-- Načtení M1 historie pro sledované oblíbené instrumenty od nastaveného data a její uložení do SQLite (`galileotrading.db`) pro simulaci a optimalizaci.
+- Načtení M1 historie pro sledované oblíbené instrumenty a chybějících FX M1 dat potřebných pro simulaci; obě řady se ukládají do SQLite (`galileotrading.db`) a znovu používají.
 - Nová konfigurace i SQLite databáze se ukládají vedle spuštěného EXE, pokud je zapisovatelné; jinak do `%LOCALAPPDATA%\GalileoTrading`. Existující soubory se vyhledávají v obou umístěních bez ohledu na aktuální zapisovatelnost adresáře, aby změna oprávnění nepřepnula aplikaci na prázdnou databázi.
 - SQLite schéma se inicializuje před zobrazením hlavního okna, je verzované pomocí `PRAGMA user_version` a při migraci existující databáze se předem vytváří ověřená záloha.
+- Historické FX M1 svíčky backtestu sdílejí SQLite tabulku svíček; coverage tabulka brání opakovaným požadavkům i na intervaly, ze kterých cTrader nevrátil žádnou svíčku. Při chybějící FreeMargin se kapitál označí jako odhad Balance − ověřená UsedMargin, jinak se simulace odmítne.
 - Client Secret a refresh token jsou chráněny Windows DPAPI pro aktuálního uživatele Windows.
 - Formulář `MainForm` je rozdělen do `MainForm.cs` a `MainForm.Designer.cs`; má veřejný bezparametrický konstruktor, který pouze vytvoří UI. Aplikační služby a cTrader API se vytvářejí až v runtime konstruktoru.
 
@@ -84,7 +85,7 @@ Pokud se přihlašuješ poprvé, aplikace získá a uloží refresh token. Při 
 - Pokud existují obě kopie, konfigurace se porovnají bajt po bajtu a databáze přes SQLite Backup API snapshot včetně WAL. Shodné kopie mají přednostně umístění vedle EXE, pokud je použitelné; při rozdílu či nemožnosti ověření se start bezpečně zastaví s oběma cestami. Žádná kopie se automaticky nepřepisuje, nemaže, neslučuje ani nepřesouvá.
 - Poškozený nebo nečitelný JSON vyvolá chybu místo načtení prázdné konfigurace. Konfigurace se ukládá atomickým nahrazením až po úspěšném načtení; původní soubor se při chybě zachovává. Při nahrazení se zachovává vlastní ACL a vlastník souboru, a pokud uložení při zavírání formuláře selže, aplikace nabídne opakování a umožní zavření zrušit.
 - Povolena je pouze jedna spuštěná instance aplikace. Druhá instance zobrazí informaci, že Galileo Trading už běží, a korektně skončí.
-- Databáze používá `PRAGMA user_version` (aktuální schéma verze 1). Inicializace a případná migrace proběhnou před spuštěním hlavního okna; před migrací existující databáze vznikne ověřená záloha.
+- Databáze používá `PRAGMA user_version` (aktuální schéma verze 2). Coverage intervaly FX historie brání opakovaným požadavkům i na prázdné dny; při migraci existující databáze vznikne předem ověřená záloha.
 
 DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným účtem Windows na stejném počítači. Při přesunu konfigurace na jiný počítač nebo jiný Windows účet nebude možné tajemství rozšifrovat; bude nutná nová autorizace.
 
@@ -96,10 +97,10 @@ DPAPI ochrana znamená, že uložená tajemství lze rozšifrovat pod stejným �
 - Počet souběžných pozic se omezuje podle nastavení strategie. Monitor i simulace převádějí cílovou marži na šarži pomocí cTrader odhadu BUY/SELL v mezích min/max/kroku; simulace a optimalizace používají pouze objemy zarovnané na krok a v záhlaví ukazují odhadnutou marži i loty.
 - Oblíbené, instrumenty, otevřené obchody a tabulky simulace uchovávají dostupné rozložení sloupců; výšky záhlaví a rozměry/pozice/maximalizace hlavního okna se ukládají do konfigurace. Dialog strategie i simulace lze zavřít klávesou Esc. Záložka Otevřené obchody načítá živé pozice po přihlášení a ručně; aktuální cena se aktualizuje spot streamem. API v tomto SDK neposkytuje přímé P/L pozic, proto se neodhaduje.
 - Návrhové SL/TP v monitoru jsou pouze orientační odhad odvozený z marže a efektivní páky; nezaručují skutečnou peněžní ztrátu/zisk podle specifikace instrumentu. Automatické uzavírání pozic není součástí tohoto základu.
-- Historie se načítá v M1 pro oblíbené instrumenty označené Sledovat, od nastaveného data nebo poslední uložené svíčky. Svíčky v UTC zůstávají v SQLite pro simulaci; samostatná XAUUSD tabulka byla z konfigurace odstraněna.
+- Historie se načítá v M1 pro oblíbené instrumenty označené Sledovat, od nastaveného data nebo poslední uložené svíčky. Svíčky v UTC zůstávají v SQLite pro simulaci; chybějící historické FX dny se doplňují po jednotlivých UTC dnech, přičemž simulace uchovává sedmidenní rezervu a stáří kurzu omezuje na sedm dní. Samostatná XAUUSD tabulka byla z konfigurace odstraněna.
 - API poskytuje OHLC trend bary, nikoliv skutečný tick-by-tick průběh. Tick volume je počet ticků v dané svíčce, nikoliv burzovní objem.
 - Přesnost zpětné simulace SL/TP z M1 svíček bude omezená: pokud se SL i TP vejdou do rozsahu jedné svíčky, z OHLC samotného nelze určit, která úroveň byla dosažena první.
-- Záložka Účet načítá balance, použitou marži, měnu účtu, bonusy, páku a další základní údaje. SDK 1.4.4 neexponuje direktní zprávy equity/free margin/margin level/unrealizovaný P/L; tyto hodnoty nejsou zobrazovány jako nula.
+- Záložka Účet načítá balance, použitou marži, měnu účtu, bonusy, páku a další základní údaje. SDK 1.4.4 neexponuje direktní equity/free margin/margin level/unrealizovaný P/L. Pro simulaci se FreeMargin může odhadnout jako Balance − ověřená UsedMargin (součet marží pozic pouze bez čekajících příkazů); pokud údaje nejsou úplné, kapitál se nepředstírá a simulace se odmítne.
 - Záložka Otevřené obchody zobrazuje pozice vrácené reconcile API včetně vstupních a ochranných cen, použitou marži a aktuální kotaci. Aktuální zisk/ztráta pozice není SDK 1.4.4 přímo dostupná, proto ji aplikace neprezentuje jako vypočtenou hodnotu.
 
 ## Oficiální dokumentace

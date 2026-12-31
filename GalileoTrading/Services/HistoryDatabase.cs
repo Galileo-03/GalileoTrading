@@ -3,9 +3,11 @@ using GalileoTrading.Models;
 
 namespace GalileoTrading.Services;
 
+public sealed record CandleCoverageRange(DateTime StartUtc, DateTime EndUtcExclusive);
+
 public sealed class HistoryDatabase
 {
-    private const int CurrentSchemaVersion = 1;
+    private const int CurrentSchemaVersion = 2;
     private const int BusyRetryCount = 3;
     private static readonly string[] SupportedTimeframeValues = ["M1", "M5", "M15", "M30", "H1", "H2", "H12", "D2", "W1", "MN1"];
     private static readonly HashSet<string> SupportedTimeframeSet = new(SupportedTimeframeValues, StringComparer.Ordinal);
@@ -97,6 +99,145 @@ public sealed class HistoryDatabase
             var value = await command.ExecuteScalarAsync();
             if (value is null || value is DBNull) return null;
             return DateTime.Parse((string)value, null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime();
+        });
+    }
+
+    public async Task<IReadOnlyList<CandleCoverageRange>> LoadCandleCoverageAsync(
+        long accountId,
+        long symbolId,
+        string timeframe,
+        DateTime fromUtc,
+        DateTime toUtcExclusive)
+    {
+        ValidateTimeframe(timeframe);
+        ValidateCoverageRange(fromUtc, toUtcExclusive);
+        return await WithInitializedConnectionAsync<IReadOnlyList<CandleCoverageRange>>(async connection =>
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT FromUtc, ToUtcExclusive
+                FROM CandleCoverage
+                WHERE AccountId = $account
+                  AND SymbolId = $symbol
+                  AND Timeframe = $timeframe
+                  AND ToUtcExclusive > $from
+                  AND FromUtc < $to
+                ORDER BY FromUtc;
+                """;
+            command.Parameters.AddWithValue("$account", accountId);
+            command.Parameters.AddWithValue("$symbol", symbolId);
+            command.Parameters.AddWithValue("$timeframe", timeframe);
+            command.Parameters.AddWithValue("$from", fromUtc.ToString("O"));
+            command.Parameters.AddWithValue("$to", toUtcExclusive.ToString("O"));
+
+            var ranges = new List<CandleCoverageRange>();
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                ranges.Add(new CandleCoverageRange(
+                    DateTime.Parse(reader.GetString(0), null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime(),
+                    DateTime.Parse(reader.GetString(1), null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime()));
+            return ranges;
+        });
+    }
+
+    public async Task SaveCandlesAndCoverageAsync(
+        long accountId,
+        long symbolId,
+        string symbolName,
+        IEnumerable<CandleRow> candles,
+        DateTime fromUtc,
+        DateTime toUtcExclusive,
+        string timeframe = "M1")
+    {
+        ArgumentNullException.ThrowIfNull(candles);
+        ValidateTimeframe(timeframe);
+        ValidateCoverageRange(fromUtc, toUtcExclusive);
+        CandleRow[] candleSnapshot = DeduplicateAndValidateCandles(candles, fromUtc, toUtcExclusive);
+
+        await WithInitializedConnectionAsync(async connection =>
+        {
+            await using var transaction = connection.BeginTransaction();
+            var existingByTime = new Dictionary<DateTime, CandleRow>();
+            await using (var readCommand = connection.CreateCommand())
+            {
+                readCommand.Transaction = transaction;
+                readCommand.CommandText = """
+                    SELECT TimeUtc, Open, High, Low, Close, TickVolume
+                    FROM Candles
+                    WHERE AccountId = $account
+                      AND SymbolId = $symbol
+                      AND Timeframe = $timeframe
+                      AND TimeUtc >= $from
+                      AND TimeUtc < $to;
+                    """;
+                readCommand.Parameters.AddWithValue("$account", accountId);
+                readCommand.Parameters.AddWithValue("$symbol", symbolId);
+                readCommand.Parameters.AddWithValue("$timeframe", timeframe);
+                readCommand.Parameters.AddWithValue("$from", fromUtc.ToString("O"));
+                readCommand.Parameters.AddWithValue("$to", toUtcExclusive.ToString("O"));
+                await using var reader = await readCommand.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    var existing = new CandleRow
+                    {
+                        TimeUtc = DateTime.Parse(reader.GetString(0), null, System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime(),
+                        Open = (decimal)reader.GetDouble(1),
+                        High = (decimal)reader.GetDouble(2),
+                        Low = (decimal)reader.GetDouble(3),
+                        Close = (decimal)reader.GetDouble(4),
+                        TickVolume = reader.GetInt64(5)
+                    };
+                    existingByTime.Add(existing.TimeUtc, existing);
+                }
+            }
+
+            foreach (var candle in candleSnapshot)
+            {
+                if (existingByTime.TryGetValue(candle.TimeUtc, out var existing) && !CandlesMatch(existing, candle))
+                    throw new InvalidOperationException(
+                        $"Historická svíčka {symbolName} {candle.TimeUtc:O} v SQLite koliduje s novou odpovědí cTraderu; cache nebyla změněna.");
+            }
+
+            foreach (var candle in candleSnapshot)
+            {
+                await using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = """
+                    INSERT OR IGNORE INTO Candles
+                    (AccountId, SymbolId, SymbolName, Timeframe, TimeUtc, Open, High, Low, Close, TickVolume)
+                    VALUES ($account, $symbol, $name, $timeframe, $time, $open, $high, $low, $close, $volume);
+                    """;
+                command.Parameters.AddWithValue("$account", accountId);
+                command.Parameters.AddWithValue("$symbol", symbolId);
+                command.Parameters.AddWithValue("$name", symbolName);
+                command.Parameters.AddWithValue("$timeframe", timeframe);
+                command.Parameters.AddWithValue("$time", candle.TimeUtc.ToString("O"));
+                command.Parameters.AddWithValue("$open", (double)candle.Open);
+                command.Parameters.AddWithValue("$high", (double)candle.High);
+                command.Parameters.AddWithValue("$low", (double)candle.Low);
+                command.Parameters.AddWithValue("$close", (double)candle.Close);
+                command.Parameters.AddWithValue("$volume", candle.TickVolume);
+                await command.ExecuteNonQueryAsync();
+            }
+
+            await using (var coverageCommand = connection.CreateCommand())
+            {
+                coverageCommand.Transaction = transaction;
+                coverageCommand.CommandText = """
+                    INSERT OR IGNORE INTO CandleCoverage
+                    (AccountId, SymbolId, Timeframe, FromUtc, ToUtcExclusive)
+                    VALUES ($account, $symbol, $timeframe, $from, $to);
+                    """;
+                coverageCommand.Parameters.AddWithValue("$account", accountId);
+                coverageCommand.Parameters.AddWithValue("$symbol", symbolId);
+                coverageCommand.Parameters.AddWithValue("$timeframe", timeframe);
+                coverageCommand.Parameters.AddWithValue("$from", fromUtc.ToString("O"));
+                coverageCommand.Parameters.AddWithValue("$to", toUtcExclusive.ToString("O"));
+                await coverageCommand.ExecuteNonQueryAsync();
+            }
+
+            await transaction.CommitAsync();
+            return true;
         });
     }
 
@@ -304,6 +445,23 @@ public sealed class HistoryDatabase
                         """);
                     version = 1;
                     break;
+                case 1:
+                    await ExecuteNonQueryAsync(connection, transaction, """
+                        CREATE TABLE IF NOT EXISTS CandleCoverage (
+                            AccountId INTEGER NOT NULL,
+                            SymbolId INTEGER NOT NULL,
+                            Timeframe TEXT NOT NULL,
+                            FromUtc TEXT NOT NULL,
+                            ToUtcExclusive TEXT NOT NULL,
+                            PRIMARY KEY (AccountId, SymbolId, Timeframe, FromUtc, ToUtcExclusive),
+                            CHECK (FromUtc < ToUtcExclusive)
+                        );
+                        CREATE INDEX IF NOT EXISTS IX_CandleCoverage_Symbol_Time
+                            ON CandleCoverage(AccountId, SymbolId, Timeframe, FromUtc, ToUtcExclusive);
+                        PRAGMA user_version = 2;
+                        """);
+                    version = 2;
+                    break;
                 default:
                     throw new InvalidOperationException($"Pro schéma databáze verze {version} není definována migrace.");
             }
@@ -387,6 +545,38 @@ public sealed class HistoryDatabase
         }
         if (!indexColumns.SequenceEqual(["SymbolId", "TimeUtc"], StringComparer.Ordinal))
             throw new InvalidOperationException("Sloupce indexu IX_Candles_Symbol_Time neodpovídají očekávanému pořadí.");
+
+        var coverageColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var coveragePrimaryKeyColumns = new SortedDictionary<int, string>();
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "PRAGMA table_info(CandleCoverage);";
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                coverageColumns.Add(reader.GetString(1));
+                int primaryKeyOrder = reader.GetInt32(5);
+                if (primaryKeyOrder > 0)
+                    coveragePrimaryKeyColumns[primaryKeyOrder] = reader.GetString(1);
+            }
+        }
+        string[] requiredCoverageColumns = ["AccountId", "SymbolId", "Timeframe", "FromUtc", "ToUtcExclusive"];
+        if (requiredCoverageColumns.Any(column => !coverageColumns.Contains(column)) ||
+            !coveragePrimaryKeyColumns.Values.SequenceEqual(requiredCoverageColumns, StringComparer.Ordinal))
+            throw new InvalidOperationException("Tabulka CandleCoverage nemá očekávaná pole nebo primární klíč.");
+
+        bool coverageIndexExists = false;
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = "PRAGMA index_list(CandleCoverage);";
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                coverageIndexExists |= string.Equals(reader.GetString(1), "IX_CandleCoverage_Symbol_Time", StringComparison.Ordinal);
+        }
+        if (!coverageIndexExists)
+            throw new InvalidOperationException("Databáze neobsahuje očekávaný index IX_CandleCoverage_Symbol_Time.");
     }
 
     private static async Task VerifyIntegrityAsync(SqliteConnection connection, SqliteTransaction? transaction = null)
@@ -434,4 +624,38 @@ public sealed class HistoryDatabase
         int primaryCode = exception.SqliteErrorCode & 0xFF;
         return primaryCode is 5 or 6;
     }
+
+    private static void ValidateCoverageRange(DateTime fromUtc, DateTime toUtcExclusive)
+    {
+        if (fromUtc.Kind != DateTimeKind.Utc || toUtcExclusive.Kind != DateTimeKind.Utc ||
+            fromUtc.Ticks % TimeSpan.TicksPerMinute != 0 ||
+            toUtcExclusive.Ticks % TimeSpan.TicksPerMinute != 0 || toUtcExclusive <= fromUtc)
+            throw new ArgumentException("FX cache interval musí být neprázdný, UTC a zarovnaný na celé M1 minuty.");
+    }
+
+    private static CandleRow[] DeduplicateAndValidateCandles(
+        IEnumerable<CandleRow> candles, DateTime fromUtc, DateTime toUtcExclusive)
+    {
+        var unique = new Dictionary<DateTime, CandleRow>();
+        foreach (var candle in candles)
+        {
+            ArgumentNullException.ThrowIfNull(candle);
+            if (candle.TimeUtc.Kind != DateTimeKind.Utc ||
+                candle.TimeUtc.Ticks % TimeSpan.TicksPerMinute != 0 ||
+                candle.TimeUtc < fromUtc || candle.TimeUtc >= toUtcExclusive ||
+                candle.Open <= 0m || candle.High < candle.Low || candle.High < candle.Open ||
+                candle.High < candle.Close || candle.Low > candle.Open || candle.Low > candle.Close)
+                throw new InvalidOperationException($"FX cache obsahuje neplatnou nebo interval přesahující M1 svíčku {candle.TimeUtc:O}.");
+
+            if (unique.TryGetValue(candle.TimeUtc, out var duplicate) && !CandlesMatch(duplicate, candle))
+                throw new InvalidOperationException($"FX odpověď obsahuje konfliktní duplicitní svíčku {candle.TimeUtc:O}.");
+            unique[candle.TimeUtc] = candle;
+        }
+        return unique.Values.OrderBy(candle => candle.TimeUtc).ToArray();
+    }
+
+    private static bool CandlesMatch(CandleRow first, CandleRow second) =>
+        first.TimeUtc == second.TimeUtc &&
+        first.Open == second.Open && first.High == second.High && first.Low == second.Low &&
+        first.Close == second.Close && first.TickVolume == second.TickVolume;
 }

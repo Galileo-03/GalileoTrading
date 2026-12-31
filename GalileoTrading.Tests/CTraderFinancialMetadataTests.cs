@@ -204,6 +204,17 @@ public sealed class CTraderFinancialMetadataTests
             AccountNameSource = "Broker/environment label",
             AccountId = 42,
             AccountCurrency = "EUR",
+            SimulationCapital = 725m,
+            SimulationCapitalCurrency = "EUR",
+            SimulationCapitalSource = "Odhadovaná FreeMargin = Balance − UsedMargin",
+            SimulationCapitalIsEstimatedFreeMargin = true,
+            AccountBalance = 1_200m,
+            AccountBalanceIsAvailable = true,
+            AccountUsedMargin = 475m,
+            AccountUsedMarginIsAvailable = true,
+            AccountUsedMarginSource = "Sum of position margins",
+            AccountEquity = null,
+            AccountFreeMargin = null,
             SymbolId = 7,
             SymbolCode = "XAUUSD",
             InstrumentMetadata = new InstrumentFinancialMetadata
@@ -241,6 +252,14 @@ public sealed class CTraderFinancialMetadataTests
         Assert.NotNull(roundTrip);
         Assert.Equal(snapshot.AccountId, roundTrip.AccountId);
         Assert.Equal(snapshot.SymbolCode, roundTrip.SymbolCode);
+        Assert.Equal(snapshot.SimulationCapital, roundTrip.SimulationCapital);
+        Assert.Equal(snapshot.SimulationCapitalSource, roundTrip.SimulationCapitalSource);
+        Assert.True(roundTrip.SimulationCapitalIsEstimatedFreeMargin);
+        Assert.Equal(snapshot.AccountBalance, roundTrip.AccountBalance);
+        Assert.Equal(snapshot.AccountUsedMargin, roundTrip.AccountUsedMargin);
+        Assert.True(roundTrip.AccountUsedMarginIsAvailable);
+        Assert.Null(roundTrip.AccountEquity);
+        Assert.Null(roundTrip.AccountFreeMargin);
         Assert.Equal(snapshot.InstrumentMetadata?.MeasurementUnits, roundTrip.InstrumentMetadata?.MeasurementUnits);
         Assert.Equal(snapshot.BuyMarginEur, roundTrip.BuyMarginEur);
         Assert.Equal(snapshot.SellMarginEur, roundTrip.SellMarginEur);

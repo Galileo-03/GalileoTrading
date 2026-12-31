@@ -143,8 +143,8 @@ vytváří ověřená záloha.
 
 Historická data se ukládají do SQLite pro grafy, indikátory, analýzu a
 backtesting. `HistoryDatabase.InitializeAsync` vytvoří nebo upgraduje schéma
-před spuštěním hlavního okna. Verze schématu je v `PRAGMA user_version`;
-současná struktura je verze 1 a migrace existující databáze probíhá
+Verze schématu je v `PRAGMA user_version`;
+současná struktura je verze 2 a migrace existující databáze probíhá
 transakčně po vytvoření ověřené zálohy. Databáze používá WAL a omezený retry
 pouze pro SQLITE_BUSY/SQLITE_LOCKED. Úložiště přijímá definované identifikátory
 timeframe, ale agregace vyšších timeframe zde implementována není.
@@ -340,8 +340,14 @@ Marže se zadává jako procento volného kapitálu simulace a pro výpočet se
 převádí na částku EUR; starší částky marže se migrují na procento podle volného
 kapitálu. Aktivní pozice rezervují marži a dostupná marže zohledňuje i průběžný
 nerealizovaný P/L.
-SDK 1.4.4 přímo nevrací free
-margin, proto UI označuje počáteční kapitál a výsledek se nesmí vydávat za přesný
+SDK 1.4.4 přímo nevrací FreeMargin ani Equity. Kapitál simulace proto používá
+skutečnou FreeMargin jen tehdy, pokud ji API skutečně poskytne; jinak lze použít
+výhradně odhad `Balance - UsedMargin`, pokud jsou Balance i kompletní marže všech
+pozic ověřené a nejsou přítomny čekající příkazy. UsedMargin je v tomto případě
+odvozený součet marží pozic, nikoliv account-level pole. Pokud výpočet není
+bezpečný nebo kapitál není kladný, simulace se odmítne; Balance ani pevná částka
+se za volnou marži nevydávají. Zdroj i údaje účtu se ukládají do JSON snapshotu.
+Výsledek se nesmí vydávat za přesný
 tickový výsledek. Otevřené pozice na konci historie se zahrnou poslední cenou
 (mark-to-market) a drawdown počítá i jejich průběžný P/L. Po startu historie i
 po resetu reference se signál vyhodnotí ihned po uzavření první svíčky, která má
@@ -369,10 +375,20 @@ asset ID a kódu assetu cTrader; pro rozdílnou měnu kotace a EUR účet simula
 načte přímý nebo obrácený měnový symbol podle asset ID a použije jeho historické
 M1 Close kurzy zarovnané podle času. Obrácený pár se matematicky invertuje.
 Poslední dostupný historický kurz se při chybějících svíčkách nebo svátcích
-přenáší (carry-forward) až do vydání dalšího kurzu. Budoucí kurz se nikdy nepoužije;
+přenáší (carry-forward) až do vydání dalšího kurzu, maximálně sedm dní. Budoucí kurz se nikdy nepoužije;
 chybějící kurz před první dostupnou svíčkou stále zastaví výpočet. Aktuální/ruční
-kurz se nikdy nepoužívá jako náhrada historického. Převodní M1
-řada se načítá při běhu a neukládá do SQLite. Grid obsahuje ceny instrumentu i ceny exekuce. Pokud je limit
+kurz se nikdy nepoužívá jako náhrada historického. Převodní M1 řada se sdílí v
+existující tabulce `Candles` pod ID konverzního symbolu a účtu. Tabulka
+`CandleCoverage` ve schématu v2 zaznamenává i úspěšně načtené intervaly bez
+svíček, aby se stejné prázdné období znovu nestahovalo. Starší uložené FX svíčky
+se znovu používají; při chybějících dnech se dotahují pouze nepokryté UTC
+intervaly. Historické požadavky zůstávají nejvýše jednodenní a zachovávají
+250ms throttling. FX řada se načte jednou a stejná instance se předává všem
+optimalizačním kandidátům. Cache je append-only; odlišná svíčka na překryvném
+času způsobí explicitní konflikt místo tichého přepsání. Automatická TTL ani
+uživatelské invalidování cache zatím není podporováno; před načtením opravených
+historických dat je nutné cíleně odstranit jejich coverage i odpovídající
+svíčky, jinak se korekce nesmí tiše přijmout. Grid obsahuje ceny instrumentu i ceny exekuce. Pokud je limit
 souběžných obchodů plný, signálový extrém se nespotřebuje a lze jej otevřít po
 uvolnění slotu, pokud podmínka stále platí. Použitý extrém se eviduje podle
 konkrétní M1 svíčky a směru otevřeného obchodu. Historická M1 data se ukládají

@@ -213,6 +213,15 @@ public sealed class BacktestResult
     public string StrategyName { get; set; } = "";
     public ReversalStrategyParameters Parameters { get; set; } = new();
     public decimal StartingFreeMarginEur { get; set; }
+    public string SimulationCapitalSource { get; set; } = "";
+    public bool SimulationCapitalIsEstimated { get; set; }
+    public decimal? AccountBalance { get; set; }
+    public bool AccountBalanceIsAvailable { get; set; }
+    public decimal? AccountUsedMargin { get; set; }
+    public bool AccountUsedMarginIsAvailable { get; set; }
+    public string AccountUsedMarginSource { get; set; } = "";
+    public decimal? AccountEquity { get; set; }
+    public decimal? AccountFreeMargin { get; set; }
     public decimal FinalFreeMarginEur { get; set; }
     public decimal NetProfitEur { get; set; }
     public decimal ReturnPercent { get; set; }

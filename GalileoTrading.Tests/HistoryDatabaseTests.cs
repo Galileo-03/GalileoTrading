@@ -19,13 +19,15 @@ public sealed class HistoryDatabaseTests
         await database.InitializeAsync();
 
         await using var connection = await OpenDatabaseAsync(database.DatabasePath);
-        Assert.Equal(1, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
+        Assert.Equal(2, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
         Assert.Equal("ok", Convert.ToString(await ScalarAsync(connection, "PRAGMA integrity_check;")));
         Assert.Equal("wal", Convert.ToString(await ScalarAsync(connection, "PRAGMA journal_mode;")));
         Assert.Equal(1L, Convert.ToInt64(await ScalarAsync(connection,
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'Candles';")));
         Assert.Equal(1L, Convert.ToInt64(await ScalarAsync(connection,
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'IX_Candles_Symbol_Time';")));
+        Assert.Equal(1L, Convert.ToInt64(await ScalarAsync(connection,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'CandleCoverage';")));
     }
 
     [Fact]
@@ -39,7 +41,7 @@ public sealed class HistoryDatabaseTests
         await directory.CreateDatabase().InitializeAsync();
 
         await using var connection = await OpenDatabaseAsync(database.DatabasePath);
-        Assert.Equal(1, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
+        Assert.Equal(2, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
     }
 
     [Fact]
@@ -116,8 +118,67 @@ public sealed class HistoryDatabaseTests
         Assert.Single(loaded);
         Assert.Equal(10.5m, loaded[0].Close);
         await using var connection = await OpenDatabaseAsync(path);
-        Assert.Equal(1, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
+        Assert.Equal(2, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
         Assert.Contains(Directory.GetFiles(directory.ExecutableDirectory), file => file.Contains(".backup-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task InitializeAsync_MigratesVersionOneAndPreservesSavedCandles()
+    {
+        await using var directory = new TestDataDirectory();
+        string path = directory.PreferredDatabasePath;
+        await CreateLegacyDatabaseAsync(path, CreateCandle(SampleTimeUtc));
+        await using (var connection = await OpenDatabaseAsync(path))
+            await ExecuteAsync(connection, "PRAGMA user_version = 1;");
+        var database = directory.CreateDatabase();
+
+        await database.InitializeAsync();
+
+        Assert.Single(await database.LoadCandlesAsync(7, 42, "M1", SampleTimeUtc, SampleTimeUtc));
+        await using var migrated = await OpenDatabaseAsync(path);
+        Assert.Equal(2, Convert.ToInt32(await ScalarAsync(migrated, "PRAGMA user_version;")));
+        Assert.Equal(1L, Convert.ToInt64(await ScalarAsync(migrated,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'CandleCoverage';")));
+    }
+
+    [Fact]
+    public async Task SaveCandlesAndCoverageAsync_PersistsBarsAndEmptyRangeCoverage()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTime from = SampleTimeUtc;
+        DateTime to = from.AddMinutes(2);
+        var candle = CreateCandle(from);
+
+        await database.SaveCandlesAndCoverageAsync(7, 42, "EURUSD", [candle], from, to);
+
+        Assert.Single(await database.LoadCandlesAsync(7, 42, "M1", from, to.AddTicks(-1)));
+        Assert.Equal(new CandleCoverageRange(from, to), Assert.Single(await database.LoadCandleCoverageAsync(7, 42, "M1", from, to)));
+        await database.SaveCandlesAndCoverageAsync(7, 42, "EMPTY", [], to, to.AddMinutes(1));
+        Assert.Collection(await database.LoadCandleCoverageAsync(7, 42, "M1", from, to.AddMinutes(1)),
+            range => Assert.Equal(new CandleCoverageRange(from, to), range),
+            range => Assert.Equal(new CandleCoverageRange(to, to.AddMinutes(1)), range));
+    }
+
+    [Fact]
+    public async Task SaveCandlesAndCoverageAsync_RejectsConflictingCandleWithoutReplacingCache()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTime from = SampleTimeUtc;
+        DateTime to = from.AddMinutes(1);
+        var original = CreateCandle(from);
+        await database.SaveCandlesAndCoverageAsync(7, 42, "EURUSD", [original], from, to);
+        var conflicting = CreateCandle(from, close: 10.75m);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            database.SaveCandlesAndCoverageAsync(7, 42, "EURUSD", [conflicting], from, to));
+
+        Assert.Contains("koliduje", exception.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(original.Close,
+            Assert.Single(await database.LoadCandlesAsync(7, 42, "M1", from, from)).Close);
     }
 
     [Fact]

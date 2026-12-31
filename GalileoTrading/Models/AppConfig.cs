@@ -165,8 +165,11 @@ public sealed class AccountSummary
     public string DepositCurrency { get; set; } = "";
     public string AccountType { get; set; } = "";
     public decimal Balance { get; set; }
+    public bool BalanceIsAvailable { get; set; }
     public decimal? Equity { get; set; }
     public decimal UsedMargin { get; set; }
+    public bool UsedMarginIsAvailable { get; set; }
+    public string UsedMarginSource { get; set; } = "";
     public decimal? FreeMargin { get; set; }
     public decimal? MarginLevelPercent { get; set; }
     public decimal? GrossUnrealizedPnl { get; set; }
