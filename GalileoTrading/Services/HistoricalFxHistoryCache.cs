@@ -76,15 +76,6 @@ public static class HistoricalFxHistoryCache
         cacheTimer.Stop();
 
         var coveredIntervals = new List<CandleCoverageRange>(savedCoverage);
-        foreach (var day in cachedCandles.Select(candle => candle.TimeUtc.Date).Distinct())
-        {
-            DateTime dayEnd = day.AddDays(1);
-            DateTime coveredStart = day < fromUtc ? fromUtc : day;
-            DateTime coveredEnd = dayEnd > toUtcExclusive ? toUtcExclusive : dayEnd;
-            if (coveredEnd > coveredStart)
-                coveredIntervals.Add(new CandleCoverageRange(coveredStart, coveredEnd));
-        }
-
         var missingIntervals = SubtractCoverage(fromUtc, toUtcExclusive, coveredIntervals)
             .SelectMany(SplitAtUtcDayBoundaries)
             .ToArray();

@@ -56,7 +56,62 @@ public sealed class HistoricalFxCacheTests
     }
 
     [Fact]
-    public async Task LoadAsync_FetchesOnlyIntervalsWithoutBarsOrRecordedCoverage()
+    public async Task LoadAsync_OneUncoveredCandleDoesNotSuppressItsFullDayRequest()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        var simulationFrom = new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero);
+        var simulationTo = simulationFrom.AddDays(1).AddTicks(-1);
+        DateTime requiredStart = new DateTime(2025, 1, 3, 0, 0, 0, DateTimeKind.Utc);
+        var existingCandle = CreateCandle(requiredStart.AddHours(12));
+        await database.SaveCandlesAsync(7, 43, "EURUSD", [existingCandle]);
+        for (int day = 1; day < 8; day++)
+            await database.SaveCandlesAndCoverageAsync(7, 43, "EURUSD", [],
+                requiredStart.AddDays(day), requiredStart.AddDays(day + 1));
+        var requested = new List<(DateTimeOffset From, DateTimeOffset To)>();
+
+        var result = await HistoricalFxHistoryCache.LoadAsync(database, 7, 43, "EURUSD",
+            simulationFrom, simulationTo,
+            CaptureEmptyFetch(requested), null, CancellationToken.None);
+
+        AssertRequestedIntervals(requested, (requiredStart, requiredStart.AddDays(1)));
+        Assert.Equal(1, result.NetworkRequestCount);
+        Assert.Contains(result.Candles, candle => candle.TimeUtc == existingCandle.TimeUtc);
+    }
+
+    [Fact]
+    public async Task LoadAsync_MultipleUncoveredCandlesStillRequestTheWholeDay()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        var simulationFrom = new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero);
+        var simulationTo = simulationFrom.AddDays(1).AddTicks(-1);
+        DateTime requiredStart = new DateTime(2025, 1, 3, 0, 0, 0, DateTimeKind.Utc);
+        var existingCandles = new[]
+        {
+            CreateCandle(requiredStart.AddHours(5)),
+            CreateCandle(requiredStart.AddHours(5).AddMinutes(1)),
+            CreateCandle(requiredStart.AddHours(18))
+        };
+        await database.SaveCandlesAsync(7, 43, "EURUSD", existingCandles);
+        for (int day = 1; day < 8; day++)
+            await database.SaveCandlesAndCoverageAsync(7, 43, "EURUSD", [],
+                requiredStart.AddDays(day), requiredStart.AddDays(day + 1));
+        var requested = new List<(DateTimeOffset From, DateTimeOffset To)>();
+
+        var result = await HistoricalFxHistoryCache.LoadAsync(database, 7, 43, "EURUSD",
+            simulationFrom, simulationTo, CaptureEmptyFetch(requested), null, CancellationToken.None);
+
+        AssertRequestedIntervals(requested, (requiredStart, requiredStart.AddDays(1)));
+        Assert.Equal(1, result.NetworkRequestCount);
+        Assert.Equal(existingCandles.Select(candle => candle.TimeUtc),
+            result.Candles.Where(candle => candle.TimeUtc.Date == requiredStart.Date).Select(candle => candle.TimeUtc));
+    }
+
+    [Fact]
+    public async Task LoadAsync_PartialExplicitCoverageRequestsOnlyUncoveredIntervals()
     {
         await using var directory = new TestDataDirectory();
         var database = directory.CreateDatabase();
@@ -65,25 +120,41 @@ public sealed class HistoricalFxCacheTests
         var simulationTo = simulationFrom.AddDays(1).AddTicks(-1);
         DateTime requiredStart = new DateTime(2025, 1, 3, 0, 0, 0, DateTimeKind.Utc);
         await database.SaveCandlesAndCoverageAsync(7, 43, "EURUSD", [],
-            requiredStart, requiredStart.AddDays(1));
-        await database.SaveCandlesAndCoverageAsync(7, 43, "EURUSD", [CreateCandle(requiredStart.AddDays(2))],
-            requiredStart.AddDays(2), requiredStart.AddDays(3));
-        var requested = new List<DateTimeOffset>();
+            requiredStart, requiredStart.AddDays(2));
+        await database.SaveCandlesAndCoverageAsync(7, 43, "EURUSD", [],
+            requiredStart.AddDays(3), requiredStart.AddDays(5));
+        var requested = new List<(DateTimeOffset From, DateTimeOffset To)>();
+
+        var result = await HistoricalFxHistoryCache.LoadAsync(database, 7, 43, "EURUSD",
+            simulationFrom, simulationTo, CaptureEmptyFetch(requested), null, CancellationToken.None);
+
+        AssertRequestedIntervals(requested,
+            (requiredStart.AddDays(2), requiredStart.AddDays(3)),
+            (requiredStart.AddDays(5), requiredStart.AddDays(6)),
+            (requiredStart.AddDays(6), requiredStart.AddDays(7)),
+            (requiredStart.AddDays(7), requiredStart.AddDays(8)));
+        Assert.Equal(4, result.NetworkRequestCount);
+    }
+
+    [Fact]
+    public async Task LoadAsync_CompleteExplicitCoverageMakesNoApiRequests()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        var simulationFrom = new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero);
+        var simulationTo = simulationFrom.AddDays(1).AddTicks(-1);
+        DateTime requiredStart = new DateTime(2025, 1, 3, 0, 0, 0, DateTimeKind.Utc);
+        await database.SaveCandlesAndCoverageAsync(7, 43, "EURUSD", [],
+            requiredStart, requiredStart.AddDays(8));
 
         var result = await HistoricalFxHistoryCache.LoadAsync(database, 7, 43, "EURUSD",
             simulationFrom, simulationTo,
-            (requestFrom, _, _, metrics) =>
-            {
-                requested.Add(requestFrom);
-                metrics.AddRequest(TimeSpan.Zero);
-                return Task.FromResult<IReadOnlyList<CandleRow>>([CreateCandle(requestFrom.UtcDateTime)]);
-            }, null, CancellationToken.None);
+            (_, _, _, _) => throw new InvalidOperationException("Complete coverage must not fetch."),
+            null, CancellationToken.None);
 
-        Assert.Equal(result.NetworkRequestCount, requested.Count);
-        Assert.DoesNotContain(requested, request => request.UtcDateTime.Date == requiredStart.Date);
-        Assert.DoesNotContain(requested, request => request.UtcDateTime.Date == requiredStart.AddDays(2).Date);
-        Assert.Contains(result.Candles, candle => candle.TimeUtc == requiredStart.AddDays(2));
-        Assert.Single(result.Candles, candle => candle.TimeUtc.Date == requiredStart.AddDays(2).Date);
+        Assert.Empty(result.DownloadedIntervals);
+        Assert.Equal(0, result.NetworkRequestCount);
     }
 
     [Fact]
@@ -197,6 +268,26 @@ public sealed class HistoricalFxCacheTests
 
     private static decimal ParseDecimal(string value) =>
         decimal.Parse(value, NumberStyles.Number, CultureInfo.InvariantCulture);
+
+    private static Func<DateTimeOffset, DateTimeOffset, CancellationToken, HistoricalM1LoadMetrics,
+        Task<IReadOnlyList<CandleRow>>> CaptureEmptyFetch(
+        ICollection<(DateTimeOffset From, DateTimeOffset To)> requested) =>
+        (from, to, _, metrics) =>
+        {
+            requested.Add((from, to));
+            metrics.AddRequest(TimeSpan.Zero);
+            return Task.FromResult<IReadOnlyList<CandleRow>>([]);
+        };
+
+    private static void AssertRequestedIntervals(
+        IReadOnlyList<(DateTimeOffset From, DateTimeOffset To)> actual,
+        params (DateTime StartUtc, DateTime EndUtcExclusive)[] expected)
+    {
+        Assert.Equal(expected.Select(interval => new DateTimeOffset(interval.StartUtc)),
+            actual.Select(interval => interval.From));
+        Assert.Equal(expected.Select(interval => new DateTimeOffset(interval.EndUtcExclusive.AddTicks(-1))),
+            actual.Select(interval => interval.To));
+    }
 
     private static string[] ParseCsvLine(string line)
     {
