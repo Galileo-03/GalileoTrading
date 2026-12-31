@@ -221,7 +221,7 @@ public partial class BacktestForm : Form
                 var optimized = backtester.Optimize(candles, _freeMarginEur, parameters,
                     (int)nudCombinationCount.Value, validSizingOptions, requestedMarginEur);
                 SaveGridWidths(gridOptimization, "OptimizationColumnWidthsV2");
-                gridOptimization.DataSource = new BindingList<OptimizationRow>(optimized.Select(r => new OptimizationRow
+                gridOptimization.DataSource = new BindingList<OptimizationRow>([.. optimized.Select(r => new OptimizationRow
                 {
                     Parameters = r.Parameters,
                     MarginPercent = r.Parameters.MarginPerTradeEur / _freeMarginEur * 100m,
@@ -239,7 +239,7 @@ public partial class BacktestForm : Form
                     Trades = r.TradeCount,
                     WinRatePercent = r.WinRatePercent,
                     MaximumDrawdownEur = r.MaximumDrawdownEur
-                }).ToList());
+                })]);
                 SetOptimizationColumn(nameof(OptimizationRow.MarginPercent), "Marže (% kapitálu)");
                 SetOptimizationColumn(nameof(OptimizationRow.MarginEur), "Odhad marže cTrader (EUR)");
                 SetOptimizationColumn(nameof(OptimizationRow.Lots), "Šarže (loty)");
