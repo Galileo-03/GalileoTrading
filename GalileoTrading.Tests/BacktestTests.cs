@@ -290,6 +290,364 @@ public sealed class BacktestTests
         Assert.Equal(-5m, trade.ProfitEur);
     }
 
+    [Theory]
+    [InlineData("BUY", 101, 94, 95, 95)]
+    [InlineData("SELL", 106, 99, 105, 105)]
+    public void InitialStopLoss_CanCloseOnEntryCandleWithRecordedLevelAndOhlc(
+        string side, int high, int low, int close, int expectedStopPrice)
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 5m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        int signalClose = side == "BUY" ? 101 : 99;
+        CandleRow[] candles =
+        [
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, Math.Max(100, signalClose), Math.Min(100, signalClose), signalClose),
+            C(2, 100m, high, low, close)
+        ];
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal(side, trade.Side);
+        Assert.Equal("TEST", trade.InstrumentCode);
+        Assert.Equal(100, trade.Volume);
+        Assert.Equal(1m, trade.Lots);
+        Assert.Equal(100, trade.LotSize);
+        Assert.Equal(1m, trade.ContractSizePerLot);
+        Assert.Equal("Stop Loss", trade.ExitReason);
+        Assert.Equal(CandleTime(2), trade.EntryTimeUtc);
+        Assert.Equal(CandleTime(2), trade.ExitTimeUtc);
+        Assert.Equal(-5m, trade.ProfitEur);
+        Assert.Equal(-5m, result.NetProfitEur);
+        Assert.Equal((decimal)expectedStopPrice, trade.InitialStopLossLevelMarketPrice);
+        Assert.Equal((decimal)expectedStopPrice, trade.ExitLevelMarketPrice);
+        Assert.False(trade.StopLossAlreadyCrossedAtEntryOpen);
+        Assert.Equal("Stop Loss", trade.TriggeredExitReasons);
+        Assert.False(trade.StopLossAndTakeProfitBothHit);
+        Assert.Equal(candles[2].Open, trade.EntryCandleOpen);
+        Assert.Equal(candles[2].High, trade.EntryCandleHigh);
+        Assert.Equal(candles[2].Low, trade.EntryCandleLow);
+        Assert.Equal(candles[2].Close, trade.EntryCandleClose);
+        Assert.Equal(0m, trade.DurationMinutes);
+        Assert.Equal(1, result.SameMinuteExitCount);
+        Assert.Equal(100m, result.SameMinuteExitPercent);
+        Assert.Equal(1, result.StopLossExitCount);
+    }
+
+    [Theory]
+    [InlineData("BUY", 111, 99, 110, 110)]
+    [InlineData("SELL", 101, 89, 90, 90)]
+    public void TakeProfit_CanCloseOnEntryCandleWithExactProfitAndLevel(
+        string side, int high, int low, int close, int expectedTargetPrice)
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 10m;
+        parameters.TrailingStopEur = 0m;
+        int signalClose = side == "BUY" ? 101 : 99;
+        CandleRow[] candles =
+        [
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, Math.Max(100, signalClose), Math.Min(100, signalClose), signalClose),
+            C(2, 100m, high, low, close)
+        ];
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal(side, trade.Side);
+        Assert.Equal("TP", trade.ExitReason);
+        Assert.Equal(CandleTime(2), trade.EntryTimeUtc);
+        Assert.Equal(CandleTime(2), trade.ExitTimeUtc);
+        Assert.Equal(10m, trade.ProfitEur);
+        Assert.Equal(10m, result.NetProfitEur);
+        Assert.Equal((decimal)expectedTargetPrice, trade.TakeProfitLevelMarketPrice);
+        Assert.Equal((decimal)expectedTargetPrice, trade.ExitLevelMarketPrice);
+        Assert.Equal("TP", trade.TriggeredExitReasons);
+        Assert.Equal(1, result.TakeProfitExitCount);
+        Assert.Equal(1, result.SameMinuteExitCount);
+    }
+
+    [Theory]
+    [InlineData("BUY", 111, 99, 110)]
+    [InlineData("SELL", 101, 89, 90)]
+    public void TakeProfitExecution_AppliesTheFullSpreadOnlyOnce(string side, int high, int low, int close)
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 0m;
+        parameters.TakeProfitEur = 10m;
+        parameters.TrailingStopEur = 0m;
+        parameters.SpreadPrice = 0.2m;
+        int signalClose = side == "BUY" ? 101 : 99;
+        CandleRow[] candles =
+        [
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, Math.Max(100, signalClose), Math.Min(100, signalClose), signalClose),
+            C(2, 100m, high, low, close)
+        ];
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal(side == "BUY" ? 100.1m : 99.9m, trade.EntryPrice);
+        Assert.Equal(side == "BUY" ? 110.2m : 89.8m, trade.ExitMarketPrice);
+        Assert.Equal(side == "BUY" ? 110.1m : 89.9m, trade.ExitPrice);
+        Assert.Equal(0.2m, trade.SpreadEur);
+        Assert.Equal(10m, trade.ProfitEur);
+        Assert.Equal(10m, trade.GrossPriceProfitEur - trade.SpreadEur);
+    }
+
+    [Theory]
+    [InlineData("BUY", 111, 94, 100, 95)]
+    [InlineData("SELL", 106, 89, 100, 105)]
+    public void SameCandleStopLossAndTakeProfit_ChoosesLossAndRecordsBothHits(
+        string side, int high, int low, int close, int expectedStopPrice)
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 5m;
+        parameters.TakeProfitEur = 10m;
+        parameters.TrailingStopEur = 0m;
+        int signalClose = side == "BUY" ? 101 : 99;
+        CandleRow[] candles =
+        [
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, Math.Max(100, signalClose), Math.Min(100, signalClose), signalClose),
+            C(2, 100m, high, low, close)
+        ];
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("Stop Loss", trade.ExitReason);
+        Assert.Equal(-5m, trade.ProfitEur);
+        Assert.Equal((decimal)expectedStopPrice, trade.ExitMarketPrice);
+        Assert.Contains("Stop Loss", trade.TriggeredExitReasons);
+        Assert.Contains("TP", trade.TriggeredExitReasons);
+        Assert.True(trade.StopLossAndTakeProfitBothHit);
+        Assert.Equal(1, result.SameCandleStopLossAndTakeProfitCount);
+        Assert.Equal(1, result.TradeCount);
+    }
+
+    [Theory]
+    [InlineData("BUY", 90, 93, 89, 92)]
+    [InlineData("SELL", 110, 111, 107, 108)]
+    public void InitialStopLossGap_FillsAtOpenAndCanExceedNominalRisk(
+        string side, int open, int high, int low, int close)
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 5m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        int signalClose = side == "BUY" ? 101 : 99;
+        CandleRow[] candles =
+        [
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, Math.Max(100, signalClose), Math.Min(100, signalClose), signalClose),
+            C(2, 100m, 101m, 99m, 100m),
+            C(3, open, high, low, close)
+        ];
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("Stop Loss", trade.ExitReason);
+        Assert.Equal(CandleTime(3), trade.ExitTimeUtc);
+        Assert.Equal((decimal)open, trade.ExitMarketPrice);
+        Assert.Equal(side == "BUY" ? 95m : 105m, trade.InitialStopLossLevelMarketPrice);
+        Assert.Equal(-10m, trade.ProfitEur);
+        Assert.Equal("Stop Loss", trade.TriggeredExitReasons);
+        Assert.Equal(1, result.StopLossExitCount);
+    }
+
+    [Theory]
+    [InlineData(1, 102, 2, 1)]
+    [InlineData(4, 97, -3, 0)]
+    public void UnhitProtection_TradeContinuesAndDurationIsReported(
+        int heldMinutes, int finalClose, int expectedProfit, int expectedOneMinuteCount)
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 50m;
+        parameters.TakeProfitEur = 50m;
+        parameters.TrailingStopEur = 0m;
+        var candles = new List<CandleRow>
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 101m, 99m, 100m)
+        };
+        for (int minute = 3; minute <= 2 + heldMinutes; minute++)
+        {
+            decimal close = minute == 2 + heldMinutes ? finalClose : 100m;
+            candles.Add(C(minute, 100m, Math.Max(100m, close), Math.Min(100m, close), close));
+        }
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("Mark-to-market (konec historie)", trade.ExitReason);
+        Assert.Equal(CandleTime(2), trade.EntryTimeUtc);
+        Assert.Equal(CandleTime(2 + heldMinutes), trade.ExitTimeUtc);
+        Assert.Equal((decimal)heldMinutes, trade.DurationMinutes);
+        Assert.Equal((decimal)expectedProfit, trade.ProfitEur);
+        Assert.Equal(expectedOneMinuteCount, result.OneMinuteDurationTradeCount);
+        Assert.Equal(heldMinutes == 4 ? 1 : 0, result.TwoToFiveMinuteDurationTradeCount);
+        Assert.Equal(0, result.SameMinuteExitCount);
+    }
+
+    [Theory]
+    [InlineData(3, 1, 1, 0)]
+    [InlineData(6, 4, 0, 1)]
+    public void InitialStopLoss_CanCloseAfterEntryCandleWithAccurateDurationBuckets(
+        int exitMinute, int expectedDuration, int expectedOneMinuteCount, int expectedTwoToFiveMinuteCount)
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 5m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        var candles = new List<CandleRow>
+        {
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 101m, 99m, 100m)
+        };
+        for (int minute = 3; minute < exitMinute; minute++)
+            candles.Add(C(minute, 100m, 101m, 99m, 100m));
+        candles.Add(C(exitMinute, 100m, 101m, 94m, 95m));
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal("Stop Loss", trade.ExitReason);
+        Assert.Equal(CandleTime(2), trade.EntryTimeUtc);
+        Assert.Equal(CandleTime(exitMinute), trade.ExitTimeUtc);
+        Assert.Equal((decimal)expectedDuration, trade.DurationMinutes);
+        Assert.Equal(95m, trade.ExitMarketPrice);
+        Assert.Equal(-5m, trade.ProfitEur);
+        Assert.Equal(expectedOneMinuteCount, result.OneMinuteDurationTradeCount);
+        Assert.Equal(expectedTwoToFiveMinuteCount, result.TwoToFiveMinuteDurationTradeCount);
+        Assert.Equal(0, result.SameMinuteExitCount);
+        Assert.Equal(0m, result.SameMinuteExitPercent);
+    }
+
+    [Fact]
+    public void StopLossLevel_MapsEurRiskThroughSpreadAndFxExactlyOnce()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 5m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        parameters.Volume = 200;
+        parameters.ContractSizePerLot = 25m;
+        parameters.SpreadPrice = 0.02m;
+        parameters.SpreadPips = 2m;
+        parameters.QuoteCurrency = "USD";
+        parameters.AccountCurrency = "EUR";
+        parameters.QuoteToAccountCurrencyRate = 1.25m;
+        CandleRow[] candles =
+        [
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 101m, 95m, 96m)
+        ];
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal(200, trade.Volume);
+        Assert.Equal(2m, trade.Lots);
+        Assert.Equal(25m, trade.ContractSizePerLot);
+        Assert.Equal(100.01m, trade.EntryPrice);
+        Assert.Equal("USD", trade.QuoteCurrency);
+        Assert.Equal("EUR", trade.AccountCurrency);
+        Assert.Equal(1.25m, trade.EntryQuoteToAccountCurrencyRate);
+        Assert.Equal(1.25m, trade.QuoteToAccountCurrencyRate);
+        Assert.Equal(99.94m, trade.InitialStopLossLevelMarketPrice);
+        Assert.Equal(99.94m, trade.ExitMarketPrice);
+        Assert.Equal(99.93m, trade.ExitPrice);
+        Assert.Equal(-3.75m, trade.GrossPriceProfitEur);
+        Assert.Equal(1.25m, trade.SpreadEur);
+        Assert.Equal(-5m, trade.ProfitEur);
+        Assert.Equal(-5m, trade.GrossPriceProfitEur - trade.SpreadEur + trade.SwapEur);
+    }
+
+    [Fact]
+    public void StopLossBelowRoundTripSpreadCost_IsAlreadyCrossedAtEntry()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.Volume = 100;
+        parameters.ContractSizePerLot = 100m;
+        parameters.SpreadPrice = 0.1m;
+        parameters.StopLossEur = 5m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        CandleRow[] candles =
+        [
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 101m, 99m, 100m)
+        ];
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal(5m, trade.InitialStopLossEur);
+        Assert.Equal(100.05m, trade.InitialStopLossLevelMarketPrice);
+        Assert.Equal(100m, trade.EntryMarketPrice);
+        Assert.True(trade.StopLossAlreadyCrossedAtEntryOpen);
+        Assert.Equal(100m, trade.ExitMarketPrice);
+        Assert.Equal(10m, trade.SpreadEur);
+        Assert.Equal(-10m, trade.ProfitEur);
+        Assert.Equal("Stop Loss", trade.ExitReason);
+        Assert.Equal(1, result.SameMinuteStopLossExitCount);
+        Assert.Equal(1, result.StopLossAlreadyCrossedAtEntryOpenCount);
+    }
+
+    [Fact]
+    public void InitialStopLoss_UsesEntryFxForFixedPriceLevelAndExitFxForRealizedEur()
+    {
+        var parameters = ValidParameters();
+        parameters.EntryMoveEur = 0m;
+        parameters.StopLossEur = 5m;
+        parameters.TakeProfitEur = 0m;
+        parameters.TrailingStopEur = 0m;
+        parameters.QuoteCurrency = "USD";
+        parameters.AccountCurrency = "EUR";
+        parameters.HistoricalCurrencyRates = new HistoricalCurrencyRateSeries("USD", "EUR",
+        [
+            new HistoricalFxRate(CandleTime(0), 0.8m),
+            new HistoricalFxRate(CandleTime(3), 0.5m)
+        ]);
+        CandleRow[] candles =
+        [
+            C(0, 100m, 100m, 100m, 100m),
+            C(1, 100m, 101m, 100m, 101m),
+            C(2, 100m, 101m, 99m, 100m),
+            C(3, 100m, 101m, 93m, 93.75m)
+        ];
+
+        var result = new ReversalBacktester().Run(candles, 1000m, parameters);
+
+        var trade = Assert.Single(result.Trades);
+        Assert.Equal(5m, trade.InitialStopLossEur);
+        Assert.Equal(93.75m, trade.InitialStopLossLevelMarketPrice);
+        Assert.Equal(0.8m, trade.EntryQuoteToAccountCurrencyRate);
+        Assert.Equal(0.5m, trade.QuoteToAccountCurrencyRate);
+        Assert.Equal(-3.125m, trade.ProfitEur);
+        Assert.Equal("Stop Loss", trade.ExitReason);
+    }
+
     [Fact]
     public void BuyTrailingActivatedDuringCandle_IsNotAppliedToThatCandlesLow()
     {
@@ -580,6 +938,49 @@ public sealed class BacktestTests
             validSizingOptions: new[] { new BacktestSizingOption(100m, 100) }, requestedMarginEur: 100m);
 
         Assert.Equal(7m, Assert.Single(result).Parameters.StopLossEur);
+    }
+
+    [Fact]
+    public void BacktestForm_UsesInstrumentTakeProfitFallbackAndStrategyOverride()
+    {
+        Exception? constructionError = null;
+        decimal? fallbackTakeProfit = null;
+        decimal? strategyTakeProfit = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var api = new CTraderApi();
+                var instrument = new InstrumentConfig { Code = "TEST", TakeProfitEur = 17m };
+                using (var form = new BacktestForm(new HistoryDatabase(), api, 1, instrument, new AppConfig(),
+                           1000m, 10m, "EUR", false, () => { }))
+                {
+                    var control = (System.Windows.Forms.NumericUpDown)typeof(BacktestForm)
+                        .GetField("nudTakeProfit", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                        .GetValue(form)!;
+                    fallbackTakeProfit = control.Value;
+                }
+
+                instrument.StrategyParameters["Trend.TakeProfitEur"] = "23";
+                using var overrideForm = new BacktestForm(new HistoryDatabase(), api, 1, instrument, new AppConfig(),
+                    1000m, 10m, "EUR", false, () => { });
+                var overrideControl = (System.Windows.Forms.NumericUpDown)typeof(BacktestForm)
+                    .GetField("nudTakeProfit", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .GetValue(overrideForm)!;
+                strategyTakeProfit = overrideControl.Value;
+            }
+            catch (Exception exception)
+            {
+                constructionError = exception;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(constructionError);
+        Assert.Equal(17m, fallbackTakeProfit);
+        Assert.Equal(23m, strategyTakeProfit);
     }
 
     private static ReversalStrategyParameters ValidParameters() => new()

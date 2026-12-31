@@ -90,13 +90,36 @@ public sealed class ReversalStrategyParameters
 public sealed class BacktestTrade
 {
     public int TradeNumber { get; set; }
+    public string InstrumentCode { get; set; } = "";
     public DateTime EntryTimeUtc { get; set; }
     public DateTime ExitTimeUtc { get; set; }
     public string Side { get; set; } = "";
+    public string QuoteCurrency { get; set; } = "";
+    public string AccountCurrency { get; set; } = "";
+    public decimal? EntryQuoteToAccountCurrencyRate { get; set; }
+    public decimal? QuoteToAccountCurrencyRate { get; set; }
+    public long Volume { get; set; }
+    public decimal Lots { get; set; }
+    public long LotSize { get; set; }
+    public decimal ContractSizePerLot { get; set; }
     public decimal EntryPrice { get; set; }
     public decimal ExitPrice { get; set; }
     public decimal EntryMarketPrice { get; set; }
     public decimal ExitMarketPrice { get; set; }
+    public decimal EntryCandleOpen { get; set; }
+    public decimal EntryCandleHigh { get; set; }
+    public decimal EntryCandleLow { get; set; }
+    public decimal EntryCandleClose { get; set; }
+    public decimal InitialStopLossEur { get; set; }
+    public decimal? InitialStopLossLevelMarketPrice { get; set; }
+    public bool StopLossAlreadyCrossedAtEntryOpen { get; set; }
+    public decimal TakeProfitEur { get; set; }
+    public decimal? TakeProfitLevelMarketPrice { get; set; }
+    public decimal TrailingStopEur { get; set; }
+    public decimal? TrailingStopLevelMarketPrice { get; set; }
+    public decimal? ExitLevelMarketPrice { get; set; }
+    public string TriggeredExitReasons { get; set; } = "";
+    public bool StopLossAndTakeProfitBothHit { get; set; }
     public decimal EntryEur { get; set; }
     public decimal SpreadPrice { get; set; }
     public decimal SpreadPips { get; set; }
@@ -125,6 +148,7 @@ public sealed class BacktestTrade
     public decimal TrailingReferencePrice { get; set; }
     public decimal MaximumProfitEur { get; set; }
     public decimal MaximumLossEur { get; set; }
+    public decimal DurationMinutes { get; set; }
     public decimal DurationHours { get; set; }
 }
 
@@ -150,6 +174,17 @@ public sealed class BacktestResult
     public int TrailingStopExitCount { get; set; }
     public int StopLossExitCount { get; set; }
     public int EndOfHistoryExitCount { get; set; }
+    public int SameMinuteExitCount { get; set; }
+    public decimal SameMinuteExitPercent { get; set; }
+    public int SameMinuteStopLossExitCount { get; set; }
+    public int SameMinuteTakeProfitExitCount { get; set; }
+    public int SameMinuteTrailingStopExitCount { get; set; }
+    public int StopLossAlreadyCrossedAtEntryOpenCount { get; set; }
+    public int OneMinuteDurationTradeCount { get; set; }
+    public int TwoToFiveMinuteDurationTradeCount { get; set; }
+    public int SixToFifteenMinuteDurationTradeCount { get; set; }
+    public int OverFifteenMinuteDurationTradeCount { get; set; }
+    public int SameCandleStopLossAndTakeProfitCount { get; set; }
     public decimal MaximumDrawdownEur { get; set; }
     public int TimeframeMinutes { get; set; } = 1;
     public string SpreadModel { get; set; } = "Konstantní modelový spread z instrument metadata";

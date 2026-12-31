@@ -520,10 +520,13 @@ public partial class BacktestForm : Form
             $"M1 obchody {result.TradeCount}: ziskové {result.WinningTrades} ({result.WinRatePercent:N2} %), ztrátové {result.LosingTrades}, nulové {result.BreakevenTrades}\n" +
             $"Zisky {result.TotalWinningProfitEur:N2} EUR (průměr {result.AverageWinningProfitEur:N2}); ztráty {result.TotalLosingProfitEur:N2} EUR (průměr {result.AverageLosingProfitEur:N2}); PF {profitFactor}\n" +
             $"Výstupy TP {result.TakeProfitExitCount}, trailing {result.TrailingStopExitCount}, počáteční SL {result.StopLossExitCount}, historie {result.EndOfHistoryExitCount}\n" +
+            $"Délka obchodů: stejná M1 {result.SameMinuteExitCount} ({result.SameMinuteExitPercent:N1} %; SL {result.SameMinuteStopLossExitCount}, TP {result.SameMinuteTakeProfitExitCount}, trailing {result.SameMinuteTrailingStopExitCount}), " +
+            $"1 min {result.OneMinuteDurationTradeCount}, 2–5 min {result.TwoToFiveMinuteDurationTradeCount}, 6–15 min {result.SixToFifteenMinuteDurationTradeCount}, >15 min {result.OverFifteenMinuteDurationTradeCount}; současně SL+TP {result.SameCandleStopLossAndTakeProfitCount}; " +
+            $"SL už za úrovní na vstupním Open {result.StopLossAlreadyCrossedAtEntryOpenCount}\n" +
             $"Net {result.NetProfitEur:N2} EUR ({result.ReturnPercent:N2} %), drawdown {result.MaximumDrawdownEur:N2}, swapy {result.Trades.Sum(trade => trade.SwapEur):N2}, equity {result.FinalFreeMarginEur:N2} EUR\n" +
             $"Marže {parameters.MarginPerTradeEur:N2} EUR, {sizing.Lots:G29} lot, páka 1:{parameters.EffectiveLeverage:N2} (účet 1:{_accountLeverage:N2}); souběžně {parameters.ConcurrentTrades}\n" +
             $"{strategyName}; pohyb {parameters.EntryMoveEur:N2} EUR{reversalParameter}; lookback {parameters.LookbackMinutes} min; předchozí období {(parameters.IncludePreviousTradePeriod ? "ano" : "ne")}\n" +
-            $"SL {parameters.StopLossEur:N2}, TP {parameters.TakeProfitEur:N2}, trailing {parameters.TrailingStopEur:N2} EUR; spread konst. {_instrument.SpreadPips:N2} pips\n" +
+            $"SL {parameters.StopLossEur:N2}, TP {parameters.TakeProfitEur:N2}, trailing {parameters.TrailingStopEur:N2} EUR; spread {_instrument.SpreadPips:N2} pips: {result.SpreadModel}\n" +
             $"FX {(parameters.HistoricalCurrencyRates is not null ? "historický, max. stáří 7 dní" : "skalární kurz")}; {result.AmbiguousM1Rule}; {result.SwapStatus}; bez komisí";
 
         SaveGridWidths(gridTrades, "BacktestTradeColumnWidthsV2");
@@ -582,7 +585,7 @@ public partial class BacktestForm : Form
         nudReversalMove.Value = 4m;
         nudLookbackMinutes.Value = 15m;
         chkIncludePreviousTradePeriod.Checked = true;
-        nudTakeProfit.Value = 10m;
+        nudTakeProfit.Value = Math.Clamp(_instrument.TakeProfitEur, nudTakeProfit.Minimum, nudTakeProfit.Maximum);
         nudTrailingStop.Value = 5m;
         nudConcurrentTrades.Value = 1m;
         nudCombinationCount.Value = nudCombinationCount.Maximum;
@@ -635,7 +638,8 @@ public partial class BacktestForm : Form
             $"({parameters.MarginPerTradeEur / _freeMarginEur * 100m:N2} % kapitálu simulace); spread {_instrument.SpreadPips:N1} pips; " +
             $"konzervativní instrumentová páka 1:{parameters.EffectiveLeverage:N2} (páka účtu 1:{_accountLeverage:N2}); {swapInfo}. " +
             "Signály používají jen dokončené předchozí svíčky a reference začíná Open první svíčky; " +
-            "trailing SL sleduje M1 High/Low (při dotyku ve stejné svíčce se předpokládá nejprve příznivý a potom nepříznivý extrém). " +
+            "ochranné úrovně aktivní před M1 svíčkou se kontrolují pro její Open/High/Low; trailing aktivovaný novým extrémem platí až od další svíčky " +
+            "a při současném zásahu ochranných úrovní se vybírá horší proveditelný výsledek; gap se plní na Open. " +
             "Otevřené pozice na konci historie jsou oceněny poslední cenou.";
     }
 
@@ -1041,19 +1045,42 @@ public partial class BacktestForm : Form
 
     private void ConfigureTradeColumns()
     {
+        SetTradeColumn(nameof(BacktestTrade.InstrumentCode), "Instrument");
         SetTradeColumn(nameof(BacktestTrade.EntryTimeUtc), "Vstup (lokální čas)");
         SetTradeColumn(nameof(BacktestTrade.ExitTimeUtc), "Výstup (lokální čas)");
+        SetTradeColumn(nameof(BacktestTrade.QuoteCurrency), "Quote currency");
+        SetTradeColumn(nameof(BacktestTrade.AccountCurrency), "Account currency");
+        SetTradeColumn(nameof(BacktestTrade.EntryQuoteToAccountCurrencyRate), "FX kurz při vstupu");
+        SetTradeColumn(nameof(BacktestTrade.QuoteToAccountCurrencyRate), "FX kurz při výstupu");
+        SetTradeColumn(nameof(BacktestTrade.Volume), "Objem (API jednotky)");
+        SetTradeColumn(nameof(BacktestTrade.Lots), "Objem (loty)");
+        SetTradeColumn(nameof(BacktestTrade.LotSize), "Velikost lotu");
+        SetTradeColumn(nameof(BacktestTrade.ContractSizePerLot), "Contract size / lot");
         SetTradeColumn(nameof(BacktestTrade.EntryReferenceTimeUtc), "Čas 1. reference (lokální)");
         SetTradeColumn(nameof(BacktestTrade.ReversalReferenceTimeUtc), "Čas 2. reference (lokální)");
         SetTradeColumn(nameof(BacktestTrade.TrailingPeakTimeUtc), "Čas maxima SL (lokální)");
         SetTradeColumn(nameof(BacktestTrade.EntryEur), "Entry move (EUR)");
-        SetTradeColumn(nameof(BacktestTrade.SpreadPips), "Spread (pips)").Visible = false;
+        SetTradeColumn(nameof(BacktestTrade.SpreadPips), "Spread (pips)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.SpreadEur), "Spread (EUR)").Visible = true;
-        SetTradeColumn(nameof(BacktestTrade.SpreadPrice), "Spread (cena)").Visible = false;
+        SetTradeColumn(nameof(BacktestTrade.SpreadPrice), "Spread (cena)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.EntryPrice), "Vstupní cena (exekuce)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.ExitPrice), "Výstupní cena (exekuce)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.EntryMarketPrice), "Instrument při vstupu").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.ExitMarketPrice), "Instrument při výstupu").Visible = true;
+        SetTradeColumn(nameof(BacktestTrade.EntryCandleOpen), "Vstupní svíčka Open");
+        SetTradeColumn(nameof(BacktestTrade.EntryCandleHigh), "Vstupní svíčka High");
+        SetTradeColumn(nameof(BacktestTrade.EntryCandleLow), "Vstupní svíčka Low");
+        SetTradeColumn(nameof(BacktestTrade.EntryCandleClose), "Vstupní svíčka Close");
+        SetTradeColumn(nameof(BacktestTrade.InitialStopLossEur), "Počáteční SL (EUR)");
+        SetTradeColumn(nameof(BacktestTrade.InitialStopLossLevelMarketPrice), "Počáteční SL úroveň (cena)");
+        SetTradeColumn(nameof(BacktestTrade.StopLossAlreadyCrossedAtEntryOpen), "SL už zasažen na vstupním Open");
+        SetTradeColumn(nameof(BacktestTrade.TakeProfitEur), "TP (EUR)");
+        SetTradeColumn(nameof(BacktestTrade.TakeProfitLevelMarketPrice), "TP úroveň (cena)");
+        SetTradeColumn(nameof(BacktestTrade.TrailingStopEur), "Trailing (EUR)");
+        SetTradeColumn(nameof(BacktestTrade.TrailingStopLevelMarketPrice), "Trailing úroveň (cena)");
+        SetTradeColumn(nameof(BacktestTrade.ExitLevelMarketPrice), "Zasažená úroveň (cena)");
+        SetTradeColumn(nameof(BacktestTrade.TriggeredExitReasons), "Současně zasažené výstupy");
+        SetTradeColumn(nameof(BacktestTrade.StopLossAndTakeProfitBothHit), "SL i TP v jedné svíčce");
         SetTradeColumn(nameof(BacktestTrade.EntryReferencePrice), "Reference Entry move").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.EntryReferenceTimeUtc), "Čas 1. reference").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.ReversalReferencePrice), "Reference 2. pohybu").Visible = true;
@@ -1065,7 +1092,8 @@ public partial class BacktestForm : Form
         SetTradeColumn(nameof(BacktestTrade.MaximumProfitEur), "Nejvyšší průběžný zisk (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.MaximumLossEur), "Nejvyšší průběžná ztráta (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.PositionNotionalEur), "Nominální expozice (EUR)").Visible = true;
-        SetTradeColumn(nameof(BacktestTrade.GrossProfitEur), "Hrubý zisk (EUR)").Visible = true;
+        SetTradeColumn(nameof(BacktestTrade.GrossProfitEur), "P/L po spreadu před swapem (EUR)").Visible = true;
+        SetTradeColumn(nameof(BacktestTrade.GrossPriceProfitEur), "Cenový P/L z OHLC před spreadem (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.ProfitEur), "Čistý zisk (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.CumulativeProfitEur), "Kumulovaný zisk (EUR)").Visible = true;
         SetTradeColumn(nameof(BacktestTrade.SwapEur), "Swap (EUR)").Visible = true;
@@ -1074,6 +1102,8 @@ public partial class BacktestForm : Form
         SetTradeColumn(nameof(BacktestTrade.EntryChangePercent), "Entry change (%)");
         SetTradeColumn(nameof(BacktestTrade.GivebackEur), "Giveback (EUR)");
         SetTradeColumn(nameof(BacktestTrade.ExitChangePercent), "Exit change (%)");
+        SetTradeColumn(nameof(BacktestTrade.DurationMinutes), "Délka (min)");
+        SetTradeColumn(nameof(BacktestTrade.ExitReason), "Důvod výstupu");
 
         foreach (string frozenColumn in new[] { "TradeNumber", "EntryTimeUtc", "ExitTimeUtc", "Side" })
         {

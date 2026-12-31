@@ -121,10 +121,11 @@ public sealed class ReversalBacktester
                     string pendingSide = pendingEntry.Side;
                     decimal entryPrice = GetExecutionPrice(entryMidPrice, pendingSide, parameters.SpreadPrice, isEntry: true);
                     decimal exitOnEntryPrice = GetExecutionPrice(entryMidPrice, pendingSide, parameters.SpreadPrice, isEntry: false);
+                    decimal? entryQuoteToAccountCurrencyRate = GetHistoricalQuoteToAccountCurrencyRate(parameters, candle.TimeUtc);
                     decimal initialProfit = TradeEconomicsCalculator.CalculatePriceProfitEur(
                         pendingSide, pendingEntry.Volume, pendingEntry.LotSize, pendingEntry.ContractSizePerLot,
                         entryPrice, exitOnEntryPrice, pendingEntry.QuoteCurrency, pendingEntry.AccountCurrency,
-                        GetHistoricalQuoteToAccountCurrencyRate(parameters, candle.TimeUtc));
+                        entryQuoteToAccountCurrencyRate);
                     active.Add(new ActiveTrade
                     {
                         EntryTime = candle.TimeUtc,
@@ -132,6 +133,10 @@ public sealed class ReversalBacktester
                         Side = pendingSide,
                         EntryPrice = entryPrice,
                         EntryMidPrice = entryMidPrice,
+                        EntryCandleOpen = candle.Open,
+                        EntryCandleHigh = candle.High,
+                        EntryCandleLow = candle.Low,
+                        EntryCandleClose = candle.Close,
                         EntryReference = pendingEntry.Reference,
                         EntryReferenceTimeUtc = pendingEntry.ReferenceTimeUtc,
                         ReversalReference = pendingEntry.ReversalReference,
@@ -147,6 +152,7 @@ public sealed class ReversalBacktester
                         ContractSizePerLot = pendingEntry.ContractSizePerLot,
                         QuoteCurrency = pendingEntry.QuoteCurrency,
                         AccountCurrency = pendingEntry.AccountCurrency,
+                        EntryQuoteToAccountCurrencyRate = entryQuoteToAccountCurrencyRate,
                         CurrentProfit = initialProfit,
                         PeakProfit = initialProfit,
                         PeakProfitAtPreviousCandle = initialProfit,
@@ -160,6 +166,10 @@ public sealed class ReversalBacktester
                         ? GetMarketPriceAtProfit(active[^1], -parameters.StopLossEur, parameters.SpreadPrice,
                             parameters, candle.TimeUtc)
                         : 0m;
+                    active[^1].StopLossAlreadyCrossedAtEntryOpen = active[^1].InitialStopLossPrice > 0m &&
+                        (pendingSide == "BUY"
+                            ? entryMidPrice <= active[^1].InitialStopLossPrice
+                            : entryMidPrice >= active[^1].InitialStopLossPrice);
                 }
                 pendingEntry = null;
             }
@@ -211,17 +221,23 @@ public sealed class ReversalBacktester
                 }
 
                 var exitCandidates = new List<ExitCandidate>();
+                decimal? takeProfitLevelMarketPrice = null;
                 if (parameters.TakeProfitEur > 0m)
                 {
-                    decimal tpPrice = GetMarketPriceAtProfit(trade,
+                    takeProfitLevelMarketPrice = GetMarketPriceAtProfit(trade,
                         parameters.TakeProfitEur - trade.AccruedSwapEur,
                         parameters.SpreadPrice, parameters, candle.TimeUtc);
-                    AddExitCandidate(exitCandidates, trade, candle, tpPrice, "TP", true,
+                    AddExitCandidate(exitCandidates, trade, candle, takeProfitLevelMarketPrice.Value, "TP", true,
                         parameters, candle.TimeUtc);
                 }
+                trade.LastTakeProfitLevelMarketPrice = takeProfitLevelMarketPrice;
                 if (parameters.StopLossEur > 0m && trade.InitialStopLossPrice > 0m)
                     AddExitCandidate(exitCandidates, trade, candle, trade.InitialStopLossPrice, "Stop Loss", false,
                         parameters, candle.TimeUtc);
+                decimal? trailingStopLevelMarketPrice = trade.TrailingActiveAtCandleStart
+                    ? trade.TrailingLevelForCandle
+                    : null;
+                trade.LastTrailingStopLevelMarketPrice = trailingStopLevelMarketPrice;
                 if (trade.TrailingActiveAtCandleStart)
                     AddExitCandidate(exitCandidates, trade, candle, trade.TrailingLevelForCandle, "Trailing SL", false,
                         parameters, candle.TimeUtc);
@@ -253,13 +269,39 @@ public sealed class ReversalBacktester
                 trades.Add(new BacktestTrade
                 {
                     TradeNumber = trades.Count + 1,
+                    InstrumentCode = parameters.InstrumentCode,
                     EntryTimeUtc = trade.EntryTime,
                     ExitTimeUtc = candle.TimeUtc,
                     Side = trade.Side,
+                    QuoteCurrency = trade.QuoteCurrency,
+                    AccountCurrency = trade.AccountCurrency,
+                    EntryQuoteToAccountCurrencyRate = trade.EntryQuoteToAccountCurrencyRate,
+                    QuoteToAccountCurrencyRate = GetHistoricalQuoteToAccountCurrencyRate(parameters, candle.TimeUtc),
+                    Volume = trade.Volume,
+                    Lots = TradeEconomicsCalculator.CalculateLots(trade.Volume, trade.LotSize),
+                    LotSize = trade.LotSize,
+                    ContractSizePerLot = trade.ContractSizePerLot,
                     EntryPrice = trade.EntryPrice,
                     ExitPrice = exitPrice,
                     EntryMarketPrice = trade.EntryMidPrice,
                     ExitMarketPrice = exitMarketPrice,
+                    EntryCandleOpen = trade.EntryCandleOpen,
+                    EntryCandleHigh = trade.EntryCandleHigh,
+                    EntryCandleLow = trade.EntryCandleLow,
+                    EntryCandleClose = trade.EntryCandleClose,
+                    InitialStopLossEur = parameters.StopLossEur,
+                    InitialStopLossLevelMarketPrice = trade.InitialStopLossPrice > 0m
+                        ? trade.InitialStopLossPrice
+                        : null,
+                    StopLossAlreadyCrossedAtEntryOpen = trade.StopLossAlreadyCrossedAtEntryOpen,
+                    TakeProfitEur = parameters.TakeProfitEur,
+                    TakeProfitLevelMarketPrice = takeProfitLevelMarketPrice,
+                    TrailingStopEur = parameters.TrailingStopEur,
+                    TrailingStopLevelMarketPrice = trailingStopLevelMarketPrice,
+                    ExitLevelMarketPrice = selectedExit.LevelMarketPrice,
+                    TriggeredExitReasons = string.Join(", ", exitCandidates.Select(candidate => candidate.Reason).Distinct()),
+                    StopLossAndTakeProfitBothHit = exitCandidates.Any(candidate => candidate.Reason == "Stop Loss") &&
+                        exitCandidates.Any(candidate => candidate.Reason == "TP"),
                     EntryEur = trade.EntryEur,
                     SpreadPrice = parameters.SpreadPrice,
                     SpreadPips = parameters.SpreadPips,
@@ -291,6 +333,7 @@ public sealed class ReversalBacktester
                     TrailingReferencePrice = trade.TrailingReferencePrice,
                     MaximumProfitEur = trade.MaximumProfitEur,
                     MaximumLossEur = trade.MaximumLossEur,
+                    DurationMinutes = (decimal)(candle.TimeUtc - trade.EntryTime).TotalMinutes,
                     DurationHours = (decimal)(candle.TimeUtc - trade.EntryTime).TotalHours
                 });
                 active.RemoveAt(i);
@@ -433,13 +476,38 @@ public sealed class ReversalBacktester
             trades.Add(new BacktestTrade
             {
                 TradeNumber = trades.Count + 1,
+                InstrumentCode = parameters.InstrumentCode,
                 EntryTimeUtc = trade.EntryTime,
                 ExitTimeUtc = lastCandle.TimeUtc,
                 Side = trade.Side,
+                QuoteCurrency = trade.QuoteCurrency,
+                AccountCurrency = trade.AccountCurrency,
+                EntryQuoteToAccountCurrencyRate = trade.EntryQuoteToAccountCurrencyRate,
+                QuoteToAccountCurrencyRate = GetHistoricalQuoteToAccountCurrencyRate(parameters, lastCandle.TimeUtc),
+                Volume = trade.Volume,
+                Lots = TradeEconomicsCalculator.CalculateLots(trade.Volume, trade.LotSize),
+                LotSize = trade.LotSize,
+                ContractSizePerLot = trade.ContractSizePerLot,
                 EntryPrice = trade.EntryPrice,
                 ExitPrice = exitPrice,
                 EntryMarketPrice = trade.EntryMidPrice,
                 ExitMarketPrice = lastCandle.Close,
+                EntryCandleOpen = trade.EntryCandleOpen,
+                EntryCandleHigh = trade.EntryCandleHigh,
+                EntryCandleLow = trade.EntryCandleLow,
+                EntryCandleClose = trade.EntryCandleClose,
+                InitialStopLossEur = parameters.StopLossEur,
+                InitialStopLossLevelMarketPrice = trade.InitialStopLossPrice > 0m
+                    ? trade.InitialStopLossPrice
+                    : null,
+                StopLossAlreadyCrossedAtEntryOpen = trade.StopLossAlreadyCrossedAtEntryOpen,
+                TakeProfitEur = parameters.TakeProfitEur,
+                TakeProfitLevelMarketPrice = trade.LastTakeProfitLevelMarketPrice,
+                TrailingStopEur = parameters.TrailingStopEur,
+                TrailingStopLevelMarketPrice = trade.LastTrailingStopLevelMarketPrice,
+                ExitLevelMarketPrice = null,
+                TriggeredExitReasons = "",
+                StopLossAndTakeProfitBothHit = false,
                 EntryEur = trade.EntryEur,
                 SpreadPrice = parameters.SpreadPrice,
                 SpreadPips = parameters.SpreadPips,
@@ -471,6 +539,7 @@ public sealed class ReversalBacktester
                 TrailingReferencePrice = trade.TrailingReferencePrice,
                 MaximumProfitEur = trade.MaximumProfitEur,
                 MaximumLossEur = trade.MaximumLossEur,
+                DurationMinutes = (decimal)(lastCandle.TimeUtc - trade.EntryTime).TotalMinutes,
                 DurationHours = (decimal)(lastCandle.TimeUtc - trade.EntryTime).TotalHours
             });
         }
@@ -506,11 +575,23 @@ public sealed class ReversalBacktester
             TrailingStopExitCount = trades.Count(trade => trade.ExitReason == "Trailing SL"),
             StopLossExitCount = trades.Count(trade => trade.ExitReason == "Stop Loss"),
             EndOfHistoryExitCount = trades.Count(trade => trade.ExitReason == "Mark-to-market (konec historie)"),
+            SameMinuteExitCount = trades.Count(trade => trade.EntryTimeUtc == trade.ExitTimeUtc),
+            SameMinuteExitPercent = trades.Count == 0 ? 0m :
+                trades.Count(trade => trade.EntryTimeUtc == trade.ExitTimeUtc) * 100m / trades.Count,
+            SameMinuteStopLossExitCount = trades.Count(trade => trade.EntryTimeUtc == trade.ExitTimeUtc && trade.ExitReason == "Stop Loss"),
+            SameMinuteTakeProfitExitCount = trades.Count(trade => trade.EntryTimeUtc == trade.ExitTimeUtc && trade.ExitReason == "TP"),
+            SameMinuteTrailingStopExitCount = trades.Count(trade => trade.EntryTimeUtc == trade.ExitTimeUtc && trade.ExitReason == "Trailing SL"),
+            StopLossAlreadyCrossedAtEntryOpenCount = trades.Count(trade => trade.StopLossAlreadyCrossedAtEntryOpen),
+            OneMinuteDurationTradeCount = trades.Count(trade => trade.DurationMinutes > 0m && trade.DurationMinutes <= 1m),
+            TwoToFiveMinuteDurationTradeCount = trades.Count(trade => trade.DurationMinutes > 1m && trade.DurationMinutes <= 5m),
+            SixToFifteenMinuteDurationTradeCount = trades.Count(trade => trade.DurationMinutes > 5m && trade.DurationMinutes <= 15m),
+            OverFifteenMinuteDurationTradeCount = trades.Count(trade => trade.DurationMinutes > 15m),
+            SameCandleStopLossAndTakeProfitCount = trades.Count(trade => trade.StopLossAndTakeProfitBothHit),
             MaximumDrawdownEur = maximumDrawdown,
             TimeframeMinutes = 1,
             SpreadModel = parameters.SpreadPrice == 0m
                 ? "Nulový modelový spread (instrument metadata neposkytla spread)"
-                : "Konstantní symetrický spread z instrument metadata; vstup/výstup přes bid/ask",
+                : "Konstantní symetrický spread z instrument metadata; ±1/2 spreadu na exekuci; strana historických OHLC není v datech označena",
             SwapStatus = swapStatus,
             CommissionsIncluded = false,
             HistoricalFxUsed = parameters.HistoricalCurrencyRates is not null,
@@ -714,7 +795,7 @@ public sealed class ReversalBacktester
             parameters.SpreadPrice, isEntry: false);
         decimal profit = CalculateTradePriceProfit(trade, executionPrice, parameters, timeUtc)
             + trade.AccruedSwapEur;
-        candidates.Add(new ExitCandidate(reason, executionMarketPrice, executionPrice, profit));
+        candidates.Add(new ExitCandidate(reason, levelPrice, executionMarketPrice, executionPrice, profit));
     }
 
     private static decimal CalculateGrossPriceProfit(
@@ -762,6 +843,7 @@ public sealed class ReversalBacktester
 
     private sealed record ExitCandidate(
         string Reason,
+        decimal LevelMarketPrice,
         decimal MarketPrice,
         decimal ExecutionPrice,
         decimal ProfitEur);
@@ -773,6 +855,10 @@ public sealed class ReversalBacktester
         public string Side { get; set; } = "";
         public decimal EntryPrice { get; set; }
         public decimal EntryMidPrice { get; set; }
+        public decimal EntryCandleOpen { get; set; }
+        public decimal EntryCandleHigh { get; set; }
+        public decimal EntryCandleLow { get; set; }
+        public decimal EntryCandleClose { get; set; }
         public decimal EntryReference { get; set; }
         public DateTime EntryReferenceTimeUtc { get; set; }
         public decimal ReversalReference { get; set; }
@@ -788,6 +874,7 @@ public sealed class ReversalBacktester
         public decimal ContractSizePerLot { get; set; }
         public string QuoteCurrency { get; set; } = "";
         public string AccountCurrency { get; set; } = "";
+        public decimal? EntryQuoteToAccountCurrencyRate { get; set; }
         public decimal CurrentProfit { get; set; }
         public decimal AccruedSwapEur { get; set; }
         public decimal PeakProfit { get; set; }
@@ -797,12 +884,15 @@ public sealed class ReversalBacktester
         public decimal MaximumProfitEur { get; set; }
         public decimal MaximumLossEur { get; set; }
         public decimal InitialStopLossPrice { get; set; }
+        public bool StopLossAlreadyCrossedAtEntryOpen { get; set; }
         public bool TrailingActiveAtCandleStart { get; set; }
         public decimal TrailingLevelForCandle { get; set; }
         public decimal NewPeakProfitDuringCandle { get; set; }
         public bool TrailingActiveForNextCandle { get; set; }
         public decimal TrailingLevelForNextCandle { get; set; }
         public decimal PeakProfitAtPreviousCandle { get; set; }
+        public decimal? LastTakeProfitLevelMarketPrice { get; set; }
+        public decimal? LastTrailingStopLevelMarketPrice { get; set; }
     }
 
     public IReadOnlyList<BacktestResult> Optimize(
