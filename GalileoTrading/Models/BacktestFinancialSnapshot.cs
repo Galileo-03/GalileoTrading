@@ -18,6 +18,11 @@ public sealed record BacktestFinancialSnapshot
     public string AccountUsedMarginSource { get; init; } = "";
     public decimal? AccountEquity { get; init; }
     public decimal? AccountFreeMargin { get; init; }
+    public string AccountEquitySource { get; init; } = "";
+    public decimal? AccountGrossUnrealizedPnl { get; init; }
+    public decimal? AccountNetUnrealizedPnl { get; init; }
+    public bool AccountUnrealizedPnlIsAvailable { get; init; }
+    public string AccountUnrealizedPnlStatus { get; init; } = "";
     public string MarginCurrency { get; init; } = "";
     public string MarginCurrencySource { get; init; } = "";
     public long SymbolId { get; init; }

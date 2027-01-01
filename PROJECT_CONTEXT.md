@@ -500,12 +500,24 @@ Po startu se aplikace pokusí použít uložený refresh token a načíst inform
 Zobrazovat údaje získané z API, například: - balance; - equity; - used
 margin; - free margin; - realized P/L; - unrealized P/L.
 
-Aktuální implementace načítá základní údaje přes `ProtoOATraderRes`,
-`ProtoOAReconcileRes` a `ProtoOAAssetListRes`. SDK 1.4.4 neexponuje
-`ProtoOAGetPositionUnrealizedPnLReq/Res` ani přímá pole equity, free margin,
-margin level a gross/net unrealized P/L. Tyto hodnoty proto UI jasně označuje
-jako nedostupné a nikdy je nezobrazuje jako nulu. Rozlišuj měnu účtu a
-případné převody do EUR.
+Aktuální implementace načítá Balance přes `ProtoOATraderRes`, pozice a jejich
+Used Margin přes `ProtoOAReconcileRes` a měnu účtu přes `ProtoOAAssetListRes`.
+SDK 1.4.4 neobsahuje typované třídy pro
+`ProtoOAGetPositionUnrealizedPnLReq/Res`; požadavek a odpověď proto používají
+protobuf envelope `ProtoMessage` a dokumentovaná payload ID 2187/2188. Parser
+ověřuje povinné `AccountId`, `MoneyDigits`, `PositionId` a obě částky. P/L se
+přiřazuje pouze podle PositionId; duplicity, chybějící či neočekávané pozice,
+timeout a API chyby nechávají P/L jako nedostupný. Úspěšný reconcile bez
+otevřených pozic potvrzuje nulový součet.
+
+Equity se odvozuje jako Balance + kompletní Net Unrealized P/L; Free Margin
+jako Equity − ověřená Used Margin; Margin Level jako Equity / Used Margin × 100
+(není definován při nulové marži). Odvozené hodnoty jsou označené zdrojem.
+Used Margin se nepovažuje za úplnou, pokud existují čekající příkazy nebo
+chybí marže/MoneyDigits některé pozice. Backtest dostává stejné informace a
+nepoužije odhad Balance − Used Margin, pokud jsou otevřené pozice a jejich P/L
+není ověřen. Net Unrealized P/L podle protokolu nezahrnuje potenciální
+uzavírací komisi. Rozlišuj měnu účtu a případné převody do EUR.
 
 ### 10.4 Otevřené obchody
 
@@ -516,8 +528,9 @@ SL/TP; - aktuální P/L.
 Požadavky: - ruční tlačítko Refresh; - později lze doplnit aktualizaci
 přes API eventy; - rozlišovat pozici od pending orderu; - zobrazit stav
 načítání a chyby; - ověřit správný účet a prostředí (demo/live). Přehled otevřených pozic zůstává read-only a načítá se po přihlášení
-nebo tlačítkem Obnovit. Aktuální cena je z cTrader spot streamu; P/L se
-nezobrazuje, protože jej SDK 1.4.4 přímo neposkytuje. Ruční demo MARKET
+nebo tlačítkem Obnovit. Aktuální cena je z cTrader spot streamu; hrubý i čistý
+nerealizovaný P/L se načítá read-only požadavkem a zobrazuje pouze při úplné
+jednoznačné odpovědi. Ruční demo MARKET
 order je dostupný samostatným formulářem z Oblíbených a vyžaduje explicitní
 potvrzení.
 

@@ -60,4 +60,13 @@ public sealed record OpenPosition(
     decimal? StopLoss,
     decimal? TakeProfit,
     decimal UsedMargin,
-    DateTimeOffset OpenedAtUtc);
+    DateTimeOffset OpenedAtUtc)
+{
+    public decimal? GrossUnrealizedPnl { get; init; }
+    public decimal? NetUnrealizedPnl { get; init; }
+    public long? GrossUnrealizedPnlRaw { get; init; }
+    public long? NetUnrealizedPnlRaw { get; init; }
+    public uint? UnrealizedPnlMoneyDigits { get; init; }
+    public bool UnrealizedPnlIsAvailable { get; init; }
+    public string? UnrealizedPnlUnavailableReason { get; init; }
+}

@@ -168,13 +168,24 @@ public sealed class AccountSummary
     public decimal Balance { get; set; }
     public bool BalanceIsAvailable { get; set; }
     public decimal? Equity { get; set; }
+    public string EquitySource { get; set; } = "";
     public decimal UsedMargin { get; set; }
     public bool UsedMarginIsAvailable { get; set; }
     public string UsedMarginSource { get; set; } = "";
     public decimal? FreeMargin { get; set; }
+    public bool FreeMarginIsEstimated { get; set; }
+    public string FreeMarginSource { get; set; } = "";
     public decimal? MarginLevelPercent { get; set; }
+    public string MarginLevelSource { get; set; } = "";
     public decimal? GrossUnrealizedPnl { get; set; }
     public decimal? NetUnrealizedPnl { get; set; }
+    public bool UnrealizedPnlIsAvailable { get; set; }
+    public string UnrealizedPnlStatus { get; set; } = "";
+    public uint? UnrealizedPnlMoneyDigits { get; set; }
+    public int? OpenPositionCount { get; set; }
+    public int MissingUnrealizedPnlPositionCount { get; set; }
+    public int DuplicateUnrealizedPnlPositionIdCount { get; set; }
+    public int UnexpectedUnrealizedPnlPositionIdCount { get; set; }
     public decimal ManagerBonus { get; set; }
     public decimal IbBonus { get; set; }
     public decimal NonWithdrawableBonus { get; set; }

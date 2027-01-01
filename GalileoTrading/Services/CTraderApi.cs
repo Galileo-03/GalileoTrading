@@ -32,6 +32,7 @@ public sealed class CTraderApi : IDisposable
     private readonly Dictionary<long, (long BaseAssetId, long QuoteAssetId)> _symbolAssetIdsById = new();
     private string _accountCurrency = "";
     private readonly SemaphoreSlim _orderGate = new(1, 1);
+    private readonly SemaphoreSlim _accountSnapshotGate = new(1, 1);
     private string _accessToken = "";
 
     public long AccountId => _accountId;
@@ -355,28 +356,62 @@ public sealed class CTraderApi : IDisposable
             DateTimeOffset.UtcNow);
     }
 
-    public async Task<AccountSummary> LoadAccountSummaryAsync(Action<string> log)
+    public async Task<AccountSummary> LoadAccountSummaryAsync(Action<string> log, CancellationToken cancellationToken = default)
     {
-        if (_client is null || _accountId == 0)
+        ArgumentNullException.ThrowIfNull(log);
+        await _accountSnapshotGate.WaitAsync(cancellationToken);
+        try
+        {
+        var client = _client;
+        long accountId = _accountId;
+        if (client is null || accountId == 0)
             throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
 
-        var traderTask = _client.OfType<ProtoOATraderRes>()
-            .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
-        await _client.SendMessage(new ProtoOATraderReq
+        using var traderRequestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var traderTask = client.OfType<ProtoOATraderRes>()
+            .Where(x => x.CtidTraderAccountId == accountId).FirstAsync().ToTask(traderRequestCancellation.Token);
+        var traderApiErrorTask = CreateAccountApiErrorTask(client, accountId, traderRequestCancellation.Token);
+        ProtoOATraderRes traderResponse;
+        try
         {
-            CtidTraderAccountId = _accountId
-        }, ProtoOAPayloadType.ProtoOaTraderReq);
-        var traderResponse = await traderTask.WaitAsync(TimeSpan.FromSeconds(20));
-
-        var reconcileResponse = await LoadReconcileAsync();
-
-        var assetsTask = _client.OfType<ProtoOAAssetListRes>()
-            .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
-        await _client.SendMessage(new ProtoOAAssetListReq
+            cancellationToken.ThrowIfCancellationRequested();
+            await client.SendMessage(new ProtoOATraderReq
+            {
+                CtidTraderAccountId = accountId
+            }, ProtoOAPayloadType.ProtoOaTraderReq);
+            traderResponse = await CTraderDealHistoryRequestUtilities.WaitForResponseOrApiErrorAsync(
+                traderTask, traderApiErrorTask, TimeSpan.FromSeconds(20), traderRequestCancellation);
+        }
+        finally
         {
-            CtidTraderAccountId = _accountId
-        }, ProtoOAPayloadType.ProtoOaAssetListReq);
-        var assetsResponse = await assetsTask.WaitAsync(TimeSpan.FromSeconds(20));
+            traderRequestCancellation.Cancel();
+        }
+        if (traderResponse.CtidTraderAccountId != accountId)
+            throw new InvalidDataException("cTrader vrátil údaje obchodníka pro jiné ID účtu.");
+
+        var reconcileResponse = await LoadReconcileAsync(cancellationToken);
+
+        using var assetsRequestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var assetsTask = client.OfType<ProtoOAAssetListRes>()
+            .Where(x => x.CtidTraderAccountId == accountId).FirstAsync().ToTask(assetsRequestCancellation.Token);
+        var assetsApiErrorTask = CreateAccountApiErrorTask(client, accountId, assetsRequestCancellation.Token);
+        ProtoOAAssetListRes assetsResponse;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await client.SendMessage(new ProtoOAAssetListReq
+            {
+                CtidTraderAccountId = accountId
+            }, ProtoOAPayloadType.ProtoOaAssetListReq);
+            assetsResponse = await CTraderDealHistoryRequestUtilities.WaitForResponseOrApiErrorAsync(
+                assetsTask, assetsApiErrorTask, TimeSpan.FromSeconds(20), assetsRequestCancellation);
+        }
+        finally
+        {
+            assetsRequestCancellation.Cancel();
+        }
+        if (assetsResponse.CtidTraderAccountId != accountId)
+            throw new InvalidDataException("cTrader vrátil seznam aktiv pro jiné ID účtu.");
 
         var trader = traderResponse.Trader;
         AccountBrokerName = trader.BrokerName ?? "";
@@ -418,7 +453,9 @@ public sealed class CTraderApi : IDisposable
         foreach (var asset in assetsResponse.Asset)
             _assetsById.TryAdd(asset.AssetId, asset);
 
-        var depositAsset = assetsResponse.Asset.FirstOrDefault(a => a.AssetId == trader.DepositAssetId);
+        var depositAsset = trader.HasDepositAssetId
+            ? assetsResponse.Asset.FirstOrDefault(a => a.AssetId == trader.DepositAssetId)
+            : null;
         string depositCurrency = GetAssetCode(depositAsset);
         _accountCurrency = depositCurrency;
         foreach (var instrument in Symbols)
@@ -434,10 +471,13 @@ public sealed class CTraderApi : IDisposable
         }
 
 
-        log("Aktuální údaje obchodního účtu načteny.");
-        return new AccountSummary
+        OpenPosition[] openPositions = MapOpenPositions(reconcileResponse);
+        PositionUnrealizedPnlMapping unrealizedPnl = await LoadPositionUnrealizedPnlAsync(
+            accountId, openPositions, log, cancellationToken);
+
+        var summary = new AccountSummary
         {
-            AccountId = _accountId,
+            AccountId = accountId,
             TraderLogin = trader.TraderLogin,
             Environment = "DEMO",
             BrokerName = trader.BrokerName ?? "",
@@ -446,13 +486,24 @@ public sealed class CTraderApi : IDisposable
             Balance = balance,
             BalanceIsAvailable = balanceIsAvailable,
             Equity = null,
+            EquitySource = "",
             UsedMargin = usedMargin,
             UsedMarginIsAvailable = usedMarginIsAvailable,
             UsedMarginSource = usedMarginSource,
             FreeMargin = null,
+            FreeMarginIsEstimated = false,
+            FreeMarginSource = "",
             MarginLevelPercent = null,
-            GrossUnrealizedPnl = null,
-            NetUnrealizedPnl = null,
+            MarginLevelSource = "",
+            GrossUnrealizedPnl = unrealizedPnl.GrossTotal,
+            NetUnrealizedPnl = unrealizedPnl.NetTotal,
+            UnrealizedPnlIsAvailable = unrealizedPnl.IsAvailable,
+            UnrealizedPnlStatus = unrealizedPnl.Status,
+            UnrealizedPnlMoneyDigits = unrealizedPnl.MoneyDigits,
+            OpenPositionCount = openPositions.Length,
+            MissingUnrealizedPnlPositionCount = unrealizedPnl.MissingPositionCount,
+            DuplicateUnrealizedPnlPositionIdCount = unrealizedPnl.DuplicatePositionIdCount,
+            UnexpectedUnrealizedPnlPositionIdCount = unrealizedPnl.UnexpectedPositionIdCount,
             ManagerBonus = managerBonus,
             IbBonus = ibBonus,
             NonWithdrawableBonus = nonWithdrawableBonus,
@@ -460,11 +511,46 @@ public sealed class CTraderApi : IDisposable
             SwapFree = trader.SwapFree,
             UpdatedAtUtc = DateTimeOffset.UtcNow
         };
+        var derivedMetrics = AccountSummaryMetricsCalculator.Calculate(summary);
+        summary.Equity = derivedMetrics.Equity;
+        summary.EquitySource = derivedMetrics.EquitySource;
+        summary.FreeMargin = derivedMetrics.FreeMargin;
+        summary.FreeMarginIsEstimated = derivedMetrics.FreeMarginIsEstimated;
+        summary.FreeMarginSource = derivedMetrics.FreeMarginSource;
+        summary.MarginLevelPercent = derivedMetrics.MarginLevelPercent;
+        summary.MarginLevelSource = derivedMetrics.MarginLevelSource;
+
+        log("Aktuální údaje obchodního účtu načteny.");
+        return summary;
+        }
+        finally
+        {
+            _accountSnapshotGate.Release();
+        }
     }
 
-    public async Task<IReadOnlyList<OpenPosition>> LoadOpenPositionsAsync()
+    public async Task<IReadOnlyList<OpenPosition>> LoadOpenPositionsAsync(
+        Action<string>? log = null,
+        CancellationToken cancellationToken = default)
     {
-        var response = await LoadReconcileAsync();
+        await _accountSnapshotGate.WaitAsync(cancellationToken);
+        try
+        {
+        var response = await LoadReconcileAsync(cancellationToken);
+        OpenPosition[] positions = MapOpenPositions(response);
+        Action<string>? writeLog = log ?? _connectionLog;
+        PositionUnrealizedPnlMapping unrealizedPnl = await LoadPositionUnrealizedPnlAsync(
+            response.CtidTraderAccountId, positions, writeLog, cancellationToken);
+        return unrealizedPnl.Positions;
+        }
+        finally
+        {
+            _accountSnapshotGate.Release();
+        }
+    }
+
+    private OpenPosition[] MapOpenPositions(ProtoOAReconcileRes response)
+    {
         var symbolsById = Symbols.ToDictionary(symbol => symbol.Id, symbol => symbol.Code);
         return response.Position.Select(position =>
         {
@@ -487,6 +573,76 @@ public sealed class CTraderApi : IDisposable
                 position.HasUsedMargin ? position.UsedMargin * Scale(position.MoneyDigits) : 0m,
                 openedAt);
         }).ToArray();
+    }
+
+    private async Task<PositionUnrealizedPnlMapping> LoadPositionUnrealizedPnlAsync(
+        long accountId,
+        IReadOnlyList<OpenPosition> positions,
+        Action<string>? log,
+        CancellationToken cancellationToken)
+    {
+        if (positions.Count == 0)
+            return CTraderPositionUnrealizedPnlMapper.ConfirmedEmpty();
+
+        try
+        {
+            var response = await LoadPositionUnrealizedPnlResponseAsync(accountId, cancellationToken);
+            var mapping = CTraderPositionUnrealizedPnlMapper.Map(accountId, positions, response);
+            if (!mapping.IsAvailable)
+                log?.Invoke("Nerealizovaný P/L není dostupný: " + mapping.Status);
+            return mapping;
+        }
+        catch (CTraderApiResponseException exception)
+        {
+            string reason = "cTrader API vrátilo chybu při načítání nerealizovaného P/L: " + exception.Message;
+            log?.Invoke(reason);
+            return CTraderPositionUnrealizedPnlMapper.Unavailable(positions, reason);
+        }
+        catch (TimeoutException exception)
+        {
+            string reason = "Časový limit při načítání nerealizovaného P/L: " + exception.Message;
+            log?.Invoke(reason);
+            return CTraderPositionUnrealizedPnlMapper.Unavailable(positions, reason);
+        }
+        catch (InvalidDataException exception)
+        {
+            string reason = "Neúplná nebo neplatná odpověď nerealizovaného P/L: " + exception.Message;
+            log?.Invoke(reason);
+            return CTraderPositionUnrealizedPnlMapper.Unavailable(positions, reason);
+        }
+        catch (Google.Protobuf.InvalidProtocolBufferException exception)
+        {
+            string reason = "Neplatná protobuf odpověď nerealizovaného P/L: " + exception.Message;
+            log?.Invoke(reason);
+            return CTraderPositionUnrealizedPnlMapper.Unavailable(positions, reason);
+        }
+    }
+
+    private async Task<CTraderPositionUnrealizedPnlResponse> LoadPositionUnrealizedPnlResponseAsync(
+        long accountId,
+        CancellationToken cancellationToken)
+    {
+        var client = _client;
+        if (client is null || accountId == 0)
+            throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
+
+        using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var responseTask = client.OfType<ProtoMessage>()
+            .Where(message => message.PayloadType == CTraderPositionUnrealizedPnlProtocol.ResponsePayloadType)
+            .FirstAsync().ToTask(requestCancellation.Token);
+        var apiErrorTask = CreateAccountApiErrorTask(client, accountId, requestCancellation.Token);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await client.SendMessage(CTraderPositionUnrealizedPnlProtocol.CreateRequest(accountId));
+            ProtoMessage response = await CTraderDealHistoryRequestUtilities.WaitForResponseOrApiErrorAsync(
+                responseTask, apiErrorTask, TimeSpan.FromSeconds(20), requestCancellation);
+            return CTraderPositionUnrealizedPnlProtocol.ParseResponse(response);
+        }
+        finally
+        {
+            requestCancellation.Cancel();
+        }
     }
 
     public async Task<IReadOnlyList<ExpectedMargin>> GetExpectedMarginsAsync(long symbolId,
@@ -512,17 +668,31 @@ public sealed class CTraderApi : IDisposable
             .ToArray();
     }
 
-    private async Task<ProtoOAReconcileRes> LoadReconcileAsync()
+    private async Task<ProtoOAReconcileRes> LoadReconcileAsync(CancellationToken cancellationToken = default)
     {
         var client = _client;
         if (client is null || _accountId == 0)
             throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
 
+        using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var responseTask = client.OfType<ProtoOAReconcileRes>()
-            .Where(response => response.CtidTraderAccountId == _accountId).FirstAsync().ToTask();
-        await client.SendMessage(new ProtoOAReconcileReq { CtidTraderAccountId = _accountId },
-            ProtoOAPayloadType.ProtoOaReconcileReq);
-        return await responseTask.WaitAsync(TimeSpan.FromSeconds(20));
+            .Where(response => response.CtidTraderAccountId == _accountId).FirstAsync().ToTask(requestCancellation.Token);
+        var apiErrorTask = CreateAccountApiErrorTask(client, _accountId, requestCancellation.Token);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await client.SendMessage(new ProtoOAReconcileReq { CtidTraderAccountId = _accountId },
+                ProtoOAPayloadType.ProtoOaReconcileReq);
+            var response = await CTraderDealHistoryRequestUtilities.WaitForResponseOrApiErrorAsync(
+                responseTask, apiErrorTask, TimeSpan.FromSeconds(20), requestCancellation);
+            if (response.CtidTraderAccountId != _accountId)
+                throw new InvalidDataException("cTrader vrátil reconcile pro jiné ID účtu.");
+            return response;
+        }
+        finally
+        {
+            requestCancellation.Cancel();
+        }
     }
 
     private static string GetAssetCode(ProtoOAAsset? asset)

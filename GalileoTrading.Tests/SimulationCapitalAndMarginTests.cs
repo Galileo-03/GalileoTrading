@@ -104,6 +104,59 @@ public sealed class SimulationCapitalAndMarginTests
     }
 
     [Fact]
+    public void Resolve_PreservesDerivedFreeMarginAsEstimatedAndCarriesUnrealizedPnl()
+    {
+        var account = new AccountSummary
+        {
+            DepositCurrency = "EUR",
+            Balance = 1_000m,
+            BalanceIsAvailable = true,
+            UsedMargin = 300m,
+            UsedMarginIsAvailable = true,
+            Equity = 1_125m,
+            FreeMargin = 825m,
+            FreeMarginIsEstimated = true,
+            FreeMarginSource = "Odvozeno: Equity − UsedMargin",
+            GrossUnrealizedPnl = 130m,
+            NetUnrealizedPnl = 125m,
+            UnrealizedPnlIsAvailable = true,
+            UnrealizedPnlStatus = "Loaded",
+            OpenPositionCount = 1
+        };
+
+        SimulationCapitalSelection capital = SimulationCapitalResolver.Resolve(account);
+
+        Assert.Equal(825m, capital.Amount);
+        Assert.True(capital.IsEstimatedFreeMargin);
+        Assert.Null(capital.ReportedFreeMargin);
+        Assert.Equal(130m, capital.GrossUnrealizedPnl);
+        Assert.Equal(125m, capital.NetUnrealizedPnl);
+        Assert.True(capital.UnrealizedPnlIsAvailable);
+        Assert.Equal("Loaded", capital.UnrealizedPnlStatus);
+    }
+
+    [Fact]
+    public void Resolve_RejectsBalanceMinusMarginWhenOpenPositionPnlIsUnavailable()
+    {
+        var account = new AccountSummary
+        {
+            DepositCurrency = "EUR",
+            Balance = 1_000m,
+            BalanceIsAvailable = true,
+            UsedMargin = 300m,
+            UsedMarginIsAvailable = true,
+            OpenPositionCount = 1,
+            UnrealizedPnlIsAvailable = false
+        };
+
+        InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
+            () => SimulationCapitalResolver.Resolve(account));
+
+        Assert.Contains("Nerealizovaný P/L", exception.Message);
+        Assert.Contains("ignoroval otevřený P/L", exception.Message);
+    }
+
+    [Fact]
     public void Resolve_EstimatesFreeMarginAsBalanceMinusUsedMarginWhenApiOmitsIt()
     {
         var account = new AccountSummary
@@ -179,7 +232,7 @@ public sealed class SimulationCapitalAndMarginTests
 
         var exception = Assert.Throws<InvalidOperationException>(() => SimulationCapitalResolver.Resolve(account));
 
-        Assert.Contains("skutečnou volnou marži 0", exception.Message);
+        Assert.Contains("volná marže 0,00 EUR", exception.Message);
         Assert.Contains("EUR", exception.Message);
     }
 

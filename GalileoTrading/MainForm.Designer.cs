@@ -65,6 +65,7 @@ partial class MainForm
         dataGridViewTextBoxColumn9 = new DataGridViewTextBoxColumn();
         dataGridViewTextBoxColumn10 = new DataGridViewTextBoxColumn();
         dataGridViewTextBoxColumn11 = new DataGridViewTextBoxColumn();
+        dataGridViewTextBoxColumn28 = new DataGridViewTextBoxColumn();
         panelPositionsToolbar = new Panel();
         btnRefreshPositions = new Button();
         tabFavorites = new TabPage();
@@ -169,7 +170,7 @@ partial class MainForm
         gridPositions.AllowUserToAddRows = false;
         gridPositions.AllowUserToOrderColumns = true;
         gridPositions.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        gridPositions.Columns.AddRange(new DataGridViewColumn[] { dataGridViewTextBoxColumn1, dataGridViewTextBoxColumn2, dataGridViewTextBoxColumn3, dataGridViewTextBoxColumn4, dataGridViewTextBoxColumn5, dataGridViewTextBoxColumn6, dataGridViewTextBoxColumn7, dataGridViewTextBoxColumn8, dataGridViewTextBoxColumn9, dataGridViewTextBoxColumn10, dataGridViewTextBoxColumn11 });
+        gridPositions.Columns.AddRange(new DataGridViewColumn[] { dataGridViewTextBoxColumn1, dataGridViewTextBoxColumn2, dataGridViewTextBoxColumn3, dataGridViewTextBoxColumn4, dataGridViewTextBoxColumn5, dataGridViewTextBoxColumn6, dataGridViewTextBoxColumn28, dataGridViewTextBoxColumn7, dataGridViewTextBoxColumn8, dataGridViewTextBoxColumn9, dataGridViewTextBoxColumn10, dataGridViewTextBoxColumn11 });
         gridPositions.Dock = DockStyle.Fill;
         gridPositions.Location = new Point(0, 48);
         gridPositions.Name = "gridPositions";
@@ -215,9 +216,15 @@ partial class MainForm
         // 
         // dataGridViewTextBoxColumn7
         // 
-        dataGridViewTextBoxColumn7.HeaderText = "Zisk / ztráta";
+        dataGridViewTextBoxColumn7.HeaderText = "Čistý nerealizovaný P/L";
         dataGridViewTextBoxColumn7.Name = "dataGridViewTextBoxColumn7";
         dataGridViewTextBoxColumn7.ReadOnly = true;
+        //
+        // dataGridViewTextBoxColumn28
+        //
+        dataGridViewTextBoxColumn28.HeaderText = "Hrubý nerealizovaný P/L";
+        dataGridViewTextBoxColumn28.Name = "GrossUnrealizedPnl";
+        dataGridViewTextBoxColumn28.ReadOnly = true;
         // 
         // dataGridViewTextBoxColumn8
         // 
@@ -828,4 +835,5 @@ partial class MainForm
     private DataGridViewButtonColumn dataGridViewButtonColumn6;
     private DataGridViewTextBoxColumn dataGridViewTextBoxColumn26;
     private DataGridViewTextBoxColumn dataGridViewTextBoxColumn27;
+    private DataGridViewTextBoxColumn dataGridViewTextBoxColumn28 = null!;
 }

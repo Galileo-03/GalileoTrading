@@ -244,6 +244,11 @@ public sealed class BacktestResult
     public string AccountUsedMarginSource { get; set; } = "";
     public decimal? AccountEquity { get; set; }
     public decimal? AccountFreeMargin { get; set; }
+    public string AccountEquitySource { get; set; } = "";
+    public decimal? AccountGrossUnrealizedPnl { get; set; }
+    public decimal? AccountNetUnrealizedPnl { get; set; }
+    public bool AccountUnrealizedPnlIsAvailable { get; set; }
+    public string AccountUnrealizedPnlStatus { get; set; } = "";
     public decimal FinalFreeMarginEur { get; set; }
     public decimal NetProfitEur { get; set; }
     public decimal ReturnPercent { get; set; }

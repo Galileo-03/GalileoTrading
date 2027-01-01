@@ -30,16 +30,30 @@ public static class SimulationCapitalResolver
         {
             if (account.FreeMargin.Value <= 0m)
                 throw new InvalidOperationException(
-                    $"cTrader vrátil skutečnou volnou marži {account.FreeMargin.Value:N2} {account.DepositCurrency}; simulace vyžaduje kladný kapitál.");
+                    $"Dostupná volná marže {account.FreeMargin.Value:N2} {account.DepositCurrency} ({account.FreeMarginSource}) není kladná; simulace vyžaduje kladný kapitál.");
 
             return new SimulationCapitalSelection(account.FreeMargin.Value, account.DepositCurrency,
-                "Skutečná FreeMargin vrácená cTraderem", false,
+                account.FreeMarginIsEstimated
+                    ? account.FreeMarginSource
+                    : "Skutečná FreeMargin vrácená cTraderem",
+                account.FreeMarginIsEstimated,
                 account.BalanceIsAvailable ? account.Balance : null, account.BalanceIsAvailable,
                 account.UsedMarginIsAvailable ? account.UsedMargin : null,
                 account.UsedMarginIsAvailable, account.UsedMarginSource,
-                account.Equity, account.FreeMargin);
+                account.Equity, account.FreeMarginIsEstimated ? null : account.FreeMargin)
+            {
+                GrossUnrealizedPnl = account.GrossUnrealizedPnl,
+                NetUnrealizedPnl = account.NetUnrealizedPnl,
+                UnrealizedPnlIsAvailable = account.UnrealizedPnlIsAvailable,
+                UnrealizedPnlStatus = account.UnrealizedPnlStatus,
+                EquitySource = account.EquitySource,
+                FreeMarginSource = account.FreeMarginSource
+            };
         }
 
+        if (account.OpenPositionCount is > 0 && !account.UnrealizedPnlIsAvailable)
+            throw new InvalidOperationException(
+                "Nerealizovaný P/L otevřených pozic není ověřen; Balance − UsedMargin by ignoroval otevřený P/L a nelze bezpečně použít jako kapitál simulace.");
         if (!account.BalanceIsAvailable || account.Balance <= 0m)
             throw new InvalidOperationException(
                 $"cTrader neposkytl kladný Balance ({account.Balance:N2} {account.DepositCurrency}) a FreeMargin není dostupná.");
@@ -56,6 +70,14 @@ public static class SimulationCapitalResolver
             "Odhadovaná FreeMargin = Balance − UsedMargin (cTrader FreeMargin neposkytl)", true,
             account.Balance, account.BalanceIsAvailable, account.UsedMargin, account.UsedMarginIsAvailable,
             account.UsedMarginSource,
-            account.Equity, account.FreeMargin);
+            account.Equity, account.FreeMargin)
+        {
+            GrossUnrealizedPnl = account.GrossUnrealizedPnl,
+            NetUnrealizedPnl = account.NetUnrealizedPnl,
+            UnrealizedPnlIsAvailable = account.UnrealizedPnlIsAvailable,
+            UnrealizedPnlStatus = account.UnrealizedPnlStatus,
+            EquitySource = account.EquitySource,
+            FreeMarginSource = account.FreeMarginSource
+        };
     }
 }

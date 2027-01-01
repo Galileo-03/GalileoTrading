@@ -256,6 +256,11 @@ public sealed class CTraderFinancialMetadataTests
             AccountUsedMarginSource = "Sum of position margins",
             AccountEquity = null,
             AccountFreeMargin = null,
+            AccountEquitySource = "Not available",
+            AccountGrossUnrealizedPnl = 0m,
+            AccountNetUnrealizedPnl = 0m,
+            AccountUnrealizedPnlIsAvailable = true,
+            AccountUnrealizedPnlStatus = "Confirmed empty positions",
             SymbolId = 7,
             SymbolCode = "XAUUSD",
             InstrumentMetadata = new InstrumentFinancialMetadata
@@ -327,6 +332,11 @@ public sealed class CTraderFinancialMetadataTests
         Assert.True(roundTrip.AccountUsedMarginIsAvailable);
         Assert.Null(roundTrip.AccountEquity);
         Assert.Null(roundTrip.AccountFreeMargin);
+        Assert.Equal(snapshot.AccountEquitySource, roundTrip.AccountEquitySource);
+        Assert.Equal(0m, roundTrip.AccountGrossUnrealizedPnl);
+        Assert.Equal(0m, roundTrip.AccountNetUnrealizedPnl);
+        Assert.True(roundTrip.AccountUnrealizedPnlIsAvailable);
+        Assert.Equal(snapshot.AccountUnrealizedPnlStatus, roundTrip.AccountUnrealizedPnlStatus);
         Assert.Equal(snapshot.InstrumentMetadata?.MeasurementUnits, roundTrip.InstrumentMetadata?.MeasurementUnits);
         Assert.Equal(snapshot.InstrumentMetadata?.TradingCalendar?.Source,
             roundTrip.InstrumentMetadata?.TradingCalendar?.Source);

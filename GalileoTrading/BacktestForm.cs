@@ -78,7 +78,9 @@ public partial class BacktestForm : Form
         Text = $"Simulace strategie - {_instrument.Code}";
         lblInstrument.Text = $"Instrument: {_instrument.Code} ({_instrument.Name}); ruční spread {_instrument.SpreadPips:N1} pips";
         lblFreeMargin.Text = $"Kapitál simulace: {_freeMarginEur:N2} {_capitalSelection.Currency} ({_capitalSelection.Source}). " +
-            $"Balance {_capitalSelection.Balance?.ToString("N2") ?? "n/d"}; UsedMargin {(_capitalSelection.UsedMarginIsAvailable ? _capitalSelection.UsedMargin?.ToString("N2") ?? "n/d" : "neověřeno")}; " +
+            $"Balance {_capitalSelection.Balance?.ToString("N2") ?? "n/d"}; Equity {_capitalSelection.Equity?.ToString("N2") ?? "n/d"}; " +
+            $"Gross/Net Unrealized P/L {(_capitalSelection.UnrealizedPnlIsAvailable ? $"{_capitalSelection.GrossUnrealizedPnl?.ToString("N2") ?? "n/d"}/{_capitalSelection.NetUnrealizedPnl?.ToString("N2") ?? "n/d"}" : "neověřeno")}; " +
+            $"UsedMargin {(_capitalSelection.UsedMarginIsAvailable ? _capitalSelection.UsedMargin?.ToString("N2") ?? "n/d" : "neověřeno")}; " +
             $"šarže {_instrument.MinLots?.ToString("G29") ?? "n/d"}–{_instrument.MaxLots?.ToString("G29") ?? "n/d"} lotů, krok {_instrument.StepLots?.ToString("G29") ?? "n/d"}.";
         lblStatus.Text = $"Páka účtu: 1:{_accountLeverage:N2}; lot size: {_instrument.LotSizeUnits:N2}; " +
             (_swapFree ? "účet bez swapů" : $"swap LONG {_instrument.SwapLong?.ToString("N2") ?? "n/d"} / SHORT {_instrument.SwapShort?.ToString("N2") ?? "n/d"} {_instrument.SwapCalculationType}, 3× {_instrument.SwapRollover3Days?.ToString() ?? "n/d"}");
@@ -1014,6 +1016,11 @@ public partial class BacktestForm : Form
         result.AccountUsedMarginSource = _capitalSelection.UsedMarginSource;
         result.AccountEquity = _capitalSelection.Equity;
         result.AccountFreeMargin = _capitalSelection.ReportedFreeMargin;
+        result.AccountEquitySource = _capitalSelection.EquitySource;
+        result.AccountGrossUnrealizedPnl = _capitalSelection.GrossUnrealizedPnl;
+        result.AccountNetUnrealizedPnl = _capitalSelection.NetUnrealizedPnl;
+        result.AccountUnrealizedPnlIsAvailable = _capitalSelection.UnrealizedPnlIsAvailable;
+        result.AccountUnrealizedPnlStatus = _capitalSelection.UnrealizedPnlStatus;
         var parameters = result.Parameters;
         var sizing = GetSizingForVolume(parameters.Volume);
         parameters.MarginPerTradeEur = sizing.MarginEur;
@@ -1114,6 +1121,11 @@ public partial class BacktestForm : Form
             AccountUsedMarginSource = _capitalSelection.UsedMarginSource,
             AccountEquity = _capitalSelection.Equity,
             AccountFreeMargin = _capitalSelection.ReportedFreeMargin,
+            AccountEquitySource = _capitalSelection.EquitySource,
+            AccountGrossUnrealizedPnl = _capitalSelection.GrossUnrealizedPnl,
+            AccountNetUnrealizedPnl = _capitalSelection.NetUnrealizedPnl,
+            AccountUnrealizedPnlIsAvailable = _capitalSelection.UnrealizedPnlIsAvailable,
+            AccountUnrealizedPnlStatus = _capitalSelection.UnrealizedPnlStatus,
             MarginCurrency = _accountCurrency,
             MarginCurrencySource = "ExpectedMarginRes carries no separate currency field; this is the authenticated account deposit currency.",
             SymbolId = _instrument.Id,

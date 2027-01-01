@@ -565,7 +565,7 @@ public partial class MainForm : Form
         btnRefreshPositions.Enabled = false;
         try
         {
-            var positions = await _api.LoadOpenPositionsAsync();
+            var positions = await _api.LoadOpenPositionsAsync(Log);
             _openPositions = positions;
             _positionQuotes.Clear();
             gridPositions.Rows.Clear();
@@ -585,7 +585,10 @@ public partial class MainForm : Form
                     symbol?.LotSize > 0 ? lots.ToString("G29", System.Globalization.CultureInfo.CurrentCulture) : $"{position.Volume:N0} units",
                     position.EntryPrice.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture),
                     FormatPositionQuote(position, digits),
-                    "P/L není poskytován API",
+                    FormatPositionPnl(position.GrossUnrealizedPnl, position.UnrealizedPnlIsAvailable,
+                        position.UnrealizedPnlUnavailableReason, currency),
+                    FormatPositionPnl(position.NetUnrealizedPnl, position.UnrealizedPnlIsAvailable,
+                        position.UnrealizedPnlUnavailableReason, currency),
                     $"{position.UsedMargin:N2} {currency}",
                     position.StopLoss?.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture) ?? "—",
                     position.TakeProfit?.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture) ?? "—",
@@ -617,6 +620,11 @@ public partial class MainForm : Form
             ? closingPrice.Value.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture)
             : "Čekám na kotaci";
     }
+
+    private static string FormatPositionPnl(decimal? pnl, bool isAvailable, string? unavailableReason, string currency) =>
+        isAvailable && pnl.HasValue
+            ? $"{pnl.Value:N2} {currency}"
+            : unavailableReason ?? "Nerealizovaný P/L není dostupný.";
 
     private async Task RefreshPositionSpotSubscriptionsAsync(IReadOnlyList<OpenPosition> positions)
     {
@@ -724,8 +732,8 @@ public partial class MainForm : Form
             var summary = await _api.LoadAccountSummaryAsync(Log);
             _accountSummary = summary;
             string marginLevel = summary.MarginLevelPercent.HasValue
-                ? $"{summary.MarginLevelPercent.Value:N2} %"
-                : "Není přímo dostupná v této verzi SDK";
+                ? $"{summary.MarginLevelPercent.Value:N2} % ({summary.MarginLevelSource})"
+                : summary.MarginLevelSource;
             string currency = string.IsNullOrWhiteSpace(summary.DepositCurrency)
                 ? "měna účtu nebyla vrácena API"
                 : summary.DepositCurrency;
@@ -740,12 +748,12 @@ public partial class MainForm : Form
                 $"Měna účtu: {currency}\n" +
                 $"Pákový poměr: {(summary.Leverage > 0m ? $"1:{summary.Leverage:N0}" : "Nepodáno")}\n\n" +
                 $"Aktuální stav (balance): {(summary.BalanceIsAvailable ? $"{summary.Balance:N2} {currency}" : "Není dostupný v této verzi SDK")}\n" +
-                $"Vlastní kapitál (equity): {(summary.Equity.HasValue ? $"{summary.Equity.Value:N2} {currency}" : "Není dostupný v této verzi SDK")}\n" +
+                $"Vlastní kapitál (equity): {(summary.Equity.HasValue ? $"{summary.Equity.Value:N2} {currency} ({summary.EquitySource})" : summary.EquitySource)}\n" +
                 $"Použitá marže: {(summary.UsedMarginIsAvailable ? $"{summary.UsedMargin:N2} {currency} ({summary.UsedMarginSource})" : "Nelze bezpečně určit z pozic/příkazů")}\n" +
-                $"Volná marže: {(summary.FreeMargin.HasValue ? $"{summary.FreeMargin.Value:N2} {currency} (cTrader)" : summary.BalanceIsAvailable && summary.UsedMarginIsAvailable && summary.Balance > summary.UsedMargin ? $"{summary.Balance - summary.UsedMargin:N2} {currency} (odhad Balance − UsedMargin)" : "Není dostupná ani bezpečně odhadnutelná")}\n" +
+                $"Volná marže: {(summary.FreeMargin.HasValue ? $"{summary.FreeMargin.Value:N2} {currency} ({summary.FreeMarginSource})" : summary.FreeMarginSource)}\n" +
                 $"Úroveň marže: {marginLevel}\n\n" +
-                $"Hrubý nerealizovaný P/L: {(summary.GrossUnrealizedPnl.HasValue ? $"{summary.GrossUnrealizedPnl.Value:N2} {currency}" : "Není dostupný v této verzi SDK")}\n" +
-                $"Čistý nerealizovaný P/L: {(summary.NetUnrealizedPnl.HasValue ? $"{summary.NetUnrealizedPnl.Value:N2} {currency}" : "Není dostupný v této verzi SDK")}\n" +
+                $"Hrubý nerealizovaný P/L: {(summary.UnrealizedPnlIsAvailable && summary.GrossUnrealizedPnl.HasValue ? $"{summary.GrossUnrealizedPnl.Value:N2} {currency}" : summary.UnrealizedPnlStatus)}\n" +
+                $"Čistý nerealizovaný P/L: {(summary.UnrealizedPnlIsAvailable && summary.NetUnrealizedPnl.HasValue ? $"{summary.NetUnrealizedPnl.Value:N2} {currency}" : summary.UnrealizedPnlStatus)}\n" +
                 $"Bonus brokera: {summary.ManagerBonus:N2} {currency}\n" +
                 $"IB bonus: {summary.IbBonus:N2} {currency}\n" +
                 $"Nevyplatitelný bonus: {summary.NonWithdrawableBonus:N2} {currency}\n\n" +
