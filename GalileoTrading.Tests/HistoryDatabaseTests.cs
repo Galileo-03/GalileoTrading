@@ -19,7 +19,7 @@ public sealed class HistoryDatabaseTests
         await database.InitializeAsync();
 
         await using var connection = await OpenDatabaseAsync(database.DatabasePath);
-        Assert.Equal(2, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
+        Assert.Equal(3, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
         Assert.Equal("ok", Convert.ToString(await ScalarAsync(connection, "PRAGMA integrity_check;")));
         Assert.Equal("wal", Convert.ToString(await ScalarAsync(connection, "PRAGMA journal_mode;")));
         Assert.Equal(1L, Convert.ToInt64(await ScalarAsync(connection,
@@ -28,6 +28,8 @@ public sealed class HistoryDatabaseTests
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'IX_Candles_Symbol_Time';")));
         Assert.Equal(1L, Convert.ToInt64(await ScalarAsync(connection,
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'CandleCoverage';")));
+        Assert.Equal(1L, Convert.ToInt64(await ScalarAsync(connection,
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'InstrumentFinancialConditionSnapshots';")));
     }
 
     [Fact]
@@ -41,7 +43,7 @@ public sealed class HistoryDatabaseTests
         await directory.CreateDatabase().InitializeAsync();
 
         await using var connection = await OpenDatabaseAsync(database.DatabasePath);
-        Assert.Equal(2, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
+        Assert.Equal(3, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
     }
 
     [Fact]
@@ -118,7 +120,7 @@ public sealed class HistoryDatabaseTests
         Assert.Single(loaded);
         Assert.Equal(10.5m, loaded[0].Close);
         await using var connection = await OpenDatabaseAsync(path);
-        Assert.Equal(2, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
+        Assert.Equal(3, Convert.ToInt32(await ScalarAsync(connection, "PRAGMA user_version;")));
         Assert.Contains(Directory.GetFiles(directory.ExecutableDirectory), file => file.Contains(".backup-", StringComparison.Ordinal));
     }
 
@@ -136,9 +138,204 @@ public sealed class HistoryDatabaseTests
 
         Assert.Single(await database.LoadCandlesAsync(7, 42, "M1", SampleTimeUtc, SampleTimeUtc));
         await using var migrated = await OpenDatabaseAsync(path);
-        Assert.Equal(2, Convert.ToInt32(await ScalarAsync(migrated, "PRAGMA user_version;")));
+        Assert.Equal(3, Convert.ToInt32(await ScalarAsync(migrated, "PRAGMA user_version;")));
         Assert.Equal(1L, Convert.ToInt64(await ScalarAsync(migrated,
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'CandleCoverage';")));
+    }
+
+    [Fact]
+    public async Task InitializeAsync_MigratesVersionTwoAndPreservesExistingHistory()
+    {
+        await using var directory = new TestDataDirectory();
+        string path = directory.PreferredDatabasePath;
+        await CreateLegacyDatabaseAsync(path, CreateCandle(SampleTimeUtc));
+        DateTime from = SampleTimeUtc;
+        DateTime to = from.AddMinutes(2);
+        await using (var connection = await OpenDatabaseAsync(path))
+        {
+            await ExecuteAsync(connection, """
+                CREATE TABLE CandleCoverage (
+                    AccountId INTEGER NOT NULL,
+                    SymbolId INTEGER NOT NULL,
+                    Timeframe TEXT NOT NULL,
+                    FromUtc TEXT NOT NULL,
+                    ToUtcExclusive TEXT NOT NULL,
+                    PRIMARY KEY (AccountId, SymbolId, Timeframe, FromUtc, ToUtcExclusive),
+                    CHECK (FromUtc < ToUtcExclusive)
+                );
+                CREATE INDEX IX_CandleCoverage_Symbol_Time
+                    ON CandleCoverage(AccountId, SymbolId, Timeframe, FromUtc, ToUtcExclusive);
+                PRAGMA user_version = 2;
+                """);
+            await using var coverageCommand = connection.CreateCommand();
+            coverageCommand.CommandText = """
+                INSERT INTO CandleCoverage (AccountId, SymbolId, Timeframe, FromUtc, ToUtcExclusive)
+                VALUES (7, 42, 'M1', $from, $to);
+                """;
+            coverageCommand.Parameters.AddWithValue("$from", from.ToString("O"));
+            coverageCommand.Parameters.AddWithValue("$to", to.ToString("O"));
+            await coverageCommand.ExecuteNonQueryAsync();
+        }
+        var database = directory.CreateDatabase();
+
+        await database.InitializeAsync();
+
+        Assert.Single(await database.LoadCandlesAsync(7, 42, "M1", from, to));
+        Assert.Single(await database.LoadCandleCoverageAsync(7, 42, "M1", from, to));
+        await using var migrated = await OpenDatabaseAsync(path);
+        Assert.Equal(3, Convert.ToInt32(await ScalarAsync(migrated, "PRAGMA user_version;")));
+        Assert.Equal(0L, Convert.ToInt64(await ScalarAsync(migrated,
+            "SELECT COUNT(*) FROM InstrumentFinancialConditionSnapshots;")));
+        Assert.Equal("ok", Convert.ToString(await ScalarAsync(migrated, "PRAGMA integrity_check;")));
+    }
+
+    [Fact]
+    public async Task FinancialConditionSnapshots_PreserveRawNullAndDecodedValuesInUtc()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTimeOffset captured = new(2026, 12, 31, 23, 30, 0, TimeSpan.FromHours(-5));
+        CTraderInstrumentFinancialMetadataSnapshot snapshot = CreateFinancialSnapshot(capturedAtUtc: captured);
+
+        FinancialConditionSnapshotSaveResult saved =
+            await database.SaveInstrumentFinancialConditionSnapshotsAsync([snapshot]);
+        InstrumentFinancialConditionSnapshotRecord loaded = Assert.Single(
+            await database.LoadInstrumentFinancialConditionSnapshotsAsync(snapshot.AccountId, snapshot.SymbolId));
+
+        Assert.Equal(1, saved.NewSnapshotCount);
+        Assert.Equal(0, saved.ReobservedSnapshotCount);
+        Assert.Equal(captured.ToUniversalTime(), loaded.CapturedAtUtc);
+        Assert.Equal(captured.ToUniversalTime(), loaded.Snapshot.CapturedAtUtc);
+        Assert.Equal(12_345_678L, loaded.Snapshot.PreciseTradingCommissionRateRaw);
+        Assert.Equal(0.12345678m, loaded.Snapshot.PreciseTradingCommissionRateDecoded);
+        Assert.Equal(0L, loaded.Snapshot.CommissionBaseRaw);
+        Assert.Null(loaded.Snapshot.PnlConversionFeeRateRaw);
+        Assert.Null(loaded.Snapshot.PnlConversionFeeRateFraction);
+        Assert.Equal(0L, loaded.Snapshot.BaseAsset.AssetId);
+        Assert.Null(loaded.Snapshot.QuoteAsset.AssetId);
+        Assert.Equal(0m, loaded.Snapshot.MinVolumeApiUnits);
+        Assert.Null(loaded.Snapshot.MaxVolumeApiUnits);
+    }
+
+    [Fact]
+    public async Task FinancialConditionSnapshots_DeduplicateUnchangedMetadataAndTrackLastObservation()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTimeOffset firstObserved = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+        DateTimeOffset observedAgain = firstObserved.AddDays(1);
+        CTraderInstrumentFinancialMetadataSnapshot first = CreateFinancialSnapshot(firstObserved);
+        CTraderInstrumentFinancialMetadataSnapshot sameValuesLater = CreateFinancialSnapshot(observedAgain);
+
+        FinancialConditionSnapshotSaveResult firstSave =
+            await database.SaveInstrumentFinancialConditionSnapshotsAsync([first]);
+        FinancialConditionSnapshotSaveResult secondSave =
+            await database.SaveInstrumentFinancialConditionSnapshotsAsync([sameValuesLater]);
+        InstrumentFinancialConditionSnapshotRecord stored = Assert.Single(
+            await database.LoadInstrumentFinancialConditionSnapshotsAsync(first.AccountId, first.SymbolId));
+        InstrumentFinancialConditionSnapshotHistorySummary summary =
+            await database.GetInstrumentFinancialConditionSnapshotHistorySummaryAsync(first.AccountId, first.SymbolId);
+
+        Assert.Equal(1, firstSave.NewSnapshotCount);
+        Assert.Equal(1, secondSave.ReobservedSnapshotCount);
+        Assert.Equal(firstObserved, stored.CapturedAtUtc);
+        Assert.Equal(observedAgain, stored.LastObservedAtUtc);
+        Assert.Equal(2, stored.ObservationCount);
+        Assert.Equal(1, summary.SnapshotCount);
+        Assert.Equal(2, summary.TotalObservationCount);
+        Assert.Equal(firstObserved, summary.LatestCapturedAtUtc);
+        Assert.Equal(observedAgain, summary.LastObservedAtUtc);
+    }
+
+    [Fact]
+    public async Task FinancialConditionSnapshots_KeepChangedValuesAndAccountSymbolHistoriesSeparate()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTimeOffset firstAt = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+        CTraderInstrumentFinancialMetadataSnapshot first = CreateFinancialSnapshot(firstAt);
+        CTraderInstrumentFinancialMetadataSnapshot changed = CreateFinancialSnapshot(firstAt.AddHours(1)) with
+        {
+            PreciseTradingCommissionRateRaw = 20_000_000,
+            PreciseTradingCommissionRateDecoded = 0.2m
+        };
+        CTraderInstrumentFinancialMetadataSnapshot otherAccount = CreateFinancialSnapshot(firstAt.AddHours(2)) with
+        {
+            AccountId = 8
+        };
+        CTraderInstrumentFinancialMetadataSnapshot otherSymbol = CreateFinancialSnapshot(firstAt.AddHours(3)) with
+        {
+            SymbolId = 43
+        };
+
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([first]);
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([changed]);
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([otherAccount]);
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([otherSymbol]);
+        IReadOnlyList<InstrumentFinancialConditionSnapshotRecord> history =
+            await database.LoadInstrumentFinancialConditionSnapshotsAsync(first.AccountId, first.SymbolId);
+        IReadOnlyList<InstrumentFinancialConditionSnapshotRecord> accountHistory =
+            await database.LoadInstrumentFinancialConditionSnapshotsAsync(otherAccount.AccountId, first.SymbolId);
+        IReadOnlyList<InstrumentFinancialConditionSnapshotRecord> symbolHistory =
+            await database.LoadInstrumentFinancialConditionSnapshotsAsync(first.AccountId, otherSymbol.SymbolId);
+
+        Assert.Equal(2, history.Count);
+        Assert.Equal(firstAt, history[0].CapturedAtUtc);
+        Assert.Equal(12_345_678L, history[0].Snapshot.PreciseTradingCommissionRateRaw);
+        Assert.Equal(20_000_000L, history[1].Snapshot.PreciseTradingCommissionRateRaw);
+        Assert.Equal(firstAt.AddHours(1), history[1].CapturedAtUtc);
+        Assert.Single(accountHistory);
+        Assert.Equal(8, accountHistory[0].AccountId);
+        Assert.Single(symbolHistory);
+        Assert.Equal(43, symbolHistory[0].SymbolId);
+    }
+
+    [Fact]
+    public async Task FinancialConditionSnapshots_ReturnChronologicalHistoryAndSurfaceWriteFailures()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTimeOffset origin = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+        CTraderInstrumentFinancialMetadataSnapshot newest = CreateFinancialSnapshot(origin.AddHours(3)) with
+        {
+            PreciseTradingCommissionRateRaw = 30_000_000
+        };
+        CTraderInstrumentFinancialMetadataSnapshot oldest = CreateFinancialSnapshot(origin) with
+        {
+            PreciseTradingCommissionRateRaw = 10_000_000
+        };
+        CTraderInstrumentFinancialMetadataSnapshot middle = CreateFinancialSnapshot(origin.AddHours(1)) with
+        {
+            PreciseTradingCommissionRateRaw = 20_000_000
+        };
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([newest]);
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([oldest]);
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([middle]);
+        IReadOnlyList<InstrumentFinancialConditionSnapshotRecord> history =
+            await database.LoadInstrumentFinancialConditionSnapshotsAsync(newest.AccountId, newest.SymbolId);
+
+        Assert.Collection(history,
+            item => Assert.Equal(origin, item.CapturedAtUtc),
+            item => Assert.Equal(origin.AddHours(1), item.CapturedAtUtc),
+            item => Assert.Equal(origin.AddHours(3), item.CapturedAtUtc));
+
+        await using var connection = await OpenDatabaseAsync(database.DatabasePath);
+        await ExecuteAsync(connection, """
+            CREATE TRIGGER RejectFinancialSnapshotInsert
+            BEFORE INSERT ON InstrumentFinancialConditionSnapshots
+            BEGIN
+                SELECT RAISE(FAIL, 'test write failure');
+            END;
+            """);
+        await Assert.ThrowsAsync<SqliteException>(() => database.SaveInstrumentFinancialConditionSnapshotsAsync(
+            [CreateFinancialSnapshot(origin.AddHours(4)) with { SymbolId = 44 }]));
+        InstrumentFinancialConditionSnapshotHistorySummary untouched =
+            await database.GetInstrumentFinancialConditionSnapshotHistorySummaryAsync(newest.AccountId, 44);
+        Assert.Equal(0, untouched.SnapshotCount);
     }
 
     [Fact]
@@ -1030,6 +1227,41 @@ public sealed class HistoryDatabaseTests
         Low = 9m,
         Close = close,
         TickVolume = 3
+    };
+
+    private static CTraderInstrumentFinancialMetadataSnapshot CreateFinancialSnapshot(
+        DateTimeOffset? capturedAtUtc = null) => new()
+    {
+        SchemaVersion = 1,
+        AccountId = 7,
+        SymbolId = 42,
+        InstrumentCode = "TEST",
+        InstrumentName = "Test instrument",
+        CapturedAtUtc = capturedAtUtc ?? DateTimeOffset.Parse("2026-12-01T10:00:00Z"),
+        AccountCurrency = "EUR",
+        BaseAsset = new CTraderAssetFinancialSnapshot { AssetId = 0, AssetName = "Zero asset" },
+        QuoteAsset = new CTraderAssetFinancialSnapshot(),
+        LotSizeRawProtocol = 100_000_000,
+        LotSizeRawUnits = 1_000_000m,
+        LotSizeApiUnitsDerived = 1m,
+        CommissionBaseRaw = 0,
+        MinVolumeRawProtocol = 0,
+        MinVolumeApiUnits = 0m,
+        PreciseTradingCommissionRateRaw = 12_345_678,
+        PreciseTradingCommissionRateDecoded = 0.12345678m,
+        CommissionTypeRaw = 1,
+        CommissionType = "USD_PER_MILLION_USD",
+        PnlConversionFeeRateRaw = null,
+        PnlConversionFeeRateFraction = null,
+        OtherInstrumentMetadata = new InstrumentFinancialMetadata
+        {
+            TradingCalendar = new TradingCalendarSnapshot
+            {
+                SymbolId = 42,
+                CapturedAtUtc = (capturedAtUtc ?? DateTimeOffset.Parse("2026-12-01T10:00:00Z")).UtcDateTime,
+                Source = "Synthetic test snapshot"
+            }
+        }
     };
 
     private static async Task CreateLegacyDatabaseAsync(string path, CandleRow candle)

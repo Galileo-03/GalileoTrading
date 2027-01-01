@@ -111,7 +111,11 @@ public sealed class CTraderFinancialDiagnosticsExporter
             "UniqueDealIdCount", "DuplicateDealIdValueCount", "DuplicateDealRecordCount", "InvalidDealIdCount",
             "InvalidSymbolIdCount", "MissingExecutionTimestampCount", "InvalidExecutionTimestampCount",
             "UnclassifiedDealCount", "FinancialMappingIssueCount", "ApiMaximumRows", "ApiResponseReachedMaximumRows", "ApiResponseMayBeTruncated",
-            "ExcludedDealCountByPrimaryReason", "ExcludedDealCountByReason", "HasMore"
+            "ExcludedDealCountByPrimaryReason", "ExcludedDealCountByReason", "HasMore",
+            "FinancialConditionSnapshotSaved", "FinancialConditionSnapshotError",
+            "FinancialConditionSnapshotNewVersionCount", "FinancialConditionSnapshotReobservedCount",
+            "FinancialConditionSnapshotHistoryCount", "FinancialConditionSnapshotLatestCapturedAtUtc",
+            "FinancialConditionSnapshotLastObservedAtUtc"
         ]);
         CTraderDealClassificationSummary? classification = history?.ClassificationSummary;
         AppendRow(csv,
@@ -130,7 +134,14 @@ public sealed class CTraderFinancialDiagnosticsExporter
             classification?.ApiMaximumRows, classification?.ApiResponseReachedMaximumRows,
             classification?.ApiResponseMayBeTruncated,
             classification is null ? null : FormatReasonCounts(classification.ExcludedDealCountByPrimaryReason),
-            classification is null ? null : FormatReasonCounts(classification.ExcludedDealCountByReason), history?.HasMore
+            classification is null ? null : FormatReasonCounts(classification.ExcludedDealCountByReason), history?.HasMore,
+            run.FinancialConditionSnapshotPersistence?.Succeeded,
+            run.FinancialConditionSnapshotPersistence?.Error,
+            run.FinancialConditionSnapshotPersistence?.NewSnapshotCount,
+            run.FinancialConditionSnapshotPersistence?.ReobservedSnapshotCount,
+            run.FinancialConditionSnapshotPersistence?.HistorySnapshotCount,
+            run.FinancialConditionSnapshotPersistence?.LatestCapturedAtUtc,
+            run.FinancialConditionSnapshotPersistence?.LastObservedAtUtc
         ]);
         return csv.ToString();
     }

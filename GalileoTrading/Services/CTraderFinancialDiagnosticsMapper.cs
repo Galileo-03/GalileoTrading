@@ -101,7 +101,8 @@ public static class CTraderFinancialDiagnosticsMapper
         string? error,
         CTraderInstrumentFinancialMetadataSnapshot? metadata,
         CTraderDealHistorySnapshot? dealHistory,
-        string? instrumentName = null)
+        string? instrumentName = null,
+        FinancialConditionSnapshotPersistenceStatus? financialConditionSnapshotPersistence = null)
     {
         CTraderDealSnapshot[] deals = dealHistory?.Deals.ToArray() ?? [];
         return new CTraderFinancialDiagnosticsRunSnapshot
@@ -120,6 +121,7 @@ public static class CTraderFinancialDiagnosticsMapper
             Status = status,
             Error = error,
             InstrumentMetadata = metadata,
+            FinancialConditionSnapshotPersistence = financialConditionSnapshotPersistence,
             DealHistory = dealHistory,
             PositionGroups = Group(deals.Where(deal => deal.SymbolId == symbolId && deal.ExecutionTimestampUtc.HasValue).ToArray(), deal => deal.PositionId, "PositionId"),
             OrderGroups = Group(deals.Where(deal => deal.SymbolId == symbolId && deal.ExecutionTimestampUtc.HasValue).ToArray(), deal => deal.OrderId, "OrderId")

@@ -105,7 +105,7 @@ public sealed record CTraderDealGroupDiagnostic
 
 public sealed record CTraderFinancialDiagnosticsRunSnapshot
 {
-    public int SchemaVersion { get; init; } = 2;
+    public int SchemaVersion { get; init; } = 3;
     public Guid RunId { get; init; }
     public long AccountId { get; init; }
     public long SymbolId { get; init; }
@@ -118,6 +118,7 @@ public sealed record CTraderFinancialDiagnosticsRunSnapshot
     public string Status { get; init; } = "Started";
     public string? Error { get; init; }
     public CTraderInstrumentFinancialMetadataSnapshot? InstrumentMetadata { get; init; }
+    public FinancialConditionSnapshotPersistenceStatus? FinancialConditionSnapshotPersistence { get; init; }
     public CTraderDealHistorySnapshot? DealHistory { get; init; }
     public IReadOnlyList<CTraderDealGroupDiagnostic> PositionGroups { get; init; } = [];
     public IReadOnlyList<CTraderDealGroupDiagnostic> OrderGroups { get; init; } = [];

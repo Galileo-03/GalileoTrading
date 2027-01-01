@@ -122,6 +122,7 @@ public partial class MainForm : Form
         }
         Log("Spojení cTrader Open API obnoveno.");
         StartPositionUpdateSession();
+        await PersistLoadedFinancialConditionSnapshotsAsync();
         await RefreshPositionsAsync(showErrors: false);
     }
 
@@ -220,6 +221,7 @@ public partial class MainForm : Form
             if (_positionRefreshSession.Cancellation is null)
                 StartPositionUpdateSession();
             RefreshInstrumentGrid();
+            await PersistLoadedFinancialConditionSnapshotsAsync();
             if (accountSummary is null)
                 await RefreshPositionsAsync();
             await BackfillWatchedHistoryAsync();
@@ -235,6 +237,29 @@ public partial class MainForm : Form
         finally
         {
             SetBusy(false);
+        }
+    }
+
+    private async Task PersistLoadedFinancialConditionSnapshotsAsync()
+    {
+        try
+        {
+            FinancialConditionSnapshotBatch batch = _api.CreateLoadedFinancialConditionSnapshotBatch();
+            foreach (string error in batch.Errors)
+                Log("Upozornění finanční metadata: " + error);
+            if (batch.Snapshots.Count == 0)
+                throw new InvalidDataException("cTrader neposkytl žádný úplný finanční snapshot instrumentu.");
+
+            FinancialConditionSnapshotSaveResult result =
+                await _database.SaveInstrumentFinancialConditionSnapshotsAsync(batch.Snapshots);
+            Log($"SQLite finanční podmínky: {batch.Snapshots.Count:N0} instrumentů; " +
+                $"nové verze {result.NewSnapshotCount:N0}, opakovaná pozorování {result.ReobservedSnapshotCount:N0}; " +
+                $"zachycení {batch.CapturedAtUtc:O}. Historická účinnost podmínek není z API známa.");
+        }
+        catch (Exception exception)
+        {
+            Log("Upozornění: finanční metadata cTraderu nebyla uložena do SQLite; připojení pokračuje beze změny. " +
+                exception.Message);
         }
     }
 

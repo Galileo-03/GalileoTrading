@@ -357,6 +357,62 @@ public sealed class CTraderApi : IDisposable
             DateTimeOffset.UtcNow);
     }
 
+    public FinancialConditionSnapshotBatch CreateLoadedFinancialConditionSnapshotBatch()
+    {
+        if (!IsConnected || _accountId <= 0)
+            throw new InvalidOperationException("Pro finanční snapshoty musí být připojen autorizovaný cTrader účet.");
+        if (string.IsNullOrWhiteSpace(_accountCurrency))
+            throw new InvalidOperationException("Účetní měna není načtena; finanční snapshoty nelze označit.");
+
+        DateTimeOffset capturedAtUtc = DateTimeOffset.UtcNow;
+        var snapshots = new List<CTraderInstrumentFinancialMetadataSnapshot>(Symbols.Count);
+        var errors = new List<string>();
+        foreach (InstrumentCatalogItem instrument in Symbols)
+        {
+            if (!_symbolDetailsById.TryGetValue(instrument.Id, out ProtoOASymbol? symbol))
+            {
+                errors.Add($"{instrument.Code} (SymbolId {instrument.Id}): cTrader symbol detail není v načteném katalogu.");
+                continue;
+            }
+
+            long? baseAssetId = null;
+            long? quoteAssetId = null;
+            if (_symbolAssetIdsById.TryGetValue(instrument.Id, out var assetIds))
+            {
+                baseAssetId = assetIds.BaseAssetId;
+                quoteAssetId = assetIds.QuoteAssetId;
+            }
+
+            try
+            {
+                snapshots.Add(CTraderFinancialDiagnosticsMapper.MapInstrumentMetadata(
+                    _accountId,
+                    _accountCurrency,
+                    instrument.Code,
+                    instrument.Name,
+                    symbol,
+                    baseAssetId,
+                    quoteAssetId,
+                    baseAssetId.HasValue && _assetsById.TryGetValue(baseAssetId.Value, out ProtoOAAsset? baseAsset)
+                        ? baseAsset : null,
+                    quoteAssetId.HasValue && _assetsById.TryGetValue(quoteAssetId.Value, out ProtoOAAsset? quoteAsset)
+                        ? quoteAsset : null,
+                    capturedAtUtc));
+            }
+            catch (Exception exception) when (exception is ArgumentException or OverflowException or InvalidDataException)
+            {
+                errors.Add($"{instrument.Code} (SymbolId {instrument.Id}): metadata nelze bezpečně mapovat: {exception.Message}");
+            }
+        }
+
+        return new FinancialConditionSnapshotBatch
+        {
+            CapturedAtUtc = capturedAtUtc,
+            Snapshots = snapshots,
+            Errors = errors
+        };
+    }
+
     public async Task<AccountSummary> LoadAccountSummaryAsync(
         Action<string> log,
         CancellationToken cancellationToken = default,

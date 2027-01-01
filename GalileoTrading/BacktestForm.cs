@@ -203,6 +203,7 @@ public partial class BacktestForm : Form
         Guid runId = Guid.NewGuid();
         CTraderInstrumentFinancialMetadataSnapshot? metadata = null;
         CTraderDealHistorySnapshot? history = null;
+        FinancialConditionSnapshotPersistenceStatus? snapshotPersistence = null;
         _btnExportDeals.Text = "Zrušit diagnostiku financí/dealů";
         btnRun.Enabled = false;
         btnOptimize.Enabled = false;
@@ -216,12 +217,14 @@ public partial class BacktestForm : Form
             lblStatus.Text = "Načítám read-only metadata instrumentu a historii demo dealů cTrader...";
             metadata = await _api.LoadInstrumentFinancialMetadataAsync(
                 _accountId, _instrument.Id, _instrument.Code, cancellation.Token);
+            snapshotPersistence = await PersistFinancialConditionSnapshotAsync(metadata);
             history = await _api.LoadDemoDealHistoryAsync(
                 _accountId, _instrument.Id, _instrument.Code, fromUtc, toUtcExclusive, cancellation.Token);
             string status = history.Status == "Loaded" ? "Loaded" : "CompletedWithWarnings";
             CTraderFinancialDiagnosticsRunSnapshot snapshot = CTraderFinancialDiagnosticsMapper.CreateRun(
                 runId, _accountId, _instrument.Id, _instrument.Code, startedAtUtc, DateTimeOffset.UtcNow,
-                fromUtc, toUtcExclusive, status, history.Error, metadata, history, _instrument.Name);
+                fromUtc, toUtcExclusive, status, history.Error, metadata, history, _instrument.Name,
+                snapshotPersistence);
             exporter.Write(directory, snapshot);
             if (!IsDisposed)
             {
@@ -239,7 +242,7 @@ public partial class BacktestForm : Form
         {
             string? diagnosticWriteError = directory is null ? null : TryWriteFinancialDiagnosticsFailure(
                 exporter, directory, runId, fromUtc, toUtcExclusive, startedAtUtc, metadata, history,
-                "Cancelled", "Diagnostiku zrušil uživatel.");
+                "Cancelled", "Diagnostiku zrušil uživatel.", snapshotPersistence);
             if (!IsDisposed)
             {
                 lblStatus.Text = directory is null ? "Diagnostika financí/dealů zrušena." : $"Diagnostika zrušena; neúplný běh: {directory}";
@@ -258,7 +261,7 @@ public partial class BacktestForm : Form
             };
             string? diagnosticWriteError = directory is null ? null : TryWriteFinancialDiagnosticsFailure(
                 exporter, directory, runId, fromUtc, toUtcExclusive, startedAtUtc, metadata, history,
-                failureStatus, exception.Message);
+                failureStatus, exception.Message, snapshotPersistence);
             if (!IsDisposed)
             {
                 lblStatus.Text = directory is null ? $"Diagnostika financí/dealů selhala ({failureStatus})." : $"Diagnostika selhala ({failureStatus}); chyba je v exportu: {directory}";
@@ -280,6 +283,57 @@ public partial class BacktestForm : Form
         }
     }
 
+    private async Task<FinancialConditionSnapshotPersistenceStatus> PersistFinancialConditionSnapshotAsync(
+        CTraderInstrumentFinancialMetadataSnapshot snapshot)
+    {
+        FinancialConditionSnapshotSaveResult saveResult;
+        try
+        {
+            saveResult = await _database.SaveInstrumentFinancialConditionSnapshotsAsync([snapshot]);
+        }
+        catch (Exception exception)
+        {
+            _diagnosticLog?.Invoke("Upozornění: finanční metadata nebyla uložena do SQLite; diagnostika pokračuje. " +
+                exception.Message);
+            return new FinancialConditionSnapshotPersistenceStatus
+            {
+                Succeeded = false,
+                Error = exception.Message
+            };
+        }
+
+        try
+        {
+            InstrumentFinancialConditionSnapshotHistorySummary history =
+                await _database.GetInstrumentFinancialConditionSnapshotHistorySummaryAsync(snapshot.AccountId, snapshot.SymbolId);
+            var status = new FinancialConditionSnapshotPersistenceStatus
+            {
+                Succeeded = true,
+                NewSnapshotCount = saveResult.NewSnapshotCount,
+                ReobservedSnapshotCount = saveResult.ReobservedSnapshotCount,
+                HistorySnapshotCount = history.SnapshotCount,
+                LatestCapturedAtUtc = history.LatestCapturedAtUtc,
+                LastObservedAtUtc = history.LastObservedAtUtc
+            };
+            _diagnosticLog?.Invoke($"Finanční snapshot {snapshot.InstrumentCode}: " +
+                $"uložení OK; historie {history.SnapshotCount} verze/verzí, naposledy zachyceno " +
+                $"{history.LatestCapturedAtUtc:O}, pozorováno {history.LastObservedAtUtc:O}.");
+            return status;
+        }
+        catch (Exception exception)
+        {
+            _diagnosticLog?.Invoke("Finanční snapshot byl uložen, ale souhrn historie se nepodařilo načíst: " +
+                exception.Message);
+            return new FinancialConditionSnapshotPersistenceStatus
+            {
+                Succeeded = true,
+                NewSnapshotCount = saveResult.NewSnapshotCount,
+                ReobservedSnapshotCount = saveResult.ReobservedSnapshotCount,
+                Error = "Snapshot uložen; čtení souhrnu historie selhalo: " + exception.Message
+            };
+        }
+    }
+
     private string? TryWriteFinancialDiagnosticsFailure(
         CTraderFinancialDiagnosticsExporter exporter,
         string directory,
@@ -290,7 +344,8 @@ public partial class BacktestForm : Form
         CTraderInstrumentFinancialMetadataSnapshot? metadata,
         CTraderDealHistorySnapshot? history,
         string status,
-        string error)
+        string error,
+        FinancialConditionSnapshotPersistenceStatus? snapshotPersistence)
     {
         try
         {
@@ -311,7 +366,8 @@ public partial class BacktestForm : Form
             };
             CTraderFinancialDiagnosticsRunSnapshot snapshot = CTraderFinancialDiagnosticsMapper.CreateRun(
                 runId, _accountId, _instrument.Id, _instrument.Code, startedAtUtc, completedAtUtc,
-                fromUtc, toUtcExclusive, status, error, metadata, history, _instrument.Name);
+                fromUtc, toUtcExclusive, status, error, metadata, history, _instrument.Name,
+                snapshotPersistence);
             exporter.Write(directory, snapshot);
             return null;
         }
