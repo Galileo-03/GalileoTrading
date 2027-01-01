@@ -1,0 +1,1433 @@
+{
+  "schemaVersion": 1,
+  "runId": "2eba7fa1-f1f8-4c05-956f-874980965e8d",
+  "accountId": 49801496,
+  "symbolId": 41,
+  "instrumentCode": "XAUUSD",
+  "startedAtUtc": "2027-01-01T20:30:24.6109468+00:00",
+  "completedAtUtc": "2027-01-01T20:30:24.8249156+00:00",
+  "fromUtc": "2026-12-14T23:00:00+00:00",
+  "toUtcExclusive": "2026-12-30T23:00:00+00:00",
+  "status": "Loaded",
+  "error": null,
+  "instrumentMetadata": {
+    "schemaVersion": 1,
+    "accountId": 49801496,
+    "symbolId": 41,
+    "instrumentCode": "XAUUSD",
+    "instrumentName": "Gold vs US Dollar",
+    "capturedAtUtc": "2027-01-01T20:30:24.7845771+00:00",
+    "accountCurrency": "EUR",
+    "baseAsset": {
+      "assetId": 13,
+      "assetName": "XAU",
+      "currencyCode": "XAU",
+      "source": "ProtoOAAsset.Name; cTrader SDK exposes no separate currency-code field."
+    },
+    "quoteAsset": {
+      "assetId": 11,
+      "assetName": "USD",
+      "currencyCode": "USD",
+      "source": "ProtoOAAsset.Name; cTrader SDK exposes no separate currency-code field."
+    },
+    "lotSizeRawProtocol": 10000,
+    "lotSizeRawUnits": 100,
+    "lotSizeApiUnitsDerived": 10000,
+    "lotSizeDecodeRule": "ProtoOASymbol.LotSize is in hundredths of volume units.",
+    "commissionBaseRaw": 2500,
+    "commissionBaseAvailability": "Obsolete ProtoOASymbol.commission field retained as raw base amount; total depends on commissionType; no decode applied.",
+    "volumeDecodeRule": "ProtoOASymbol volume limits are in hundredths of a volume unit; decoded values divide by 100. ProtoOANewOrderReq retains the raw protocol scale.",
+    "measurementUnitsRaw": "Oz",
+    "measurementUnitsDecoded": "Oz",
+    "measurementUnitsDecodeSource": "ProtoOASymbol protobuf field 40 (measurementUnits); extracted from unknown fields because cTrader.OpenAPI.Net 1.4.4 does not generate this property.",
+    "minVolumeRawProtocol": 100,
+    "minVolumeApiUnits": 1,
+    "maxVolumeRawProtocol": 1000000,
+    "maxVolumeApiUnits": 10000,
+    "stepVolumeRawProtocol": 100,
+    "stepVolumeApiUnits": 1,
+    "commissionTypeRaw": 1,
+    "commissionType": "UsdPerMillionUsd",
+    "preciseTradingCommissionRateRaw": 2500000000,
+    "preciseTradingCommissionRateDecoded": 25,
+    "tradingCommissionRateUnit": "USD per 1,000,000 USD traded",
+    "tradingCommissionRateLegacyRaw": null,
+    "tradingCommissionRateLegacyDecoded": null,
+    "tradingCommissionRateLegacyAvailability": "Not exposed by generated ProtoOASymbol in cTrader.OpenAPI.Net 1.4.4; retained as null.",
+    "tradingCommissionRateDecodeRule": "PreciseTradingCommissionRate / 100,000,000; USD per 1,000,000 USD traded.",
+    "minCommissionTypeRaw": 2,
+    "minCommissionType": "QuoteCurrency",
+    "minCommissionAssetRaw": "USD",
+    "minCommissionAssetCurrency": "USD",
+    "preciseMinCommissionRaw": 0,
+    "preciseMinCommissionDecoded": 0,
+    "preciseMinCommissionUnit": "USD; raw precision 1e-8.",
+    "minCommissionLegacyRaw": 0,
+    "minCommissionLegacyAvailability": "Exposed by generated ProtoOASymbol; raw value preserved if present; no decode rule applied without verified units.",
+    "pnlConversionFeeRateRaw": 0,
+    "pnlConversionFeeRateFraction": 0,
+    "pnlConversionFeeRatePercent": 0,
+    "pnlConversionFeeDecodeRule": "ProtoOASymbol.PnlConversionFeeRate / 10,000 = fraction; fraction x 100 = percent.",
+    "otherInstrumentMetadata": {
+      "measurementUnits": "Oz",
+      "measurementUnitsSource": "ProtoOASymbol protobuf field 40 (measurementUnits); extracted from unknown fields because cTrader.OpenAPI.Net 1.4.4 does not generate this property.",
+      "tradingCalendar": {
+        "symbolId": 41,
+        "capturedAtUtc": "2027-01-01T20:30:24.7845771Z",
+        "source": "cTrader ProtoOASymbol schedule/holiday snapshot; historical effective dates are not provided.",
+        "periods": [
+          {
+            "effectiveFromUtc": null,
+            "effectiveToUtcExclusive": null,
+            "scheduleTimeZone": "UTC",
+            "weeklyIntervals": [
+              {
+                "startSecond": 82860,
+                "endSecond": 165540
+              },
+              {
+                "startSecond": 169260,
+                "endSecond": 251940
+              },
+              {
+                "startSecond": 255660,
+                "endSecond": 338340
+              },
+              {
+                "startSecond": 342060,
+                "endSecond": 424740
+              },
+              {
+                "startSecond": 428460,
+                "endSecond": 511020
+              }
+            ],
+            "holidays": []
+          }
+        ]
+      },
+      "rawLotSizeProtocol": 10000,
+      "contractSizePerLotDerived": 100,
+      "rawMinVolumeProtocol": 100,
+      "rawMaxVolumeProtocol": 1000000,
+      "rawStepVolumeProtocol": 100,
+      "digits": 2,
+      "pipPosition": 2,
+      "minimumPriceStep": null,
+      "minimumPriceStepAvailability": "ProtoOASymbol does not expose a minimum price step; Digits is display precision only.",
+      "swapLong": -2.0895,
+      "swapShort": -1.92,
+      "swapCalculationTypeValue": 0,
+      "swapCalculationType": "Pips",
+      "swapRollover3Days": 3,
+      "swapPeriodHours": 24,
+      "swapTimeMinutesUtc": 1290,
+      "skipSwapPeriods": 0,
+      "chargeSwapAtWeekends": false,
+      "rolloverCommissionRaw": 0,
+      "skipRolloverDays": 3,
+      "rolloverCommission3Days": 3,
+      "commissionTypeValue": 1,
+      "commissionType": "UsdPerMillionUsd",
+      "preciseTradingCommissionRateRaw": 2500000000,
+      "tradingCommissionRate": 25,
+      "tradingCommissionRateUnit": "USD per 1,000,000 USD traded",
+      "minCommissionTypeValue": 2,
+      "minCommissionType": "QuoteCurrency",
+      "minCommissionAsset": "USD",
+      "preciseMinCommissionRaw": 0,
+      "preciseMinCommissionAmount": 0,
+      "pnlConversionFeeRateRaw": 0,
+      "pnlConversionFeePercent": 0,
+      "pnlConversionFeeFraction": 0,
+      "leverageId": 1031
+    },
+    "metadataValidityNote": "Current metadata captured at CapturedAtUtc; not a historical rate valid for the deal interval."
+  },
+  "dealHistory": {
+    "status": "Loaded",
+    "accountId": 49801496,
+    "symbolId": 41,
+    "instrumentCode": "XAUUSD",
+    "accountCurrency": "EUR",
+    "monetaryAmountCurrencyBasis": "Current account/deposit currency; the deal message has no separate currency-code field per amount.",
+    "requestedFromUtc": "2026-12-14T23:00:00+00:00",
+    "requestedToUtcExclusive": "2026-12-30T23:00:00+00:00",
+    "startedAtUtc": "2027-01-01T20:30:24.785319+00:00",
+    "completedAtUtc": "2027-01-01T20:30:24.8247825+00:00",
+    "apiResponseDealCount": 30,
+    "includedDealCount": 12,
+    "matchingDealCount": 12,
+    "duplicateDealIdCount": 0,
+    "missingDealIdCount": 0,
+    "missingOrderIdCount": 0,
+    "missingPositionIdCount": 0,
+    "missingSymbolIdCount": 0,
+    "unverifiedSymbolAssociationCount": 0,
+    "unverifiedExecutionTimestampCount": 0,
+    "excludedOtherSymbolOrOutOfRangeCount": 18,
+    "hasMore": false,
+    "error": null,
+    "source": "ProtoOADealListReq; read-only account history",
+    "deals": [
+      {
+        "dealId": 351887354,
+        "orderId": 337054552,
+        "positionId": 312273767,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-21T19:20:55.815+00:00",
+        "executionTimestampUtc": "2026-12-21T19:20:56.083+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3620.16,
+        "tradeSide": "Buy",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3620.16,
+        "closePositionDetail": null
+      },
+      {
+        "dealId": 351887783,
+        "orderId": 337054555,
+        "positionId": 312273767,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-21T19:23:20.145+00:00",
+        "executionTimestampUtc": "2026-12-21T19:23:20.371+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3618.38,
+        "tradeSide": "Sell",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3618.38,
+        "closePositionDetail": {
+          "entryPrice": 3620.16,
+          "grossProfitRaw": -499,
+          "swapRaw": 0,
+          "commissionRaw": -50,
+          "balanceRaw": 99451,
+          "quoteToDepositConversionRate": 0.9347279474309,
+          "closedVolumeRawApiUnits": 300,
+          "moneyDigits": 2,
+          "pnlConversionFeeRaw": 0,
+          "grossProfitAccountCurrency": -4.99,
+          "swapAccountCurrency": 0,
+          "commissionAccountCurrency": -0.5,
+          "balanceAccountCurrency": 994.51,
+          "pnlConversionFeeAccountCurrency": 0
+        }
+      },
+      {
+        "dealId": 351888118,
+        "orderId": 337055430,
+        "positionId": 312274435,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-21T19:25:31.6+00:00",
+        "executionTimestampUtc": "2026-12-21T19:25:31.816+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3617.71,
+        "tradeSide": "Sell",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3617.68,
+        "closePositionDetail": null
+      },
+      {
+        "dealId": 351890175,
+        "orderId": 337055433,
+        "positionId": 312274435,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-21T19:36:34.451+00:00",
+        "executionTimestampUtc": "2026-12-21T19:36:34.724+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3619.57,
+        "tradeSide": "Buy",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3619.57,
+        "closePositionDetail": {
+          "entryPrice": 3617.71,
+          "grossProfitRaw": -522,
+          "swapRaw": 0,
+          "commissionRaw": -50,
+          "balanceRaw": 98879,
+          "quoteToDepositConversionRate": 0.934675527390666,
+          "closedVolumeRawApiUnits": 300,
+          "moneyDigits": 2,
+          "pnlConversionFeeRaw": 0,
+          "grossProfitAccountCurrency": -5.22,
+          "swapAccountCurrency": 0,
+          "commissionAccountCurrency": -0.5,
+          "balanceAccountCurrency": 988.79,
+          "pnlConversionFeeAccountCurrency": 0
+        }
+      },
+      {
+        "dealId": 351899586,
+        "orderId": 337065091,
+        "positionId": 312280917,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-21T20:13:44.287+00:00",
+        "executionTimestampUtc": "2026-12-21T20:13:44.564+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3614.67,
+        "tradeSide": "Sell",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3614.67,
+        "closePositionDetail": null
+      },
+      {
+        "dealId": 351938238,
+        "orderId": 337065092,
+        "positionId": 312280917,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-22T01:04:44.767+00:00",
+        "executionTimestampUtc": "2026-12-22T01:04:45.009+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3605.26,
+        "tradeSide": "Buy",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3605.26,
+        "closePositionDetail": {
+          "entryPrice": 3614.67,
+          "grossProfitRaw": 2639,
+          "swapRaw": -5,
+          "commissionRaw": -50,
+          "balanceRaw": 101463,
+          "quoteToDepositConversionRate": 0.9349464275697,
+          "closedVolumeRawApiUnits": 300,
+          "moneyDigits": 2,
+          "pnlConversionFeeRaw": 0,
+          "grossProfitAccountCurrency": 26.39,
+          "swapAccountCurrency": -0.05,
+          "commissionAccountCurrency": -0.5,
+          "balanceAccountCurrency": 1014.63,
+          "pnlConversionFeeAccountCurrency": 0
+        }
+      },
+      {
+        "dealId": 352245704,
+        "orderId": 337403023,
+        "positionId": 312608855,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-22T13:53:45.339+00:00",
+        "executionTimestampUtc": "2026-12-22T13:53:45.59+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3580.49,
+        "tradeSide": "Buy",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3580.48,
+        "closePositionDetail": null
+      },
+      {
+        "dealId": 352248919,
+        "orderId": 337403025,
+        "positionId": 312608855,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-22T14:04:43.855+00:00",
+        "executionTimestampUtc": "2026-12-22T14:04:44.093+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3589.43,
+        "tradeSide": "Sell",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3589.43,
+        "closePositionDetail": {
+          "entryPrice": 3580.49,
+          "grossProfitRaw": 2508,
+          "swapRaw": 0,
+          "commissionRaw": -50,
+          "balanceRaw": 103921,
+          "quoteToDepositConversionRate": 0.935086308466271,
+          "closedVolumeRawApiUnits": 300,
+          "moneyDigits": 2,
+          "pnlConversionFeeRaw": 0,
+          "grossProfitAccountCurrency": 25.08,
+          "swapAccountCurrency": 0,
+          "commissionAccountCurrency": -0.5,
+          "balanceAccountCurrency": 1039.21,
+          "pnlConversionFeeAccountCurrency": 0
+        }
+      },
+      {
+        "dealId": 352249875,
+        "orderId": 337407159,
+        "positionId": 312612050,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-22T14:09:04.318+00:00",
+        "executionTimestampUtc": "2026-12-22T14:09:04.535+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3589.48,
+        "tradeSide": "Buy",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3589.48,
+        "closePositionDetail": null
+      },
+      {
+        "dealId": 352254178,
+        "orderId": 337407161,
+        "positionId": 312612050,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-22T14:28:13.041+00:00",
+        "executionTimestampUtc": "2026-12-22T14:28:13.251+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3598.63,
+        "tradeSide": "Sell",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3598.63,
+        "closePositionDetail": {
+          "entryPrice": 3589.48,
+          "grossProfitRaw": 2565,
+          "swapRaw": 0,
+          "commissionRaw": -50,
+          "balanceRaw": 106436,
+          "quoteToDepositConversionRate": 0.934369860965764,
+          "closedVolumeRawApiUnits": 300,
+          "moneyDigits": 2,
+          "pnlConversionFeeRaw": 0,
+          "grossProfitAccountCurrency": 25.65,
+          "swapAccountCurrency": 0,
+          "commissionAccountCurrency": -0.5,
+          "balanceAccountCurrency": 1064.36,
+          "pnlConversionFeeAccountCurrency": 0
+        }
+      },
+      {
+        "dealId": 352281135,
+        "orderId": 337441802,
+        "positionId": 312651506,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-22T15:26:53.199+00:00",
+        "executionTimestampUtc": "2026-12-22T15:26:53.487+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3611.17,
+        "tradeSide": "Sell",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3610.86,
+        "closePositionDetail": null
+      },
+      {
+        "dealId": 352298735,
+        "orderId": 337441804,
+        "positionId": 312651506,
+        "symbolId": 41,
+        "createTimestampUtc": "2026-12-22T15:54:28.253+00:00",
+        "executionTimestampUtc": "2026-12-22T15:54:28.471+00:00",
+        "volumeRawApiUnits": 300,
+        "volumeApiUnits": 3,
+        "filledVolumeRawApiUnits": 300,
+        "filledVolumeApiUnits": 3,
+        "executionPrice": 3602.24,
+        "tradeSide": "Buy",
+        "dealStatus": "Filled",
+        "commissionRaw": -25,
+        "commissionMoneyDigits": 2,
+        "commissionAccountCurrency": -0.25,
+        "baseToUsdConversionRate": 3602.24,
+        "closePositionDetail": {
+          "entryPrice": 3611.17,
+          "grossProfitRaw": 2503,
+          "swapRaw": 0,
+          "commissionRaw": -50,
+          "balanceRaw": 108889,
+          "quoteToDepositConversionRate": 0.934378591517711,
+          "closedVolumeRawApiUnits": 300,
+          "moneyDigits": 2,
+          "pnlConversionFeeRaw": 0,
+          "grossProfitAccountCurrency": 25.03,
+          "swapAccountCurrency": 0,
+          "commissionAccountCurrency": -0.5,
+          "balanceAccountCurrency": 1088.89,
+          "pnlConversionFeeAccountCurrency": 0
+        }
+      }
+    ]
+  },
+  "positionGroups": [
+    {
+      "grouping": "PositionId",
+      "groupId": 312273767,
+      "dealCount": 2,
+      "distinctPositionIds": [
+        312273767
+      ],
+      "distinctOrderIds": [
+        337054552,
+        337054555
+      ],
+      "deals": [
+        {
+          "dealId": 351887354,
+          "orderId": 337054552,
+          "positionId": 312273767,
+          "executionTimestampUtc": "2026-12-21T19:20:56.083+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3620.16,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        },
+        {
+          "dealId": 351887783,
+          "orderId": 337054555,
+          "positionId": 312273767,
+          "executionTimestampUtc": "2026-12-21T19:23:20.371+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3618.38,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 2,
+      "dealCommissionSumAccountCurrency": -0.50,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.00,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Observed close volume matches observed non-close fill volume; final position state is unverified."
+    },
+    {
+      "grouping": "PositionId",
+      "groupId": 312274435,
+      "dealCount": 2,
+      "distinctPositionIds": [
+        312274435
+      ],
+      "distinctOrderIds": [
+        337055430,
+        337055433
+      ],
+      "deals": [
+        {
+          "dealId": 351888118,
+          "orderId": 337055430,
+          "positionId": 312274435,
+          "executionTimestampUtc": "2026-12-21T19:25:31.816+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3617.71,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        },
+        {
+          "dealId": 351890175,
+          "orderId": 337055433,
+          "positionId": 312274435,
+          "executionTimestampUtc": "2026-12-21T19:36:34.724+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3619.57,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 2,
+      "dealCommissionSumAccountCurrency": -0.50,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.00,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Observed close volume matches observed non-close fill volume; final position state is unverified."
+    },
+    {
+      "grouping": "PositionId",
+      "groupId": 312280917,
+      "dealCount": 2,
+      "distinctPositionIds": [
+        312280917
+      ],
+      "distinctOrderIds": [
+        337065091,
+        337065092
+      ],
+      "deals": [
+        {
+          "dealId": 351899586,
+          "orderId": 337065091,
+          "positionId": 312280917,
+          "executionTimestampUtc": "2026-12-21T20:13:44.564+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3614.67,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        },
+        {
+          "dealId": 351938238,
+          "orderId": 337065092,
+          "positionId": 312280917,
+          "executionTimestampUtc": "2026-12-22T01:04:45.009+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3605.26,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 2,
+      "dealCommissionSumAccountCurrency": -0.50,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.00,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Observed close volume matches observed non-close fill volume; final position state is unverified."
+    },
+    {
+      "grouping": "PositionId",
+      "groupId": 312608855,
+      "dealCount": 2,
+      "distinctPositionIds": [
+        312608855
+      ],
+      "distinctOrderIds": [
+        337403023,
+        337403025
+      ],
+      "deals": [
+        {
+          "dealId": 352245704,
+          "orderId": 337403023,
+          "positionId": 312608855,
+          "executionTimestampUtc": "2026-12-22T13:53:45.59+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3580.49,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        },
+        {
+          "dealId": 352248919,
+          "orderId": 337403025,
+          "positionId": 312608855,
+          "executionTimestampUtc": "2026-12-22T14:04:44.093+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3589.43,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 2,
+      "dealCommissionSumAccountCurrency": -0.50,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.00,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Observed close volume matches observed non-close fill volume; final position state is unverified."
+    },
+    {
+      "grouping": "PositionId",
+      "groupId": 312612050,
+      "dealCount": 2,
+      "distinctPositionIds": [
+        312612050
+      ],
+      "distinctOrderIds": [
+        337407159,
+        337407161
+      ],
+      "deals": [
+        {
+          "dealId": 352249875,
+          "orderId": 337407159,
+          "positionId": 312612050,
+          "executionTimestampUtc": "2026-12-22T14:09:04.535+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3589.48,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        },
+        {
+          "dealId": 352254178,
+          "orderId": 337407161,
+          "positionId": 312612050,
+          "executionTimestampUtc": "2026-12-22T14:28:13.251+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3598.63,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 2,
+      "dealCommissionSumAccountCurrency": -0.50,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.00,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Observed close volume matches observed non-close fill volume; final position state is unverified."
+    },
+    {
+      "grouping": "PositionId",
+      "groupId": 312651506,
+      "dealCount": 2,
+      "distinctPositionIds": [
+        312651506
+      ],
+      "distinctOrderIds": [
+        337441802,
+        337441804
+      ],
+      "deals": [
+        {
+          "dealId": 352281135,
+          "orderId": 337441802,
+          "positionId": 312651506,
+          "executionTimestampUtc": "2026-12-22T15:26:53.487+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3611.17,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        },
+        {
+          "dealId": 352298735,
+          "orderId": 337441804,
+          "positionId": 312651506,
+          "executionTimestampUtc": "2026-12-22T15:54:28.471+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3602.24,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 2,
+      "dealCommissionSumAccountCurrency": -0.50,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.00,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Observed close volume matches observed non-close fill volume; final position state is unverified."
+    }
+  ],
+  "orderGroups": [
+    {
+      "grouping": "OrderId",
+      "groupId": 337054552,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312273767
+      ],
+      "distinctOrderIds": [
+        337054552
+      ],
+      "deals": [
+        {
+          "dealId": 351887354,
+          "orderId": 337054552,
+          "positionId": 312273767,
+          "executionTimestampUtc": "2026-12-21T19:20:56.083+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3620.16,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 0,
+      "closePositionDetailCommissionAmountsAccountCurrency": [],
+      "closePositionDetailCommissionSumAccountCurrency": null,
+      "dealMinusCloseDetailCommissionDifference": null,
+      "commissionComparisonStatus": "NoClosePositionDetailToCompare",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": null,
+      "closureAssessment": "Not assessed by order grouping."
+    },
+    {
+      "grouping": "OrderId",
+      "groupId": 337054555,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312273767
+      ],
+      "distinctOrderIds": [
+        337054555
+      ],
+      "deals": [
+        {
+          "dealId": 351887783,
+          "orderId": 337054555,
+          "positionId": 312273767,
+          "executionTimestampUtc": "2026-12-21T19:23:20.371+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3618.38,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.25,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": null,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Not assessed by order grouping."
+    },
+    {
+      "grouping": "OrderId",
+      "groupId": 337055430,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312274435
+      ],
+      "distinctOrderIds": [
+        337055430
+      ],
+      "deals": [
+        {
+          "dealId": 351888118,
+          "orderId": 337055430,
+          "positionId": 312274435,
+          "executionTimestampUtc": "2026-12-21T19:25:31.816+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3617.71,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 0,
+      "closePositionDetailCommissionAmountsAccountCurrency": [],
+      "closePositionDetailCommissionSumAccountCurrency": null,
+      "dealMinusCloseDetailCommissionDifference": null,
+      "commissionComparisonStatus": "NoClosePositionDetailToCompare",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": null,
+      "closureAssessment": "Not assessed by order grouping."
+    },
+    {
+      "grouping": "OrderId",
+      "groupId": 337055433,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312274435
+      ],
+      "distinctOrderIds": [
+        337055433
+      ],
+      "deals": [
+        {
+          "dealId": 351890175,
+          "orderId": 337055433,
+          "positionId": 312274435,
+          "executionTimestampUtc": "2026-12-21T19:36:34.724+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3619.57,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.25,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": null,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Not assessed by order grouping."
+    },
+    {
+      "grouping": "OrderId",
+      "groupId": 337065091,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312280917
+      ],
+      "distinctOrderIds": [
+        337065091
+      ],
+      "deals": [
+        {
+          "dealId": 351899586,
+          "orderId": 337065091,
+          "positionId": 312280917,
+          "executionTimestampUtc": "2026-12-21T20:13:44.564+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3614.67,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 0,
+      "closePositionDetailCommissionAmountsAccountCurrency": [],
+      "closePositionDetailCommissionSumAccountCurrency": null,
+      "dealMinusCloseDetailCommissionDifference": null,
+      "commissionComparisonStatus": "NoClosePositionDetailToCompare",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": null,
+      "closureAssessment": "Not assessed by order grouping."
+    },
+    {
+      "grouping": "OrderId",
+      "groupId": 337065092,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312280917
+      ],
+      "distinctOrderIds": [
+        337065092
+      ],
+      "deals": [
+        {
+          "dealId": 351938238,
+          "orderId": 337065092,
+          "positionId": 312280917,
+          "executionTimestampUtc": "2026-12-22T01:04:45.009+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3605.26,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.25,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": null,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Not assessed by order grouping."
+    },
+    {
+      "grouping": "OrderId",
+      "groupId": 337403023,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312608855
+      ],
+      "distinctOrderIds": [
+        337403023
+      ],
+      "deals": [
+        {
+          "dealId": 352245704,
+          "orderId": 337403023,
+          "positionId": 312608855,
+          "executionTimestampUtc": "2026-12-22T13:53:45.59+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3580.49,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 0,
+      "closePositionDetailCommissionAmountsAccountCurrency": [],
+      "closePositionDetailCommissionSumAccountCurrency": null,
+      "dealMinusCloseDetailCommissionDifference": null,
+      "commissionComparisonStatus": "NoClosePositionDetailToCompare",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": null,
+      "closureAssessment": "Not assessed by order grouping."
+    },
+    {
+      "grouping": "OrderId",
+      "groupId": 337403025,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312608855
+      ],
+      "distinctOrderIds": [
+        337403025
+      ],
+      "deals": [
+        {
+          "dealId": 352248919,
+          "orderId": 337403025,
+          "positionId": 312608855,
+          "executionTimestampUtc": "2026-12-22T14:04:44.093+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3589.43,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.25,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": null,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Not assessed by order grouping."
+    },
+    {
+      "grouping": "OrderId",
+      "groupId": 337407159,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312612050
+      ],
+      "distinctOrderIds": [
+        337407159
+      ],
+      "deals": [
+        {
+          "dealId": 352249875,
+          "orderId": 337407159,
+          "positionId": 312612050,
+          "executionTimestampUtc": "2026-12-22T14:09:04.535+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3589.48,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 0,
+      "closePositionDetailCommissionAmountsAccountCurrency": [],
+      "closePositionDetailCommissionSumAccountCurrency": null,
+      "dealMinusCloseDetailCommissionDifference": null,
+      "commissionComparisonStatus": "NoClosePositionDetailToCompare",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": null,
+      "closureAssessment": "Not assessed by order grouping."
+    },
+    {
+      "grouping": "OrderId",
+      "groupId": 337407161,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312612050
+      ],
+      "distinctOrderIds": [
+        337407161
+      ],
+      "deals": [
+        {
+          "dealId": 352254178,
+          "orderId": 337407161,
+          "positionId": 312612050,
+          "executionTimestampUtc": "2026-12-22T14:28:13.251+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3598.63,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.25,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": null,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Not assessed by order grouping."
+    },
+    {
+      "grouping": "OrderId",
+      "groupId": 337441802,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312651506
+      ],
+      "distinctOrderIds": [
+        337441802
+      ],
+      "deals": [
+        {
+          "dealId": 352281135,
+          "orderId": 337441802,
+          "positionId": 312651506,
+          "executionTimestampUtc": "2026-12-22T15:26:53.487+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3611.17,
+          "tradeSide": "Sell",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": null,
+          "closeMoneyDigits": null,
+          "closeCommissionAccountCurrency": null,
+          "closedVolumeRawApiUnits": null
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 0,
+      "closePositionDetailCommissionAmountsAccountCurrency": [],
+      "closePositionDetailCommissionSumAccountCurrency": null,
+      "dealMinusCloseDetailCommissionDifference": null,
+      "commissionComparisonStatus": "NoClosePositionDetailToCompare",
+      "observedNonCloseFilledVolumeRawApiUnits": 300,
+      "observedClosedVolumeRawApiUnits": null,
+      "closureAssessment": "Not assessed by order grouping."
+    },
+    {
+      "grouping": "OrderId",
+      "groupId": 337441804,
+      "dealCount": 1,
+      "distinctPositionIds": [
+        312651506
+      ],
+      "distinctOrderIds": [
+        337441804
+      ],
+      "deals": [
+        {
+          "dealId": 352298735,
+          "orderId": 337441804,
+          "positionId": 312651506,
+          "executionTimestampUtc": "2026-12-22T15:54:28.471+00:00",
+          "volumeRawApiUnits": 300,
+          "volumeApiUnits": 3,
+          "filledVolumeRawApiUnits": 300,
+          "filledVolumeApiUnits": 3,
+          "executionPrice": 3602.24,
+          "tradeSide": "Buy",
+          "dealStatus": "Filled",
+          "commissionRaw": -25,
+          "commissionMoneyDigits": 2,
+          "commissionAccountCurrency": -0.25,
+          "closeCommissionRaw": -50,
+          "closeMoneyDigits": 2,
+          "closeCommissionAccountCurrency": -0.5,
+          "closedVolumeRawApiUnits": 300
+        }
+      ],
+      "dealCommissionAmountCount": 1,
+      "dealCommissionSumAccountCurrency": -0.25,
+      "closePositionDetailCount": 1,
+      "closePositionDetailCommissionAmountsAccountCurrency": [
+        -0.5
+      ],
+      "closePositionDetailCommissionSumAccountCurrency": -0.5,
+      "dealMinusCloseDetailCommissionDifference": 0.25,
+      "commissionComparisonStatus": "Compared; single close detail only; no fee is added or inferred",
+      "observedNonCloseFilledVolumeRawApiUnits": null,
+      "observedClosedVolumeRawApiUnits": 300,
+      "closureAssessment": "Not assessed by order grouping."
+    }
+  ]
+}
