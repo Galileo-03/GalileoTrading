@@ -21,12 +21,13 @@ public sealed class CTraderDealHistoryExporter
         _outputRoot = outputRoot ?? ResolveDefaultOutputRoot();
     }
 
-    public string CreateRunDirectory(string instrumentCode)
+    public string CreateRunDirectory(string instrumentCode, string suffix = "deals")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(instrumentCode);
+        ArgumentException.ThrowIfNullOrWhiteSpace(suffix);
         string timestamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd'T'HHmmss.fffffff'Z'", CultureInfo.InvariantCulture) +
             "-" + Guid.NewGuid().ToString("N");
-        string directory = Path.Combine(_outputRoot, SanitizePathSegment(instrumentCode), timestamp + "-deals");
+        string directory = Path.Combine(_outputRoot, SanitizePathSegment(instrumentCode), timestamp + "-" + SanitizePathSegment(suffix));
         Directory.CreateDirectory(directory);
         return directory;
     }
@@ -40,6 +41,29 @@ public sealed class CTraderDealHistoryExporter
             JsonSerializer.Serialize(snapshot, JsonOptions), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         File.WriteAllText(Path.Combine(directory, "deals.csv"), WriteCsv(snapshot.Deals),
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        File.WriteAllText(Path.Combine(directory, "deal-export-status.csv"), WriteStatusCsv(snapshot),
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    public static string WriteStatusCsv(CTraderDealHistorySnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        var csv = new StringBuilder();
+        csv.AppendLine(string.Join(",", new[]
+        {
+            "Status", "AccountId", "SymbolId", "InstrumentCode", "AccountCurrency", "RequestedFromUtc",
+            "RequestedToUtcExclusive", "StartedAtUtc", "CompletedAtUtc", "ApiResponseDealCount", "MatchingDealCount",
+            "DuplicateDealIdCount", "ExcludedOtherSymbolOrOutOfRangeCount", "HasMore", "Error"
+        }.Select(EscapeCsv)));
+        object?[] values =
+        [
+            snapshot.Status, snapshot.AccountId, snapshot.SymbolId, snapshot.InstrumentCode, snapshot.AccountCurrency,
+            snapshot.RequestedFromUtc, snapshot.RequestedToUtcExclusive, snapshot.StartedAtUtc, snapshot.CompletedAtUtc,
+            snapshot.ApiResponseDealCount, snapshot.MatchingDealCount, snapshot.DuplicateDealIdCount,
+            snapshot.ExcludedOtherSymbolOrOutOfRangeCount, snapshot.HasMore, snapshot.Error
+        ];
+        csv.AppendLine(string.Join(",", values.Select(value => EscapeCsv(FormatValue(value)))));
+        return csv.ToString();
     }
 
     public static string WriteCsv(IReadOnlyList<CTraderDealSnapshot> deals)

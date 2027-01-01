@@ -20,7 +20,8 @@ public static class CTraderFinancialMetadataMapper
     {
         ArgumentNullException.ThrowIfNull(symbol);
 
-        CommissionRateInterpretation? commissionRate = symbol.HasPreciseTradingCommissionRate && symbol.HasCommissionType
+        CommissionRateInterpretation? commissionRate = symbol.HasPreciseTradingCommissionRate && symbol.HasCommissionType &&
+            (int)symbol.CommissionType is >= 1 and <= 4
             ? DecodeTradingCommissionRate((int)symbol.CommissionType, symbol.PreciseTradingCommissionRate)
             : null;
         decimal? pnlConversionFeeFraction = symbol.HasPnlConversionFeeRate

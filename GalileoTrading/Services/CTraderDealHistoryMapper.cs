@@ -5,6 +5,72 @@ namespace GalileoTrading.Services;
 
 public static class CTraderDealHistoryMapper
 {
+    public static CTraderDealHistorySnapshot MapHistory(
+        IEnumerable<ProtoOADeal> protocolDeals,
+        long accountId,
+        long symbolId,
+        string instrumentCode,
+        string accountCurrency,
+        DateTimeOffset fromUtc,
+        DateTimeOffset toUtcExclusive,
+        DateTimeOffset startedAtUtc,
+        DateTimeOffset completedAtUtc,
+        bool? hasMore)
+    {
+        ArgumentNullException.ThrowIfNull(protocolDeals);
+        var (normalizedFromUtc, normalizedToUtc) =
+            CTraderDealHistoryRequestUtilities.NormalizeAndValidateInterval(fromUtc, toUtcExclusive);
+        ProtoOADeal[] responseDeals = protocolDeals.ToArray();
+        ProtoOADeal[] matchingDeals = responseDeals
+            .Where(deal => deal.SymbolId == symbolId && deal.HasExecutionTimestamp &&
+                IsWithinUtcInterval(DateTimeOffset.FromUnixTimeMilliseconds(deal.ExecutionTimestamp), normalizedFromUtc, normalizedToUtc))
+            .OrderBy(deal => deal.ExecutionTimestamp)
+            .ThenBy(deal => deal.DealId)
+            .ToArray();
+        int duplicateDealIds = matchingDeals.Length - matchingDeals.Select(deal => deal.DealId).Distinct().Count();
+        string status = hasMore is null
+            ? "ApiResponseUnverifiable"
+            : hasMore.Value ? "ApiResponseIncomplete"
+            : duplicateDealIds > 0 ? "DuplicateDealIdsDetected"
+            : "Loaded";
+        var errors = new List<string>();
+        if (hasMore is null)
+            errors.Add("cTrader response neobsahovala povinné hasMore; úplnost exportu nelze potvrdit.");
+        else if (hasMore.Value)
+            errors.Add("cTrader oznámil další výsledky nad limit 10 000; rozhraní DealList SDK 1.4.4 neposkytuje offset ani další stránkovací token. Zkrať interval a spusť export znovu.");
+        if (duplicateDealIds > 0)
+            errors.Add($"cTrader vrátil {duplicateDealIds} duplicitních DealId; záznamy jsou zachovány a výsledek vyžaduje kontrolu.");
+        string? error = errors.Count == 0 ? null : string.Join(" ", errors);
+
+        return new CTraderDealHistorySnapshot
+        {
+            Status = status,
+            AccountId = accountId,
+            SymbolId = symbolId,
+            InstrumentCode = instrumentCode,
+            AccountCurrency = accountCurrency,
+            RequestedFromUtc = normalizedFromUtc,
+            RequestedToUtcExclusive = normalizedToUtc,
+            StartedAtUtc = startedAtUtc.ToUniversalTime(),
+            CompletedAtUtc = completedAtUtc.ToUniversalTime(),
+            ApiResponseDealCount = responseDeals.Length,
+            MatchingDealCount = matchingDeals.Length,
+            DuplicateDealIdCount = duplicateDealIds,
+            ExcludedOtherSymbolOrOutOfRangeCount = responseDeals.Length - matchingDeals.Length,
+            HasMore = hasMore,
+            Error = error,
+            Deals = matchingDeals.Select(Map).ToArray()
+        };
+    }
+
+    public static bool IsWithinUtcInterval(DateTimeOffset? timestamp, DateTimeOffset fromInclusive, DateTimeOffset toExclusive)
+    {
+        if (!timestamp.HasValue)
+            return false;
+        DateTimeOffset utc = timestamp.Value.ToUniversalTime();
+        return utc >= fromInclusive.ToUniversalTime() && utc < toExclusive.ToUniversalTime();
+    }
+
     public static CTraderDealSnapshot Map(ProtoOADeal? deal)
     {
         ArgumentNullException.ThrowIfNull(deal);
@@ -31,13 +97,13 @@ public static class CTraderDealHistoryMapper
             ExecutionTimestampUtc = deal.HasExecutionTimestamp
                 ? DateTimeOffset.FromUnixTimeMilliseconds(deal.ExecutionTimestamp)
                 : null,
-            VolumeRawApiUnits = deal.Volume,
-            VolumeApiUnits = deal.Volume / 100m,
-            FilledVolumeRawApiUnits = deal.FilledVolume,
-            FilledVolumeApiUnits = deal.FilledVolume / 100m,
+            VolumeRawApiUnits = deal.HasVolume ? deal.Volume : null,
+            VolumeApiUnits = deal.HasVolume ? deal.Volume / 100m : null,
+            FilledVolumeRawApiUnits = deal.HasFilledVolume ? deal.FilledVolume : null,
+            FilledVolumeApiUnits = deal.HasFilledVolume ? deal.FilledVolume / 100m : null,
             ExecutionPrice = deal.HasExecutionPrice ? (decimal)deal.ExecutionPrice : null,
-            TradeSide = deal.HasTradeSide ? deal.TradeSide.ToString() : "",
-            DealStatus = deal.HasDealStatus ? deal.DealStatus.ToString() : "",
+            TradeSide = deal.HasTradeSide ? deal.TradeSide.ToString() : null,
+            DealStatus = deal.HasDealStatus ? deal.DealStatus.ToString() : null,
             CommissionRaw = deal.HasCommission ? deal.Commission : null,
             CommissionMoneyDigits = deal.HasMoneyDigits ? deal.MoneyDigits : null,
             CommissionAccountCurrency = DecodeMoney(

@@ -2,7 +2,7 @@ namespace GalileoTrading.Models;
 
 public sealed record CTraderDealHistorySnapshot
 {
-    public string Status { get; init; } = "Loaded";
+    public string Status { get; init; } = "Unspecified";
     public long AccountId { get; init; }
     public long SymbolId { get; init; }
     public string InstrumentCode { get; init; } = "";
@@ -13,11 +13,11 @@ public sealed record CTraderDealHistorySnapshot
     public DateTimeOffset RequestedToUtcExclusive { get; init; }
     public DateTimeOffset StartedAtUtc { get; init; }
     public DateTimeOffset CompletedAtUtc { get; init; }
-    public int ApiResponseDealCount { get; init; }
-    public int MatchingDealCount { get; init; }
-    public int DuplicateDealIdCount { get; init; }
-    public int ExcludedOtherSymbolOrOutOfRangeCount { get; init; }
-    public bool HasMore { get; init; }
+    public int? ApiResponseDealCount { get; init; }
+    public int? MatchingDealCount { get; init; }
+    public int? DuplicateDealIdCount { get; init; }
+    public int? ExcludedOtherSymbolOrOutOfRangeCount { get; init; }
+    public bool? HasMore { get; init; }
     public string? Error { get; init; }
     public string Source { get; init; } = "ProtoOADealListReq; read-only account history";
     public IReadOnlyList<CTraderDealSnapshot> Deals { get; init; } = [];
@@ -31,13 +31,13 @@ public sealed record CTraderDealSnapshot
     public long SymbolId { get; init; }
     public DateTimeOffset? CreateTimestampUtc { get; init; }
     public DateTimeOffset? ExecutionTimestampUtc { get; init; }
-    public long VolumeRawApiUnits { get; init; }
-    public decimal VolumeApiUnits { get; init; }
-    public long FilledVolumeRawApiUnits { get; init; }
-    public decimal FilledVolumeApiUnits { get; init; }
+    public long? VolumeRawApiUnits { get; init; }
+    public decimal? VolumeApiUnits { get; init; }
+    public long? FilledVolumeRawApiUnits { get; init; }
+    public decimal? FilledVolumeApiUnits { get; init; }
     public decimal? ExecutionPrice { get; init; }
-    public string TradeSide { get; init; } = "";
-    public string DealStatus { get; init; } = "";
+    public string? TradeSide { get; init; }
+    public string? DealStatus { get; init; }
     public long? CommissionRaw { get; init; }
     public uint? CommissionMoneyDigits { get; init; }
     public decimal? CommissionAccountCurrency { get; init; }

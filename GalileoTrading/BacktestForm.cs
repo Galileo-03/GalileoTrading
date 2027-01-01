@@ -30,7 +30,7 @@ public partial class BacktestForm : Form
     private CandleChartPanel? _chart;
     private readonly Button _btnApplyOptimization = new() { Text = "Použít vybranou kombinaci", Enabled = false, AutoSize = true };
     private readonly Button _btnExportTrades = new() { Text = "Export obchodů CSV", Enabled = false, AutoSize = true };
-    private readonly Button _btnExportDeals = new() { Text = "Exportovat skutečné demo dealy (read-only)", AutoSize = true };
+    private readonly Button _btnExportDeals = new() { Text = "Exportovat diagnostiku financí/dealů (read-only)", AutoSize = true };
     private decimal _mainSplitRatio = 0.45m;
     private decimal _tradeSplitRatio = 0.45m;
     private decimal _chartSplitRatio = 0.35m;
@@ -129,7 +129,7 @@ public partial class BacktestForm : Form
 
     private async void btnHistoryDiagnostics_Click(object? sender, EventArgs e)
     {
-        if (_simulationCancellation is not null)
+        if (_simulationCancellation is not null || _dealExportCancellation is not null)
             return;
         if (_historyDiagnosticsCancellation is not null)
         {
@@ -174,6 +174,8 @@ public partial class BacktestForm : Form
 
     private async void btnExportDealHistory_Click(object? sender, EventArgs e)
     {
+        if (_simulationCancellation is not null || _historyDiagnosticsCancellation is not null)
+            return;
         if (_dealExportCancellation is not null)
         {
             _dealExportCancellation.Cancel();
@@ -193,39 +195,52 @@ public partial class BacktestForm : Form
 
         var cancellation = new CancellationTokenSource();
         _dealExportCancellation = cancellation;
-        var exporter = new CTraderDealHistoryExporter();
+        var exporter = new CTraderFinancialDiagnosticsExporter();
         string? directory = null;
         DateTimeOffset startedAtUtc = DateTimeOffset.UtcNow;
-        _btnExportDeals.Text = "Zrušit export dealů";
+        Guid runId = Guid.NewGuid();
+        CTraderInstrumentFinancialMetadataSnapshot? metadata = null;
+        CTraderDealHistorySnapshot? history = null;
+        _btnExportDeals.Text = "Zrušit diagnostiku financí/dealů";
+        btnRun.Enabled = false;
+        btnOptimize.Enabled = false;
+        btnHistoryDiagnostics.Enabled = false;
         try
         {
             if (!_api.IsConnected || !_api.IsDemoAccount || _api.AccountId != _accountId)
-                throw new InvalidOperationException("Export vyžaduje aktuálně připojený a autorizovaný demo účet se shodným AccountId.");
+                throw new InvalidOperationException("Diagnostika vyžaduje aktuálně připojený a autorizovaný demo účet se shodným AccountId.");
 
             directory = exporter.CreateRunDirectory(_instrument.Code);
-            lblStatus.Text = "Načítám read-only historii realizovaných dealů cTrader...";
-            CTraderDealHistorySnapshot snapshot = await _api.LoadDemoDealHistoryAsync(
+            lblStatus.Text = "Načítám read-only metadata instrumentu a historii demo dealů cTrader...";
+            metadata = await _api.LoadInstrumentFinancialMetadataAsync(
+                _accountId, _instrument.Id, _instrument.Code, cancellation.Token);
+            history = await _api.LoadDemoDealHistoryAsync(
                 _accountId, _instrument.Id, _instrument.Code, fromUtc, toUtcExclusive, cancellation.Token);
+            string status = history.Status == "Loaded" ? "Loaded" : "CompletedWithWarnings";
+            CTraderFinancialDiagnosticsRunSnapshot snapshot = CTraderFinancialDiagnosticsMapper.CreateRun(
+                runId, _accountId, _instrument.Id, _instrument.Code, startedAtUtc, DateTimeOffset.UtcNow,
+                fromUtc, toUtcExclusive, status, history.Error, metadata, history);
             exporter.Write(directory, snapshot);
             if (!IsDisposed)
             {
                 lblStatus.Text = snapshot.Status == "Loaded"
-                    ? $"Export skutečných demo dealů dokončen: {directory}"
-                    : $"Export dealů není úplný ({snapshot.Status}): {snapshot.Error} {directory}";
+                    ? $"Diagnostika finančních metadat a demo dealů dokončena: {directory}"
+                    : $"Diagnostika dokončena s upozorněním ({snapshot.Status}): {snapshot.Error} {directory}";
                 MessageBox.Show(this,
-                    $"Read-only export {snapshot.MatchingDealCount} dealů; API odpověď obsahovala {snapshot.ApiResponseDealCount} záznamů.\n" +
-                    $"Stav: {snapshot.Status}{(snapshot.Error is null ? "" : $"\n{snapshot.Error}")}\n{directory}",
-                    "Diagnostika dealů", MessageBoxButtons.OK,
+                    $"Read-only běh {snapshot.RunId}; exportováno {history.MatchingDealCount} dealů z {history.ApiResponseDealCount} záznamů API.\n" +
+                    $"Stav běhu: {snapshot.Status}; stav historie: {history.Status}{(snapshot.Error is null ? "" : $"\n{snapshot.Error}")}\n{directory}",
+                    "Diagnostika financí a dealů", MessageBoxButtons.OK,
                     snapshot.Status == "Loaded" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             }
         }
         catch (OperationCanceledException)
         {
-            string? diagnosticWriteError = directory is null ? null : TryWriteDealHistoryFailure(
-                exporter, directory, fromUtc, toUtcExclusive, startedAtUtc, "Cancelled", "Export byl zrušen uživatelem.");
+            string? diagnosticWriteError = directory is null ? null : TryWriteFinancialDiagnosticsFailure(
+                exporter, directory, runId, fromUtc, toUtcExclusive, startedAtUtc, metadata, history,
+                "Cancelled", "Diagnostiku zrušil uživatel.");
             if (!IsDisposed)
             {
-                lblStatus.Text = directory is null ? "Export dealů zrušen." : $"Export dealů zrušen; diagnostika: {directory}";
+                lblStatus.Text = directory is null ? "Diagnostika financí/dealů zrušena." : $"Diagnostika zrušena; neúplný běh: {directory}";
                 if (diagnosticWriteError is not null)
                     MessageBox.Show(this, $"Export byl zrušen, ale diagnostický soubor se nepodařilo zapsat: {diagnosticWriteError}",
                         "Chyba zápisu diagnostiky", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -233,15 +248,16 @@ public partial class BacktestForm : Form
         }
         catch (Exception exception)
         {
-            string? diagnosticWriteError = directory is null ? null : TryWriteDealHistoryFailure(
-                exporter, directory, fromUtc, toUtcExclusive, startedAtUtc, "ApiDealHistoryFailed", exception.Message);
+            string? diagnosticWriteError = directory is null ? null : TryWriteFinancialDiagnosticsFailure(
+                exporter, directory, runId, fromUtc, toUtcExclusive, startedAtUtc, metadata, history,
+                "Failed", exception.Message);
             if (!IsDisposed)
             {
-                lblStatus.Text = directory is null ? "Export dealů selhal." : $"Export dealů selhal; chyba je v diagnostice: {directory}";
-                MessageBox.Show(this, $"Read-only export dealů selhal: {exception.Message}" +
+                lblStatus.Text = directory is null ? "Diagnostika financí/dealů selhala." : $"Diagnostika selhala; chyba je v exportu: {directory}";
+                MessageBox.Show(this, $"Read-only diagnostika financí/dealů selhala: {exception.Message}" +
                     (directory is null ? "" : $"\nDiagnostika: {directory}") +
                     (diagnosticWriteError is null ? "" : $"\nZápis diagnostiky také selhal: {diagnosticWriteError}"),
-                    "Chyba exportu dealů", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    "Chyba diagnostiky", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
         finally
@@ -249,42 +265,46 @@ public partial class BacktestForm : Form
             _dealExportCancellation = null;
             cancellation.Dispose();
             if (!IsDisposed)
-                _btnExportDeals.Text = "Exportovat skutečné demo dealy (read-only)";
+            {
+                _btnExportDeals.Text = "Exportovat diagnostiku financí/dealů (read-only)";
+                SetBusy(false);
+            }
         }
     }
 
-    private CTraderDealHistorySnapshot CreateDealHistoryFailure(
-        DateTimeOffset fromUtc,
-        DateTimeOffset toUtcExclusive,
-        DateTimeOffset startedAtUtc,
-        string status,
-        string error) => new()
-        {
-            Status = status,
-            AccountId = _accountId,
-            SymbolId = _instrument.Id,
-            InstrumentCode = _instrument.Code,
-            AccountCurrency = _accountCurrency,
-            RequestedFromUtc = fromUtc,
-            RequestedToUtcExclusive = toUtcExclusive,
-            StartedAtUtc = startedAtUtc,
-            CompletedAtUtc = DateTimeOffset.UtcNow,
-            Error = error,
-            Deals = []
-        };
-
-    private string? TryWriteDealHistoryFailure(
-        CTraderDealHistoryExporter exporter,
+    private string? TryWriteFinancialDiagnosticsFailure(
+        CTraderFinancialDiagnosticsExporter exporter,
         string directory,
+        Guid runId,
         DateTimeOffset fromUtc,
         DateTimeOffset toUtcExclusive,
         DateTimeOffset startedAtUtc,
+        CTraderInstrumentFinancialMetadataSnapshot? metadata,
+        CTraderDealHistorySnapshot? history,
         string status,
         string error)
     {
         try
         {
-            exporter.Write(directory, CreateDealHistoryFailure(fromUtc, toUtcExclusive, startedAtUtc, status, error));
+            DateTimeOffset completedAtUtc = DateTimeOffset.UtcNow;
+            history ??= new CTraderDealHistorySnapshot
+            {
+                Status = status,
+                AccountId = _accountId,
+                SymbolId = _instrument.Id,
+                InstrumentCode = _instrument.Code,
+                AccountCurrency = _accountCurrency,
+                RequestedFromUtc = fromUtc,
+                RequestedToUtcExclusive = toUtcExclusive,
+                StartedAtUtc = startedAtUtc,
+                CompletedAtUtc = completedAtUtc,
+                Error = error,
+                Deals = []
+            };
+            CTraderFinancialDiagnosticsRunSnapshot snapshot = CTraderFinancialDiagnosticsMapper.CreateRun(
+                runId, _accountId, _instrument.Id, _instrument.Code, startedAtUtc, completedAtUtc,
+                fromUtc, toUtcExclusive, status, error, metadata, history);
+            exporter.Write(directory, snapshot);
             return null;
         }
         catch (Exception writeException)
@@ -295,7 +315,7 @@ public partial class BacktestForm : Form
 
     private async Task RunSimulationAsync(bool optimize)
     {
-        if (_simulationCancellation is not null || _historyDiagnosticsCancellation is not null)
+        if (_simulationCancellation is not null || _historyDiagnosticsCancellation is not null || _dealExportCancellation is not null)
             return;
 
         var cancellation = new CancellationTokenSource();

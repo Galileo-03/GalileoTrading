@@ -58,6 +58,10 @@ public sealed class CTraderDealHistoryMapperTests
         CTraderDealSnapshot missingCommission = CTraderDealHistoryMapper.Map(new ProtoOADeal());
         Assert.Null(missingCommission.CommissionRaw);
         Assert.Null(missingCommission.CommissionAccountCurrency);
+        Assert.Null(missingCommission.VolumeRawApiUnits);
+        Assert.Null(missingCommission.FilledVolumeRawApiUnits);
+        Assert.Null(missingCommission.TradeSide);
+        Assert.Null(missingCommission.DealStatus);
     }
 
     [Fact]

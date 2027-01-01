@@ -276,6 +276,71 @@ public sealed class CTraderApi : IDisposable
     public async Task<decimal> GetEffectiveLeverageAsync(long symbolId) =>
         (await GetInstrumentLeverageProfileAsync(symbolId)).EffectiveConservativeLeverage;
 
+    public async Task<CTraderInstrumentFinancialMetadataSnapshot> LoadInstrumentFinancialMetadataAsync(
+        long expectedAccountId,
+        long symbolId,
+        string instrumentCode,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        OpenClient? client = _client;
+        if (client is null || _accountId == 0 || !IsConnected)
+            throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
+        if (!IsDemoAccount || expectedAccountId != _accountId)
+            throw new InvalidOperationException("Diagnostika finančních metadat vyžaduje aktuálně autorizovaný demo účet.");
+        if (string.IsNullOrWhiteSpace(_accountCurrency))
+            throw new InvalidOperationException("Účetní měna demo účtu není načtena; finanční diagnostiku nelze bezpečně označit.");
+        if (symbolId <= 0 || !_symbolDetailsById.ContainsKey(symbolId))
+            throw new ArgumentOutOfRangeException(nameof(symbolId), "SymbolId nepatří do aktuálně autorizovaného účtu.");
+
+        InstrumentCatalogItem catalogItem = Symbols.FirstOrDefault(symbol => symbol.Id == symbolId)
+            ?? throw new InvalidOperationException($"cTrader neposkytl katalogové metadata instrumentu ID {symbolId}.");
+        if (!string.Equals(catalogItem.Code, instrumentCode, StringComparison.Ordinal))
+            throw new InvalidOperationException("Kód instrumentu neodpovídá aktuálnímu SymbolId.");
+
+        var symbolTask = client.OfType<ProtoOASymbolByIdRes>()
+            .Where(response => response.CtidTraderAccountId == expectedAccountId).FirstAsync().ToTask(cancellationToken);
+        var assetsTask = client.OfType<ProtoOAAssetListRes>()
+            .Where(response => response.CtidTraderAccountId == expectedAccountId).FirstAsync().ToTask(cancellationToken);
+        var symbolRequest = new ProtoOASymbolByIdReq { CtidTraderAccountId = expectedAccountId };
+        symbolRequest.SymbolId.Add(symbolId);
+        await client.SendMessage(symbolRequest, ProtoOAPayloadType.ProtoOaSymbolByIdReq);
+        cancellationToken.ThrowIfCancellationRequested();
+        await client.SendMessage(new ProtoOAAssetListReq { CtidTraderAccountId = expectedAccountId },
+            ProtoOAPayloadType.ProtoOaAssetListReq);
+
+        ProtoOASymbolByIdRes symbolResponse = await CTraderDealHistoryRequestUtilities.WaitForResponseAsync(
+            symbolTask, TimeSpan.FromSeconds(20), cancellationToken);
+        ProtoOAAssetListRes assetsResponse = await CTraderDealHistoryRequestUtilities.WaitForResponseAsync(
+            assetsTask, TimeSpan.FromSeconds(20), cancellationToken);
+        if (symbolResponse.CtidTraderAccountId != expectedAccountId)
+            throw new InvalidDataException("cTrader vrátil metadata instrumentu pro jiné ID účtu.");
+        ProtoOASymbol symbol = symbolResponse.Symbol.FirstOrDefault(item => item.SymbolId == symbolId)
+            ?? throw new InvalidDataException($"cTrader nevrátil požadovaný symbol ID {symbolId}.");
+
+        if (assetsResponse.CtidTraderAccountId != expectedAccountId)
+            throw new InvalidDataException("cTrader vrátil metadata aktiv pro jiné ID účtu.");
+        var assetsById = new Dictionary<long, ProtoOAAsset>();
+        foreach (ProtoOAAsset asset in assetsResponse.Asset)
+            assetsById.TryAdd(asset.AssetId, asset);
+        long? baseAssetId = _symbolAssetIdsById.TryGetValue(symbolId, out var catalogAssetIds)
+            ? catalogAssetIds.BaseAssetId : null;
+        long? quoteAssetId = _symbolAssetIdsById.TryGetValue(symbolId, out catalogAssetIds)
+            ? catalogAssetIds.QuoteAssetId : null;
+
+        return CTraderFinancialDiagnosticsMapper.MapInstrumentMetadata(
+            expectedAccountId,
+            _accountCurrency,
+            catalogItem.Code,
+            catalogItem.Name,
+            symbol,
+            baseAssetId,
+            quoteAssetId,
+            baseAssetId.HasValue && assetsById.TryGetValue(baseAssetId.Value, out ProtoOAAsset? baseAsset) ? baseAsset : null,
+            quoteAssetId.HasValue && assetsById.TryGetValue(quoteAssetId.Value, out ProtoOAAsset? quoteAsset) ? quoteAsset : null,
+            DateTimeOffset.UtcNow);
+    }
+
     public async Task<AccountSummary> LoadAccountSummaryAsync(Action<string> log)
     {
         if (_client is null || _accountId == 0)
@@ -724,14 +789,13 @@ public sealed class CTraderApi : IDisposable
             throw new InvalidOperationException("Historii dealů lze tímto diagnostickým exportem číst pouze z demo účtu.");
         if (expectedAccountId != _accountId)
             throw new InvalidOperationException("ID účtu v diagnostice neodpovídá aktuálně autorizovanému cTrader účtu.");
+        if (string.IsNullOrWhiteSpace(_accountCurrency))
+            throw new InvalidOperationException("Účetní měna demo účtu není načtena; dealové částky nelze bezpečně označit.");
         if (symbolId <= 0 || !_symbolDetailsById.ContainsKey(symbolId))
             throw new ArgumentOutOfRangeException(nameof(symbolId), "SymbolId nepatří do aktuálně autorizovaného účtu.");
         ArgumentException.ThrowIfNullOrWhiteSpace(instrumentCode);
 
-        DateTimeOffset fromUtc = fromInclusive.ToUniversalTime();
-        DateTimeOffset toUtc = toExclusive.ToUniversalTime();
-        if (fromUtc < DateTimeOffset.UnixEpoch || toUtc <= fromUtc)
-            throw new ArgumentOutOfRangeException(nameof(toExclusive), "Požadovaný UTC interval dealů není platný.");
+        var (fromUtc, toUtc) = CTraderDealHistoryRequestUtilities.NormalizeAndValidateInterval(fromInclusive, toExclusive);
 
         const long maximumSupportedTimestampMilliseconds = 2_147_483_646_000;
         long fromMilliseconds = fromUtc.ToUnixTimeMilliseconds();
@@ -753,45 +817,22 @@ public sealed class CTraderApi : IDisposable
             MaxRows = 10_000
         }, ProtoOAPayloadType.ProtoOaDealListReq);
 
-        ProtoOADealListRes response = await responseTask.WaitAsync(TimeSpan.FromSeconds(45), cancellationToken);
+        ProtoOADealListRes response = await CTraderDealHistoryRequestUtilities.WaitForResponseAsync(
+            responseTask, TimeSpan.FromSeconds(45), cancellationToken);
         DateTimeOffset completedAtUtc = DateTimeOffset.UtcNow;
         if (response.CtidTraderAccountId != expectedAccountId)
             throw new InvalidDataException("cTrader vrátil historii dealů pro jiné ID účtu.");
-
-        var matchingDeals = response.Deal
-            .Where(deal => deal.SymbolId == symbolId && deal.HasExecutionTimestamp &&
-                deal.ExecutionTimestamp >= fromMilliseconds && deal.ExecutionTimestamp < toMilliseconds)
-            .OrderBy(deal => deal.ExecutionTimestamp)
-            .ThenBy(deal => deal.DealId)
-            .ToArray();
-        int duplicateDealIds = matchingDeals.Length - matchingDeals.Select(deal => deal.DealId).Distinct().Count();
-        bool hasMore = response.HasHasMore && response.HasMore;
-        string status = !response.HasHasMore
-            ? "ApiResponseUnverifiable"
-            : hasMore ? "ApiResponseIncomplete" : "Loaded";
-        string? error = !response.HasHasMore
-            ? "cTrader response neobsahovala povinné hasMore; úplnost exportu nelze potvrdit."
-            : hasMore ? "cTrader oznámil další výsledky nad limit 10 000; zkrať časový interval a spusť export znovu." : null;
-
-        return new CTraderDealHistorySnapshot
-        {
-            Status = status,
-            AccountId = expectedAccountId,
-            SymbolId = symbolId,
-            InstrumentCode = instrumentCode,
-            AccountCurrency = _accountCurrency,
-            RequestedFromUtc = fromUtc,
-            RequestedToUtcExclusive = toUtc,
-            StartedAtUtc = startedAtUtc,
-            CompletedAtUtc = completedAtUtc,
-            ApiResponseDealCount = response.Deal.Count,
-            MatchingDealCount = matchingDeals.Length,
-            DuplicateDealIdCount = duplicateDealIds,
-            ExcludedOtherSymbolOrOutOfRangeCount = response.Deal.Count - matchingDeals.Length,
-            HasMore = hasMore,
-            Error = error,
-            Deals = matchingDeals.Select(CTraderDealHistoryMapper.Map).ToArray()
-        };
+        return CTraderDealHistoryMapper.MapHistory(
+            response.Deal,
+            expectedAccountId,
+            symbolId,
+            instrumentCode,
+            _accountCurrency,
+            fromUtc,
+            toUtc,
+            startedAtUtc,
+            completedAtUtc,
+            response.HasHasMore ? response.HasMore : null);
     }
 
     private async Task<string> GetAuthorizationCodeAsync(string clientId, string redirectUri)
