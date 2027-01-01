@@ -1,0 +1,49 @@
+{
+  "SymbolId": 21507,
+  "RequestedSymbolId": 21507,
+  "InstrumentCode": "JAPAN 225",
+  "InstrumentName": "JAPAN 225",
+  "MetadataCapturedAtUtc": "2027-01-01T17:14:48.0824058Z",
+  "MetadataSource": "cTrader ProtoOASymbol schedule/holiday snapshot; historical effective dates are not provided.",
+  "HistoricalValidityVerified": false,
+  "Periods": [
+    {
+      "EffectiveFromUtc": null,
+      "EffectiveToUtcExclusive": null,
+      "ScheduleTimeZone": "America/New_York",
+      "WeeklyIntervals": [
+        {
+          "StartSecond": 64800,
+          "EndSecond": 147595,
+          "StartDisplay": "Sunday 18:00:00",
+          "EndDisplay": "Monday 16:59:55"
+        },
+        {
+          "StartSecond": 151200,
+          "EndSecond": 233995,
+          "StartDisplay": "Monday 18:00:00",
+          "EndDisplay": "Tuesday 16:59:55"
+        },
+        {
+          "StartSecond": 237600,
+          "EndSecond": 320395,
+          "StartDisplay": "Tuesday 18:00:00",
+          "EndDisplay": "Wednesday 16:59:55"
+        },
+        {
+          "StartSecond": 324000,
+          "EndSecond": 406795,
+          "StartDisplay": "Wednesday 18:00:00",
+          "EndDisplay": "Thursday 16:59:55"
+        },
+        {
+          "StartSecond": 410400,
+          "EndSecond": 493195,
+          "StartDisplay": "Thursday 18:00:00",
+          "EndDisplay": "Friday 16:59:55"
+        }
+      ],
+      "Holidays": []
+    }
+  ]
+}
