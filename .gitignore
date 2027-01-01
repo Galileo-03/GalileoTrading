@@ -50,6 +50,8 @@ Generated\ Files/
 TestResults/*
 !TestResults/Backtests/
 !TestResults/Backtests/**
+!TestResults/HistoryDiagnostics/
+!TestResults/HistoryDiagnostics/**
 
 # NUnit
 *.VisualState.xml

@@ -67,6 +67,89 @@ public sealed class HistoricalM1IntegrityTests
     }
 
     [Fact]
+    public void Check_MarketOpeningFiveSecondsAfterMinuteStartCountsOverlappingMinute()
+    {
+        DateTime from = Utc(2026, 1, 5, 9, 0);
+        DateTime to = from.AddMinutes(1);
+        var calendar = Calendar(from, to, "UTC",
+            (Second(DayOfWeek.Monday, 9) + 5, Second(DayOfWeek.Monday, 9, 1)));
+
+        var result = Check(from, to, [CreateCandle(from)], [], calendar);
+
+        Assert.Equal(M1HistoryCompletenessStatus.Complete, result.Status);
+        Assert.Equal(1, result.ExpectedTradingMinuteCount);
+    }
+
+    [Fact]
+    public void Check_MarketClosingFiveSecondsBeforeMinuteEndCountsOverlappingMinute()
+    {
+        DateTime from = Utc(2026, 1, 5, 9, 0);
+        DateTime to = from.AddMinutes(1);
+        var calendar = Calendar(from, to, "UTC",
+            (Second(DayOfWeek.Monday, 9), Second(DayOfWeek.Monday, 9, 1) - 5));
+
+        var result = Check(from, to, [CreateCandle(from)], [], calendar);
+
+        Assert.Equal(M1HistoryCompletenessStatus.Complete, result.Status);
+        Assert.Equal(1, result.ExpectedTradingMinuteCount);
+    }
+
+    [Fact]
+    public void Check_OverlappingMinutesAcrossMidnightAndEndOfWeekAreExpected()
+    {
+        DateTime from = Utc(2026, 1, 10, 23, 59);
+        DateTime to = from.AddMinutes(2);
+        var calendar = Calendar(from, to, "UTC",
+            (Second(DayOfWeek.Saturday, 23, 59) + 55, SecondsPerWeek), (0, 5));
+        var candles = new[] { CreateCandle(from), CreateCandle(from.AddMinutes(1)) };
+
+        var result = Check(from, to, candles, [], calendar);
+
+        Assert.Equal(M1HistoryCompletenessStatus.Complete, result.Status);
+        Assert.Equal(2, result.ExpectedTradingMinuteCount);
+    }
+
+    [Fact]
+    public void Check_DstForwardAndBackwardTransitionsRespectActualUtcOverlap()
+    {
+        DateTime springFrom = Utc(2026, 3, 8, 6, 59);
+        DateTime springTo = springFrom.AddMinutes(2);
+        var springCalendar = Calendar(springFrom, springTo, "Eastern Standard Time",
+            (Second(DayOfWeek.Sunday, 1, 59) + 55, Second(DayOfWeek.Sunday, 2) + 5));
+        var spring = Check(springFrom, springTo, [CreateCandle(springFrom)], [], springCalendar);
+
+        DateTime fallFrom = Utc(2026, 11, 1, 5, 59);
+        DateTime fallTo = fallFrom.AddMinutes(2);
+        var fallCalendar = Calendar(fallFrom, fallTo, "Eastern Standard Time",
+            (Second(DayOfWeek.Sunday, 1) + 5, Second(DayOfWeek.Sunday, 1) + 10));
+        var fall = Check(fallFrom, fallTo, [CreateCandle(fallFrom.AddMinutes(1))], [], fallCalendar);
+
+        Assert.Equal(M1HistoryCompletenessStatus.Complete, spring.Status);
+        Assert.Equal(1, spring.ExpectedTradingMinuteCount);
+        Assert.Equal(M1HistoryCompletenessStatus.Complete, fall.Status);
+        Assert.Equal(1, fall.ExpectedTradingMinuteCount);
+    }
+
+    [Fact]
+    public void Check_InstrumentsInDifferentTimezonesUseTheirOwnLocalSession()
+    {
+        DateTime from = Utc(2026, 1, 5, 9, 0);
+        DateTime to = from.AddMinutes(1);
+        var utcCalendar = Calendar(from, to, "UTC",
+            (Second(DayOfWeek.Monday, 9), Second(DayOfWeek.Monday, 10)));
+        var easternCalendar = Calendar(from, to, "Eastern Standard Time",
+            (Second(DayOfWeek.Monday, 4), Second(DayOfWeek.Monday, 5)));
+
+        var utcResult = Check(from, to, [CreateCandle(from)], [], utcCalendar);
+        var easternResult = Check(from, to, [CreateCandle(from)], [], easternCalendar);
+
+        Assert.Equal(M1HistoryCompletenessStatus.Complete, utcResult.Status);
+        Assert.Equal(M1HistoryCompletenessStatus.Complete, easternResult.Status);
+        Assert.Equal(1, utcResult.ExpectedTradingMinuteCount);
+        Assert.Equal(1, easternResult.ExpectedTradingMinuteCount);
+    }
+
+    [Fact]
     public void Check_HolidayClosureIsExcludedFromExpectedMinutes()
     {
         DateTime from = Utc(2026, 12, 25, 9, 0);
@@ -228,6 +311,7 @@ public sealed class HistoricalM1IntegrityTests
         DateTime to = from.AddMinutes(3);
         CandleRow[] existing = [CreateCandle(from), CreateCandle(from.AddMinutes(2))];
         await database.SaveCandlesAsync(7, 42, "TEST", existing);
+        CandleRow[] persistedBefore = (await database.LoadCandlesAsync(7, 42, "M1", from, to.AddTicks(-1))).ToArray();
         var requested = new List<(DateTimeOffset From, DateTimeOffset To)>();
         var service = new HistoricalM1IntegrityService();
 
@@ -246,6 +330,16 @@ public sealed class HistoricalM1IntegrityTests
         Assert.Equal(3, result.Candles.Count);
         Assert.Contains(result.Candles, candle => candle.TimeUtc == existing[0].TimeUtc);
         Assert.Contains(result.Candles, candle => candle.TimeUtc == existing[1].TimeUtc);
+        CandleRow[] persistedAfter = (await database.LoadCandlesAsync(7, 42, "M1", from, to.AddTicks(-1))).ToArray();
+        foreach (CandleRow before in persistedBefore)
+        {
+            CandleRow after = Assert.Single(persistedAfter, candle => candle.TimeUtc == before.TimeUtc);
+            Assert.Equal(before.Open, after.Open);
+            Assert.Equal(before.High, after.High);
+            Assert.Equal(before.Low, after.Low);
+            Assert.Equal(before.Close, after.Close);
+            Assert.Equal(before.TickVolume, after.TickVolume);
+        }
 
         var secondRun = await service.CheckAndRepairAsync(database, 7, 42, "TEST", from, to,
             Calendar(from, to, "UTC", (Second(DayOfWeek.Monday, 9), Second(DayOfWeek.Monday, 9, 3))) with { SymbolId = 42 },
@@ -284,6 +378,37 @@ public sealed class HistoricalM1IntegrityTests
         Assert.Equal(M1HistoryCompletenessStatus.Unverifiable, secondRun.Verification.Status);
         Assert.Equal(2, secondRun.Verification.CoveredMinuteWithoutCandleCount);
         Assert.Empty(secondRun.Verification.MissingIntervals);
+    }
+
+    [Fact]
+    public async Task CheckAndRepairAsync_EmptyDatabaseWithUnverifiedCalendarDoesNotFetchFullRange()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTime from = Utc(2026, 1, 5, 9, 0);
+        DateTime to = from.AddDays(1);
+        var calendar = new TradingCalendarSnapshot
+        {
+            SymbolId = 45,
+            CapturedAtUtc = to.AddDays(1),
+            Source = "cTrader current symbol snapshot",
+            Periods = [new TradingCalendarPeriodSnapshot
+            {
+                ScheduleTimeZone = "UTC",
+                WeeklyIntervals = [new TradingSessionIntervalSnapshot(
+                    Second(DayOfWeek.Monday, 9), Second(DayOfWeek.Monday, 10))]
+            }]
+        };
+
+        var result = await new HistoricalM1IntegrityService().CheckAndRepairAsync(database, 7, 45, "EMPTY",
+            from, to, calendar,
+            (_, _, _) => throw new InvalidOperationException("An unverifiable calendar must not trigger a broad fetch."),
+            CancellationToken.None);
+
+        Assert.Empty(result.Candles);
+        Assert.Equal(M1HistoryCompletenessStatus.Unverifiable, result.Verification.Status);
+        Assert.Contains("historické datum účinnosti", result.Verification.Diagnostic);
     }
 
     [Fact]
@@ -386,4 +511,5 @@ public sealed class HistoricalM1IntegrityTests
     }
 
     private const uint SecondsPerDay = 24 * 60 * 60;
+    private const uint SecondsPerWeek = 7 * SecondsPerDay;
 }

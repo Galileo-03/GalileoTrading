@@ -154,14 +154,6 @@ public partial class BacktestForm : Form
             cancellationToken.ThrowIfCancellationRequested();
             _candles = candles;
 
-            if (candles.Count == 0)
-            {
-                lblStatus.Text = "Není uložená M1 historie pro tento instrument. Nejprve načti data.";
-                gridTrades.DataSource = null;
-                gridOptimization.DataSource = null;
-                return;
-            }
-
             SaveParameters();
             bool wasApiConnected = _api.IsConnected;
             lblStatus.Text = wasApiConnected
@@ -176,28 +168,59 @@ public partial class BacktestForm : Form
             }
 
             RefreshInstrumentMetadataFromApi();
-            var historyIntegrity = await new HistoricalM1IntegrityService().CheckAndRepairAsync(
-                _database,
-                _accountId,
-                _instrument.Id,
-                _instrument.Code,
-                from,
-                toExclusive,
-                _instrument.FinancialMetadata?.TradingCalendar,
-                (requestFrom, requestTo, token) => _api.LoadM1Async(
+            TradingCalendarSnapshot? tradingCalendar = _instrument.FinancialMetadata?.TradingCalendar;
+            var diagnosticsExporter = new HistoricalM1DiagnosticsExporter();
+            HistoricalM1DiagnosticsRun diagnosticsRun = await diagnosticsExporter.CaptureBeforeAsync(
+                _database, _accountId, _instrument.Id, _instrument.Code, _instrument.Name,
+                from, toExclusive, tradingCalendar, cancellationToken);
+            HistoricalM1IntegrityLoadResult historyIntegrity;
+            try
+            {
+                historyIntegrity = await new HistoricalM1IntegrityService().CheckAndRepairAsync(
+                    _database,
+                    _accountId,
                     _instrument.Id,
-                    requestFrom,
-                    requestTo,
-                    message =>
-                    {
-                        if (!IsDisposed && !Disposing)
-                            lblStatus.Text = message;
-                    },
-                    token),
-                cancellationToken);
+                    _instrument.Code,
+                    from,
+                    toExclusive,
+                    tradingCalendar,
+                    (requestFrom, requestTo, token) => _api.LoadM1Async(
+                        _instrument.Id,
+                        requestFrom,
+                        requestTo,
+                        message =>
+                        {
+                            if (!IsDisposed && !Disposing)
+                                lblStatus.Text = message;
+                        },
+                        token),
+                    cancellationToken);
+            }
+            catch (Exception checkException)
+            {
+                try
+                {
+                    await diagnosticsExporter.CaptureAfterAsync(_database, diagnosticsRun,
+                        "CheckAndRepairAsync selhalo: " + checkException.Message, CancellationToken.None);
+                }
+                catch (Exception exportException)
+                {
+                    throw new AggregateException("Kontrola historie selhala a její diagnostický export se také nezdařil.",
+                        checkException, exportException);
+                }
+                throw;
+            }
+            await diagnosticsExporter.CaptureAfterAsync(_database, diagnosticsRun,
+                $"CheckAndRepairAsync dokončeno: {historyIntegrity.Verification.StatusText}. " +
+                historyIntegrity.Verification.Diagnostic, CancellationToken.None);
             candles = historyIntegrity.Candles;
             _candles = candles;
             _historyVerification = historyIntegrity.Verification;
+            if (candles.Count == 0)
+                throw new InvalidOperationException(
+                    $"Pro {_instrument.Code} nejsou v SQLite dostupné žádné M1 svíčky. Stav historie: " +
+                    $"{_historyVerification.StatusText} — {_historyVerification.Diagnostic} " +
+                    $"Diagnostika: {diagnosticsRun.DirectoryPath}");
             if (_instrument.SpreadPips <= 0m)
                 throw new InvalidOperationException(
                     $"Instrument {_instrument.Code}: chybí kladný explicitně nastavený modelový spread. Backtest nepoužije nulový spread jako implicitní náhradu; nastav spread v konfiguraci instrumentu.");

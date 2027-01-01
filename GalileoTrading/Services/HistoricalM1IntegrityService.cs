@@ -420,16 +420,25 @@ public sealed class HistoricalM1IntegrityService
 
     private static bool IsTradingMinute(DateTime minuteUtc, ValidatedPeriod period)
     {
-        DateTime local = TimeZoneInfo.ConvertTimeFromUtc(minuteUtc, period.TimeZone);
-        uint secondOfWeek = (uint)local.DayOfWeek * SecondsPerDay +
-            (uint)local.TimeOfDay.TotalSeconds;
-        if (!period.Intervals.Any(interval =>
-                interval.StartSecond <= secondOfWeek && secondOfWeek < interval.EndSecond))
+        DateTime minuteEndUtc = minuteUtc.AddMinutes(1);
+        for (DateTime secondUtc = minuteUtc; secondUtc < minuteEndUtc; secondUtc = secondUtc.AddSeconds(1))
+        {
+            if (IsTradingSecond(secondUtc, period))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsTradingSecond(DateTime secondUtc, ValidatedPeriod period)
+    {
+        DateTime local = TimeZoneInfo.ConvertTimeFromUtc(secondUtc, period.TimeZone);
+        uint secondOfWeek = (uint)local.DayOfWeek * SecondsPerDay + (uint)local.TimeOfDay.TotalSeconds;
+        if (!period.Intervals.Any(interval => interval.StartSecond <= secondOfWeek && secondOfWeek < interval.EndSecond))
             return false;
 
         foreach (ValidatedHoliday holiday in period.Holidays)
         {
-            DateTime holidayLocal = TimeZoneInfo.ConvertTimeFromUtc(minuteUtc, holiday.TimeZone);
+            DateTime holidayLocal = TimeZoneInfo.ConvertTimeFromUtc(secondUtc, holiday.TimeZone);
             DateOnly date = DateOnly.FromDateTime(holidayLocal);
             bool matchingDate = holiday.IsRecurring
                 ? date.Month == holiday.Date.Month && date.Day == holiday.Date.Day
