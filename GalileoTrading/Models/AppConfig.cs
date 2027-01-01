@@ -186,6 +186,8 @@ public sealed class AccountSummary
     public int MissingUnrealizedPnlPositionCount { get; set; }
     public int DuplicateUnrealizedPnlPositionIdCount { get; set; }
     public int UnexpectedUnrealizedPnlPositionIdCount { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<OpenPosition> OpenPositionsWithUnrealizedPnl { get; set; } = [];
     public decimal ManagerBonus { get; set; }
     public decimal IbBonus { get; set; }
     public decimal NonWithdrawableBonus { get; set; }

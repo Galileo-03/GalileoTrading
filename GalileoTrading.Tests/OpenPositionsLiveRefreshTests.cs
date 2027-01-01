@@ -121,6 +121,89 @@ public sealed class OpenPositionsLiveRefreshTests
     }
 
     [Fact]
+    public void PnlScheduler_UsesMinimumIntervalAndCoalescesDeferredTicks()
+    {
+        var scheduler = new PositionPnlRefreshScheduler(TimeSpan.FromMilliseconds(2500));
+        DateTimeOffset start = DateTimeOffset.Parse("2027-01-01T10:00:00Z");
+
+        Assert.False(scheduler.Request());
+        Assert.True(scheduler.TryStart(start));
+        Assert.False(scheduler.Request());
+        Assert.True(scheduler.Request());
+        Assert.True(scheduler.Request());
+        Assert.False(scheduler.TryStart(start.AddMilliseconds(2499)));
+        Assert.Equal(TimeSpan.FromMilliseconds(1), scheduler.GetDelayUntilNextRequest(start.AddMilliseconds(2499)));
+        Assert.Equal(2, scheduler.CoalescedRequestCount);
+        Assert.True(scheduler.TryStart(start.AddMilliseconds(2500)));
+        Assert.False(scheduler.HasPending);
+    }
+
+    [Fact]
+    public void PnlScheduler_RunsOneCoalescedFollowUpAfterInFlightRequestReleases()
+    {
+        var scheduler = new PositionPnlRefreshScheduler(TimeSpan.FromMilliseconds(2500));
+        var gate = new NonOverlappingRefreshGate();
+        DateTimeOffset start = DateTimeOffset.UtcNow;
+        scheduler.Request();
+        Assert.True(gate.TryEnter());
+        Assert.True(scheduler.TryStart(start));
+
+        Assert.False(scheduler.Request());
+        Assert.True(scheduler.Request());
+        Assert.False(gate.TryEnter());
+        gate.Exit();
+
+        Assert.True(gate.TryEnter());
+        Assert.True(scheduler.TryStart(start.AddMilliseconds(2500)));
+        gate.Exit();
+        Assert.Equal(1, scheduler.CoalescedRequestCount);
+    }
+
+    [Fact]
+    public void PnlDiagnostics_ReportTimerCadenceGateWaitAndRequestDurationAsMinuteSummary()
+    {
+        var diagnostics = new PositionPnlRefreshDiagnostics();
+        DateTimeOffset start = DateTimeOffset.UtcNow;
+        diagnostics.RecordTimerTick(start);
+        diagnostics.RecordTimerTick(start.AddMilliseconds(2500));
+        diagnostics.RecordDeferred(PositionPnlRefreshBlockReason.AccountRefresh);
+        diagnostics.RecordDeferred(PositionPnlRefreshBlockReason.PositionsRefresh);
+        diagnostics.RecordDeferred(PositionPnlRefreshBlockReason.RequestInProgress);
+        diagnostics.RecordCoalescedTick();
+        diagnostics.RecordApiRequest(new PositionPnlApiTiming(
+            "periodic", start.AddMilliseconds(900), TimeSpan.FromMilliseconds(30),
+            start.AddSeconds(1), start.AddSeconds(1.12),
+            TimeSpan.FromMilliseconds(120), true, false, ""));
+
+        Assert.False(diagnostics.TryCreateSummary(start.AddSeconds(59), out _));
+        Assert.True(diagnostics.TryCreateSummary(start.AddMinutes(1), out string summary));
+        Assert.Contains("avg interval 2500 ms", summary);
+        Assert.Contains("API=1 (1.0/min; periodic=1; fail=0 [none])", summary);
+        Assert.Contains("account gate wait avg/max=30/30 ms", summary);
+        Assert.Contains("request avg/max=120/120 ms", summary);
+        Assert.Contains("deferred account/positions/in-flight/min-interval=1/1/1/0, coalesced=1", summary);
+        string expectedLastTimes = string.Join("/", start.AddMilliseconds(900).ToString("HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
+            start.AddSeconds(1).ToString("HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
+            start.AddSeconds(1.12).ToString("HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture));
+        Assert.Contains($"last request start/send/response UTC={expectedLastTimes}", summary);
+    }
+
+    [Fact]
+    public void PnlDiagnostics_DistinguishTimeoutAndApiError()
+    {
+        var diagnostics = new PositionPnlRefreshDiagnostics();
+        DateTimeOffset start = DateTimeOffset.UtcNow;
+        diagnostics.RecordApiRequest(new PositionPnlApiTiming(
+            "periodic", start, TimeSpan.Zero, start, null, TimeSpan.FromSeconds(20), false, false, "timeout"));
+        diagnostics.RecordApiRequest(new PositionPnlApiTiming(
+            "account", start, TimeSpan.Zero, start, start.AddMilliseconds(5),
+            TimeSpan.FromMilliseconds(5), false, false, "api-error"));
+
+        Assert.True(diagnostics.TryCreateSummary(start.AddMinutes(1), out string summary));
+        Assert.Contains("fail=2 [api-error=1, timeout=1]", summary);
+    }
+
+    [Fact]
     public void RefreshSession_CancelsOnStopAndRejectsLateGenerationAfterRestart()
     {
         using var session = new PositionRefreshSession();

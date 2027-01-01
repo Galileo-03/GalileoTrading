@@ -6,6 +6,7 @@ namespace GalileoTrading;
 
 public partial class MainForm : Form
 {
+    private const int PositionPnlRefreshIntervalMilliseconds = 2500;
     private readonly ConfigStore _configStore = null!;
     private readonly HistoryDatabase _database = null!;
     private readonly CTraderApi _api = null!;
@@ -18,6 +19,9 @@ public partial class MainForm : Form
     private readonly Dictionary<long, (SpotQuote Quote, int ConnectionGeneration)> _positionQuotes = [];
     private readonly Dictionary<long, IDisposable> _positionSpotSubscriptions = [];
     private readonly NonOverlappingRefreshGate _positionPnlRefreshGate = new();
+    private readonly PositionPnlRefreshScheduler _positionPnlRefreshScheduler =
+        new(TimeSpan.FromMilliseconds(2500));
+    private readonly PositionPnlRefreshDiagnostics _positionPnlRefreshDiagnostics = new();
     private readonly PositionRefreshSession _positionRefreshSession = new();
     private long _positionSnapshotVersion;
     private int _connectionGeneration => _positionRefreshSession.Generation;
@@ -41,6 +45,7 @@ public partial class MainForm : Form
         _configStore = configStore ?? throw new ArgumentNullException(nameof(configStore));
         _database = database ?? throw new ArgumentNullException(nameof(database));
         _api = new CTraderApi();
+        _api.PositionPnlApiRequestCompleted += Api_PositionPnlApiRequestCompleted;
         InitializeRuntime();
     }
 
@@ -208,13 +213,15 @@ public partial class MainForm : Form
             await _api.ConnectAsync(txtClientId.Text.Trim(), secret, txtRedirectUri.Text.Trim(), refresh, Log, forceOAuth);
             _config.ProtectedRefreshToken = ConfigStore.Protect(_api.GetRefreshTokenFromLastConnection());
             SaveConfig();
-            await RefreshAccountAsync();
+            AccountSummary? accountSummary = await RefreshAccountAsync();
             if (string.IsNullOrWhiteSpace(_api.AccountCurrency))
                 throw new InvalidOperationException("cTrader neposkytl měnu depozitního účtu; katalog instrumentů nebyl aktualizován.");
             SetConnected(true);
-            StartPositionUpdateSession();
+            if (_positionRefreshSession.Cancellation is null)
+                StartPositionUpdateSession();
             RefreshInstrumentGrid();
-            await RefreshPositionsAsync();
+            if (accountSummary is null)
+                await RefreshPositionsAsync();
             await BackfillWatchedHistoryAsync();
             Log("Přihlášení dokončeno. Poloautomatické návrhy vyžadují Globální povolení, Auto a Schvalovat.");
 
@@ -598,7 +605,6 @@ public partial class MainForm : Form
                 if (!_api.IsConnected || _api.AccountId == 0)
                     break;
 
-                MarkPositionPnlUnavailable("Aktualizuji otevřené pozice…");
                 try
                 {
                     IReadOnlyList<OpenPosition> positions = await _api.LoadOpenPositionsAsync(
@@ -612,6 +618,8 @@ public partial class MainForm : Form
                     }
 
                     ApplyPositionSnapshot(positions);
+                    if (positions.All(position => position.UnrealizedPnlIsAvailable))
+                        _positionPnlRefreshScheduler.MarkSatisfied();
                     await RefreshPositionSpotSubscriptionsAsync(positions, connectionGeneration, cancellationToken);
                     if (connectionGeneration == _connectionGeneration && !cancellationToken.IsCancellationRequested && _api.IsConnected)
                     {
@@ -625,6 +633,8 @@ public partial class MainForm : Form
                 }
                 catch (Exception ex)
                 {
+                    if (connectionGeneration == _connectionGeneration && !_isClosing)
+                        MarkPositionPnlUnavailable("P/L nelze ověřit: načtení otevřených pozic selhalo.");
                     Log("CHYBA otevřených pozic: " + ex.Message);
                     if (showErrorsForNextRequest)
                         ShowError("Načtení otevřených obchodů se nezdařilo", ex);
@@ -640,24 +650,65 @@ public partial class MainForm : Form
             _refreshingPositions = false;
             _positionSnapshotShowErrorsRequested = false;
             btnRefreshPositions.Enabled = _api.IsConnected && btnConnect.Enabled;
+            await TryStartPendingPositionPnlRefreshAsync();
         }
     }
 
     private async void positionPnlRefreshTimer_Tick(object? sender, EventArgs e)
     {
+        positionPnlRefreshTimer.Interval = PositionPnlRefreshIntervalMilliseconds;
+        _positionPnlRefreshDiagnostics.RecordTimerTick(DateTimeOffset.UtcNow);
         await RefreshPositionPnlAsync();
+        TryLogPositionPnlDiagnostics();
     }
 
     private async Task RefreshPositionPnlAsync()
     {
-        if (_isClosing || !_api.IsConnected || _api.AccountId == 0 ||
-            _refreshingPositions || _refreshingAccount || !_positionPnlRefreshGate.TryEnter())
+        if (_isClosing || !_api.IsConnected || _api.AccountId == 0)
             return;
+
+        if (_positionPnlRefreshScheduler.Request())
+            _positionPnlRefreshDiagnostics.RecordCoalescedTick();
+        await TryStartPendingPositionPnlRefreshAsync();
+    }
+
+    private async Task TryStartPendingPositionPnlRefreshAsync()
+    {
+        if (!_positionPnlRefreshScheduler.HasPending || _isClosing || !_api.IsConnected || _api.AccountId == 0)
+            return;
+
+        if (_refreshingAccount || _refreshingPositions)
+        {
+            _positionPnlRefreshDiagnostics.RecordDeferred(_refreshingAccount
+                ? PositionPnlRefreshBlockReason.AccountRefresh
+                : PositionPnlRefreshBlockReason.PositionsRefresh);
+            return;
+        }
+
+        if (!_positionPnlRefreshGate.TryEnter())
+        {
+            _positionPnlRefreshDiagnostics.RecordDeferred(PositionPnlRefreshBlockReason.RequestInProgress);
+            return;
+        }
+
+        DateTimeOffset requestStartUtc = DateTimeOffset.UtcNow;
+        if (!_positionPnlRefreshScheduler.TryStart(requestStartUtc))
+        {
+            _positionPnlRefreshGate.Exit();
+            if (_positionPnlRefreshScheduler.HasPending)
+            {
+                _positionPnlRefreshDiagnostics.RecordDeferred(PositionPnlRefreshBlockReason.MinimumInterval);
+                SchedulePendingPositionPnlRefresh();
+            }
+            return;
+        }
 
         var sessionCancellation = _positionRefreshSession.Cancellation;
         if (sessionCancellation is null)
         {
+            _positionPnlRefreshScheduler.Request();
             _positionPnlRefreshGate.Exit();
+            SchedulePendingPositionPnlRefresh();
             return;
         }
 
@@ -666,7 +717,6 @@ public partial class MainForm : Form
         OpenPosition[] requestedPositions = _openPositions.ToArray();
         try
         {
-            MarkPositionPnlUnavailable("Aktualizace P/L probíhá…");
             PositionUnrealizedPnlMapping mapping = await _api.LoadOpenPositionUnrealizedPnlAsync(
                 requestedPositions, sessionCancellation.Token);
             if (!IsCurrentPositionPnlRequest(connectionGeneration, snapshotVersion, sessionCancellation))
@@ -701,7 +751,37 @@ public partial class MainForm : Form
         finally
         {
             _positionPnlRefreshGate.Exit();
+            SchedulePendingPositionPnlRefresh();
         }
+    }
+
+    private void SchedulePendingPositionPnlRefresh()
+    {
+        if (!_positionPnlRefreshScheduler.HasPending || _isClosing || !_api.IsConnected ||
+            _refreshingAccount || _refreshingPositions || _positionRefreshSession.Cancellation is null)
+            return;
+
+        TimeSpan delay = _positionPnlRefreshScheduler.GetDelayUntilNextRequest(DateTimeOffset.UtcNow);
+        int delayMilliseconds = delay <= TimeSpan.Zero
+            ? 1
+            : Math.Clamp((int)Math.Ceiling(delay.TotalMilliseconds), 1, PositionPnlRefreshIntervalMilliseconds);
+        positionPnlRefreshTimer.Stop();
+        positionPnlRefreshTimer.Interval = delayMilliseconds;
+        positionPnlRefreshTimer.Start();
+    }
+
+    private void Api_PositionPnlApiRequestCompleted(PositionPnlApiTiming timing)
+    {
+        if (timing.RequestSentAtUtc.HasValue)
+            _positionPnlRefreshScheduler.RecordApiRequestSentAt(timing.RequestSentAtUtc.Value);
+        _positionPnlRefreshDiagnostics.RecordApiRequest(timing);
+        TryLogPositionPnlDiagnostics();
+    }
+
+    private void TryLogPositionPnlDiagnostics()
+    {
+        if (_positionPnlRefreshDiagnostics.TryCreateSummary(DateTimeOffset.UtcNow, out string summary))
+            Log(summary);
     }
 
     private bool IsCurrentPositionPnlRequest(
@@ -1017,6 +1097,10 @@ public partial class MainForm : Form
         if (_refreshingAccount)
             return null;
 
+        if (_api.IsConnected && _positionRefreshSession.Cancellation is null)
+            StartPositionUpdateSession();
+        int connectionGeneration = _connectionGeneration;
+        long snapshotVersion = _positionSnapshotVersion;
         _refreshingAccount = true;
         try
         {
@@ -1050,6 +1134,20 @@ public partial class MainForm : Form
                 $"IB bonus: {summary.IbBonus:N2} {currency}\n" +
                 $"Nevyplatitelný bonus: {summary.NonWithdrawableBonus:N2} {currency}\n\n" +
                 $"Načteno: {summary.UpdatedAtUtc.ToLocalTime():dd.MM.yyyy HH:mm:ss}";
+            if (_api.IsConnected && summary.AccountId == _api.AccountId &&
+                connectionGeneration == _connectionGeneration && snapshotVersion == _positionSnapshotVersion)
+            {
+                _positionSnapshotVersion++;
+                IReadOnlyList<OpenPosition> positions = summary.OpenPositionsWithUnrealizedPnl;
+                ApplyPositionSnapshot(positions);
+                if (summary.UnrealizedPnlIsAvailable)
+                    _positionPnlRefreshScheduler.MarkSatisfied();
+                CancellationToken cancellationToken =
+                    _positionRefreshSession.Cancellation?.Token ?? CancellationToken.None;
+                await RefreshPositionSpotSubscriptionsAsync(positions, connectionGeneration, cancellationToken);
+                if (_api.IsConnected && connectionGeneration == _connectionGeneration)
+                    positionPnlRefreshTimer.Start();
+            }
             return summary;
         }
         catch (Exception ex)
@@ -1063,6 +1161,7 @@ public partial class MainForm : Form
         {
             _refreshingAccount = false;
             SetBusy(false);
+            await TryStartPendingPositionPnlRefreshAsync();
         }
     }
 
@@ -1281,6 +1380,7 @@ public partial class MainForm : Form
             return;
 
         positionPnlRefreshTimer.Stop();
+        _positionPnlRefreshScheduler.Stop();
         _positionRefreshSession.Start();
         _positionSnapshotVersion++;
         _positionSnapshotRefreshRequested = false;
@@ -1294,6 +1394,7 @@ public partial class MainForm : Form
         _positionSnapshotVersion++;
         _positionSnapshotRefreshRequested = false;
         _positionSnapshotShowErrorsRequested = false;
+        _positionPnlRefreshScheduler.Stop();
         _positionRefreshSession.Stop();
 
         foreach (IDisposable subscription in _positionSpotSubscriptions.Values)

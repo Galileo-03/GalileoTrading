@@ -46,6 +46,7 @@ public sealed class CTraderApi : IDisposable
     public bool IsConnected => _client is { IsDisposed: false } && _accountId != 0 && _connectionError is null;
     public event Action<Exception>? ConnectionLost;
     public event Action? ConnectionRestored;
+    public event Action<PositionPnlApiTiming>? PositionPnlApiRequestCompleted;
 
     public async Task ConnectAsync(string clientId, string clientSecret, string redirectUri, string? refreshToken, Action<string> log, bool forceOAuth = false)
     {
@@ -218,7 +219,7 @@ public sealed class CTraderApi : IDisposable
                 throw new InvalidOperationException("Spojení cTrader Open API není aktivní. Přihlas se znovu přes tlačítko Připojit.", _connectionError);
 
             await ConnectAsync(_clientId, _clientSecret, _redirectUri, _lastRefreshToken, _connectionLog);
-            await LoadAccountSummaryAsync(_connectionLog);
+            await LoadAccountSummaryAsync(_connectionLog, includePositionPnl: false);
             ConnectionRestored?.Invoke();
         }
         finally
@@ -356,10 +357,15 @@ public sealed class CTraderApi : IDisposable
             DateTimeOffset.UtcNow);
     }
 
-    public async Task<AccountSummary> LoadAccountSummaryAsync(Action<string> log, CancellationToken cancellationToken = default)
+    public async Task<AccountSummary> LoadAccountSummaryAsync(
+        Action<string> log,
+        CancellationToken cancellationToken = default,
+        bool includePositionPnl = true)
     {
         ArgumentNullException.ThrowIfNull(log);
+        long gateWaitStartedAt = Stopwatch.GetTimestamp();
         await _accountSnapshotGate.WaitAsync(cancellationToken);
+        TimeSpan accountGateWait = Stopwatch.GetElapsedTime(gateWaitStartedAt);
         try
         {
         var client = _client;
@@ -473,8 +479,11 @@ public sealed class CTraderApi : IDisposable
 
 
         OpenPosition[] openPositions = MapOpenPositions(reconcileResponse);
-        PositionUnrealizedPnlMapping unrealizedPnl = await LoadPositionUnrealizedPnlAsync(
-            accountId, openPositions, log, cancellationToken);
+        PositionUnrealizedPnlMapping unrealizedPnl = includePositionPnl
+            ? await LoadPositionUnrealizedPnlAsync(
+                accountId, openPositions, log, cancellationToken, "account", accountGateWait)
+            : CTraderPositionUnrealizedPnlMapper.Unavailable(
+                openPositions, "P/L nebyl součástí tohoto interního obnovení účtu.");
 
         var summary = new AccountSummary
         {
@@ -501,6 +510,7 @@ public sealed class CTraderApi : IDisposable
             UnrealizedPnlIsAvailable = unrealizedPnl.IsAvailable,
             UnrealizedPnlStatus = unrealizedPnl.Status,
             UnrealizedPnlMoneyDigits = unrealizedPnl.MoneyDigits,
+            OpenPositionsWithUnrealizedPnl = unrealizedPnl.Positions,
             OpenPositionCount = openPositions.Length,
             MissingUnrealizedPnlPositionCount = unrealizedPnl.MissingPositionCount,
             DuplicateUnrealizedPnlPositionIdCount = unrealizedPnl.DuplicatePositionIdCount,
@@ -534,14 +544,16 @@ public sealed class CTraderApi : IDisposable
         Action<string>? log = null,
         CancellationToken cancellationToken = default)
     {
+        long gateWaitStartedAt = Stopwatch.GetTimestamp();
         await _accountSnapshotGate.WaitAsync(cancellationToken);
+        TimeSpan accountGateWait = Stopwatch.GetElapsedTime(gateWaitStartedAt);
         try
         {
         var response = await LoadReconcileAsync(cancellationToken);
         OpenPosition[] positions = MapOpenPositions(response);
         Action<string>? writeLog = log ?? _connectionLog;
         PositionUnrealizedPnlMapping unrealizedPnl = await LoadPositionUnrealizedPnlAsync(
-            response.CtidTraderAccountId, positions, writeLog, cancellationToken);
+            response.CtidTraderAccountId, positions, writeLog, cancellationToken, "positions", accountGateWait);
         return unrealizedPnl.Positions;
         }
         finally
@@ -555,7 +567,9 @@ public sealed class CTraderApi : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(positions);
+        long gateWaitStartedAt = Stopwatch.GetTimestamp();
         await _accountSnapshotGate.WaitAsync(cancellationToken);
+        TimeSpan accountGateWait = Stopwatch.GetElapsedTime(gateWaitStartedAt);
         try
         {
             var client = _client;
@@ -564,7 +578,8 @@ public sealed class CTraderApi : IDisposable
                 throw new InvalidOperationException("Účet cTrader není připojen; nerealizovaný P/L nelze obnovit.");
 
             PositionUnrealizedPnlMapping mapping = await LoadPositionUnrealizedPnlAsync(
-                accountId, positions, log: null, cancellationToken: cancellationToken, requestWhenEmpty: true);
+                accountId, positions, log: null, cancellationToken: cancellationToken,
+                source: "periodic", accountGateWait: accountGateWait, requestWhenEmpty: true);
             if (accountId != _accountId || !ReferenceEquals(client, _client) || !IsConnected)
                 return CTraderPositionUnrealizedPnlMapper.Unavailable(
                     positions, "Účet nebo připojení se během načítání P/L změnilo.");
@@ -616,48 +631,85 @@ public sealed class CTraderApi : IDisposable
         IReadOnlyList<OpenPosition> positions,
         Action<string>? log,
         CancellationToken cancellationToken,
+        string source,
+        TimeSpan accountGateWait,
         bool requestWhenEmpty = false)
     {
         if (positions.Count == 0 && !requestWhenEmpty)
             return CTraderPositionUnrealizedPnlMapper.ConfirmedEmpty();
 
+        long requestStartedAt = Stopwatch.GetTimestamp();
+        DateTimeOffset requestStartedAtUtc = DateTimeOffset.UtcNow;
+        DateTimeOffset? requestSentAtUtc = null;
+        DateTimeOffset? responseReceivedAtUtc = null;
+        bool isAvailable = false;
+        bool wasCancelled = false;
+        string failureKind = "";
         try
         {
-            var response = await LoadPositionUnrealizedPnlResponseAsync(accountId, cancellationToken);
+            var response = await LoadPositionUnrealizedPnlResponseAsync(
+                accountId, cancellationToken,
+                sentAtUtc => requestSentAtUtc = sentAtUtc,
+                receivedAtUtc => responseReceivedAtUtc = receivedAtUtc);
             var mapping = CTraderPositionUnrealizedPnlMapper.Map(accountId, positions, response);
             if (!mapping.IsAvailable)
+            {
+                failureKind = "incomplete";
                 log?.Invoke("Nerealizovaný P/L není dostupný: " + mapping.Status);
+            }
+            isAvailable = mapping.IsAvailable;
             return mapping;
+        }
+        catch (OperationCanceledException)
+        {
+            wasCancelled = true;
+            failureKind = "cancelled";
+            throw;
         }
         catch (CTraderApiResponseException exception)
         {
+            failureKind = "api-error";
             string reason = "cTrader API vrátilo chybu při načítání nerealizovaného P/L: " + exception.Message;
             log?.Invoke(reason);
             return CTraderPositionUnrealizedPnlMapper.Unavailable(positions, reason);
         }
         catch (TimeoutException exception)
         {
+            failureKind = "timeout";
             string reason = "Časový limit při načítání nerealizovaného P/L: " + exception.Message;
             log?.Invoke(reason);
             return CTraderPositionUnrealizedPnlMapper.Unavailable(positions, reason);
         }
         catch (InvalidDataException exception)
         {
+            failureKind = "invalid-response";
             string reason = "Neúplná nebo neplatná odpověď nerealizovaného P/L: " + exception.Message;
             log?.Invoke(reason);
             return CTraderPositionUnrealizedPnlMapper.Unavailable(positions, reason);
         }
         catch (Google.Protobuf.InvalidProtocolBufferException exception)
         {
+            failureKind = "invalid-response";
             string reason = "Neplatná protobuf odpověď nerealizovaného P/L: " + exception.Message;
             log?.Invoke(reason);
             return CTraderPositionUnrealizedPnlMapper.Unavailable(positions, reason);
+        }
+        finally
+        {
+            TimeSpan requestDuration = requestSentAtUtc.HasValue && responseReceivedAtUtc.HasValue
+                ? responseReceivedAtUtc.Value - requestSentAtUtc.Value
+                : Stopwatch.GetElapsedTime(requestStartedAt);
+            PositionPnlApiRequestCompleted?.Invoke(new PositionPnlApiTiming(
+                source, requestStartedAtUtc, accountGateWait, requestSentAtUtc, responseReceivedAtUtc,
+                requestDuration, isAvailable, wasCancelled, failureKind));
         }
     }
 
     private async Task<CTraderPositionUnrealizedPnlResponse> LoadPositionUnrealizedPnlResponseAsync(
         long accountId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<DateTimeOffset> requestSent,
+        Action<DateTimeOffset> responseReceived)
     {
         var client = _client;
         if (client is null || accountId == 0)
@@ -671,9 +723,11 @@ public sealed class CTraderApi : IDisposable
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            requestSent(DateTimeOffset.UtcNow);
             await client.SendMessage(CTraderPositionUnrealizedPnlProtocol.CreateRequest(accountId));
             ProtoMessage response = await CTraderDealHistoryRequestUtilities.WaitForResponseOrApiErrorAsync(
                 responseTask, apiErrorTask, TimeSpan.FromSeconds(20), requestCancellation);
+            responseReceived(DateTimeOffset.UtcNow);
             return CTraderPositionUnrealizedPnlProtocol.ParseResponse(response);
         }
         finally
