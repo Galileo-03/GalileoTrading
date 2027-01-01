@@ -659,15 +659,17 @@ public partial class MainForm : Form
         }
 
         _positionQuotes[symbolId] = quote;
+        int positionIdColumnIndex = dataGridViewTextBoxColumn1.Index;
+        int currentPriceColumnIndex = dataGridViewTextBoxColumn6.Index;
         foreach (DataGridViewRow row in gridPositions.Rows)
         {
-            if (row.Cells["PositionId"].Value is not long positionId)
+            if (row.Cells[positionIdColumnIndex].Value is not long positionId)
                 continue;
             var position = _openPositions.FirstOrDefault(item => item.PositionId == positionId);
             if (position is null)
                 continue;
             int digits = Math.Clamp(_api.Symbols.FirstOrDefault(item => item.Id == symbolId)?.Digits ?? 2, 0, 8);
-            row.Cells["CurrentPrice"].Value = FormatPositionQuote(position, digits);
+            row.Cells[currentPriceColumnIndex].Value = FormatPositionQuote(position, digits);
         }
     }
 
