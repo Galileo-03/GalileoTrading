@@ -262,7 +262,7 @@ partial class BacktestForm
         // nudCombinationCount
         // 
         nudCombinationCount.Increment = new decimal(new int[] { 10, 0, 0, 0 });
-        nudCombinationCount.Location = new Point(524, 7);
+        nudCombinationCount.Location = new Point(720, 7);
         nudCombinationCount.Margin = new Padding(3, 7, 3, 0);
         nudCombinationCount.Maximum = new decimal(new int[] { 2187, 0, 0, 0 });
         nudCombinationCount.Minimum = new decimal(new int[] { 1, 0, 0, 0 });
@@ -526,9 +526,9 @@ partial class BacktestForm
         btnOptimize.TabIndex = 10;
         btnOptimize.Text = "Optimalizovat parametry";
         btnOptimize.Click += btnOptimize_Click;
-        //
+        // 
         // btnHistoryDiagnostics
-        //
+        // 
         btnHistoryDiagnostics.Location = new Point(355, 3);
         btnHistoryDiagnostics.Margin = new Padding(3, 3, 3, 0);
         btnHistoryDiagnostics.Name = "btnHistoryDiagnostics";
@@ -540,7 +540,7 @@ partial class BacktestForm
         // lblCombinationCount
         // 
         lblCombinationCount.AutoSize = true;
-        lblCombinationCount.Location = new Point(355, 10);
+        lblCombinationCount.Location = new Point(551, 10);
         lblCombinationCount.Margin = new Padding(3, 10, 3, 0);
         lblCombinationCount.Name = "lblCombinationCount";
         lblCombinationCount.Size = new Size(163, 15);
