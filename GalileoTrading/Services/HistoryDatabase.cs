@@ -1,6 +1,4 @@
 using Microsoft.Data.Sqlite;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using GalileoTrading.Models;
 
@@ -141,17 +139,17 @@ public sealed class HistoryDatabase
             int reobservedSnapshotCount = 0;
             foreach (CTraderInstrumentFinancialMetadataSnapshot snapshot in snapshotBatch)
             {
-                string fingerprint = CreateFinancialConditionFingerprint(snapshot);
+                string fingerprint = FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(snapshot);
                 string snapshotJson = JsonSerializer.Serialize(snapshot, SnapshotJsonOptions);
                 long? latestSnapshotId = null;
-                string? latestFingerprint = null;
+                string? latestSnapshotJson = null;
                 string? latestObservedUtc = null;
                 long latestObservationCount = 0;
                 await using (var latestCommand = connection.CreateCommand())
                 {
                     latestCommand.Transaction = transaction;
                     latestCommand.CommandText = """
-                        SELECT SnapshotId, Fingerprint, LastObservedAtUtc, ObservationCount
+                        SELECT SnapshotId, SnapshotJson, LastObservedAtUtc, ObservationCount
                         FROM InstrumentFinancialConditionSnapshots
                         WHERE AccountId = $account AND SymbolId = $symbol
                         ORDER BY CapturedAtUtc DESC, SnapshotId DESC
@@ -163,13 +161,19 @@ public sealed class HistoryDatabase
                     if (await reader.ReadAsync())
                     {
                         latestSnapshotId = reader.GetInt64(0);
-                        latestFingerprint = reader.GetString(1);
+                        latestSnapshotJson = reader.GetString(1);
                         latestObservedUtc = reader.GetString(2);
                         latestObservationCount = reader.GetInt64(3);
                     }
                 }
 
-                if (latestSnapshotId.HasValue && string.Equals(latestFingerprint, fingerprint, StringComparison.Ordinal))
+                if (latestSnapshotId.HasValue &&
+                    string.Equals(
+                        FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(
+                            JsonSerializer.Deserialize<CTraderInstrumentFinancialMetadataSnapshot>(latestSnapshotJson!, SnapshotJsonOptions)
+                            ?? throw new InvalidDataException("SQLite obsahuje prázdný JSON snapshot finančních podmínek.")),
+                        fingerprint,
+                        StringComparison.Ordinal))
                 {
                     DateTimeOffset previousObservedAtUtc = ParseUtcTimestamp(latestObservedUtc!);
                     DateTimeOffset lastObservedAtUtc = snapshot.CapturedAtUtc > previousObservedAtUtc
@@ -216,6 +220,100 @@ public sealed class HistoryDatabase
                 ReobservedSnapshotCount = reobservedSnapshotCount
             };
         });
+    }
+
+    public static async Task<FinancialConditionSnapshotAuditDatabaseData> ReadFinancialConditionSnapshotAuditDataAsync(
+        string databasePath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        string fullDatabasePath = Path.GetFullPath(databasePath);
+        if (!File.Exists(fullDatabasePath))
+            throw new FileNotFoundException("SQLite databáze finančních snapshotů nebyla nalezena.", fullDatabasePath);
+
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = fullDatabasePath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Cache = SqliteCacheMode.Private,
+            DefaultTimeout = 5,
+            Pooling = false
+        };
+        await using var connection = new SqliteConnection(builder.ToString());
+        await connection.OpenAsync(cancellationToken);
+        await using (var queryOnlyCommand = connection.CreateCommand())
+        {
+            queryOnlyCommand.CommandText = "PRAGMA query_only = ON;";
+            await queryOnlyCommand.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using var transaction = connection.BeginTransaction(deferred: true);
+        int schemaVersion;
+        await using (var versionCommand = connection.CreateCommand())
+        {
+            versionCommand.Transaction = transaction;
+            versionCommand.CommandText = "PRAGMA user_version;";
+            schemaVersion = Convert.ToInt32(await versionCommand.ExecuteScalarAsync(cancellationToken));
+        }
+        if (schemaVersion < CurrentSchemaVersion)
+            throw new InvalidOperationException(
+                $"SQLite schéma verze {schemaVersion} neobsahuje ověřitelnou historii finančních snapshotů (vyžadována verze {CurrentSchemaVersion}). Audit databázi nemění.");
+
+        long databaseRowCount;
+        await using (var countCommand = connection.CreateCommand())
+        {
+            countCommand.Transaction = transaction;
+            countCommand.CommandText = "SELECT COUNT(*) FROM InstrumentFinancialConditionSnapshots;";
+            databaseRowCount = Convert.ToInt64(await countCommand.ExecuteScalarAsync(cancellationToken));
+        }
+
+        var rows = new List<FinancialConditionSnapshotAuditStoredRow>();
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = transaction;
+            command.CommandText = """
+                SELECT CAST(SnapshotId AS TEXT), CAST(AccountId AS TEXT), CAST(SymbolId AS TEXT),
+                       CAST(SnapshotSchemaVersion AS TEXT), CAST(Fingerprint AS TEXT),
+                       CAST(CapturedAtUtc AS TEXT), CAST(LastObservedAtUtc AS TEXT),
+                       CAST(ObservationCount AS TEXT), CAST(SnapshotJson AS TEXT)
+                FROM InstrumentFinancialConditionSnapshots
+                ORDER BY AccountId, SymbolId, CapturedAtUtc, SnapshotId;
+                """;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                string? snapshotIdRaw = ReadNullableText(reader, 0);
+                string? accountIdRaw = ReadNullableText(reader, 1);
+                string? symbolIdRaw = ReadNullableText(reader, 2);
+                string? schemaVersionRaw = ReadNullableText(reader, 3);
+                string? observationCountRaw = ReadNullableText(reader, 7);
+                rows.Add(new FinancialConditionSnapshotAuditStoredRow
+                {
+                    SnapshotIdRaw = snapshotIdRaw,
+                    SnapshotId = ParseNullableInt64(snapshotIdRaw),
+                    AccountIdRaw = accountIdRaw,
+                    AccountId = ParseNullableInt64(accountIdRaw),
+                    SymbolIdRaw = symbolIdRaw,
+                    SymbolId = ParseNullableInt64(symbolIdRaw),
+                    SnapshotSchemaVersionRaw = schemaVersionRaw,
+                    SnapshotSchemaVersion = ParseNullableInt32(schemaVersionRaw),
+                    Fingerprint = ReadNullableText(reader, 4),
+                    CapturedAtUtcRaw = ReadNullableText(reader, 5),
+                    LastObservedAtUtcRaw = ReadNullableText(reader, 6),
+                    ObservationCountRaw = observationCountRaw,
+                    ObservationCount = ParseNullableInt64(observationCountRaw),
+                    SnapshotJson = ReadNullableText(reader, 8) ?? ""
+                });
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return new FinancialConditionSnapshotAuditDatabaseData
+        {
+            DatabaseSchemaVersion = schemaVersion,
+            DatabaseRowCount = databaseRowCount,
+            Rows = rows
+        };
     }
 
     public async Task<IReadOnlyList<InstrumentFinancialConditionSnapshotRecord>> LoadInstrumentFinancialConditionSnapshotsAsync(
@@ -855,25 +953,18 @@ public sealed class HistoryDatabase
         };
     }
 
-    private static string CreateFinancialConditionFingerprint(
-        CTraderInstrumentFinancialMetadataSnapshot snapshot)
-    {
-        InstrumentFinancialMetadata? otherMetadata = snapshot.OtherInstrumentMetadata;
-        if (otherMetadata?.TradingCalendar is { } calendar)
-        {
-            otherMetadata = otherMetadata with
-            {
-                TradingCalendar = calendar with { CapturedAtUtc = DateTime.UnixEpoch }
-            };
-        }
-        CTraderInstrumentFinancialMetadataSnapshot stableSnapshot = snapshot with
-        {
-            CapturedAtUtc = DateTimeOffset.UnixEpoch,
-            OtherInstrumentMetadata = otherMetadata
-        };
-        byte[] content = JsonSerializer.SerializeToUtf8Bytes(stableSnapshot, SnapshotJsonOptions);
-        return Convert.ToHexString(SHA256.HashData(content));
-    }
+    private static string? ReadNullableText(SqliteDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal)
+            ? null
+            : Convert.ToString(reader.GetValue(ordinal), System.Globalization.CultureInfo.InvariantCulture);
+
+    private static long? ParseNullableInt64(string? value) =>
+        long.TryParse(value, System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out long parsed) ? parsed : null;
+
+    private static int? ParseNullableInt32(string? value) =>
+        int.TryParse(value, System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out int parsed) ? parsed : null;
 
     private static DateTimeOffset ParseUtcTimestamp(string value) => DateTimeOffset.Parse(
         value, System.Globalization.CultureInfo.InvariantCulture,

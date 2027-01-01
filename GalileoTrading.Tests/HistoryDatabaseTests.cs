@@ -1,4 +1,5 @@
 using System.Security.AccessControl;
+using System.Text.Json;
 using GalileoTrading;
 using GalileoTrading.Models;
 using GalileoTrading.Services;
@@ -336,6 +337,222 @@ public sealed class HistoryDatabaseTests
         InstrumentFinancialConditionSnapshotHistorySummary untouched =
             await database.GetInstrumentFinancialConditionSnapshotHistorySummaryAsync(newest.AccountId, 44);
         Assert.Equal(0, untouched.SnapshotCount);
+    }
+
+    [Fact]
+    public async Task FinancialConditionSnapshots_IgnoreNonFinancialMetadataAndPreserveLegacyRow()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTimeOffset firstAt = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+        CTraderInstrumentFinancialMetadataSnapshot original = CreateFinancialSnapshot(firstAt);
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([original]);
+        await using (var connection = await OpenDatabaseAsync(database.DatabasePath))
+            await ExecuteAsync(connection, """
+                UPDATE InstrumentFinancialConditionSnapshots
+                SET Fingerprint = 'legacy-fingerprint-v1'
+                WHERE AccountId = 7 AND SymbolId = 42;
+                """);
+        CTraderInstrumentFinancialMetadataSnapshot sameFinancialTerms = original with
+        {
+            CapturedAtUtc = firstAt.AddDays(1),
+            InstrumentCode = "RENAMED",
+            InstrumentName = "Renamed display label",
+            OtherInstrumentMetadata = original.OtherInstrumentMetadata! with
+            {
+                Digits = 5,
+                PipPosition = 3,
+                MinimumPriceStep = 0.00001m,
+                TradingCalendar = new TradingCalendarSnapshot
+                {
+                    SymbolId = 42,
+                    CapturedAtUtc = firstAt.AddDays(1).UtcDateTime,
+                    Source = "Changed calendar source",
+                    Periods = [new TradingCalendarPeriodSnapshot { ScheduleTimeZone = "Europe/Prague" }]
+                }
+            }
+        };
+
+        FinancialConditionSnapshotSaveResult result =
+            await database.SaveInstrumentFinancialConditionSnapshotsAsync([sameFinancialTerms]);
+        InstrumentFinancialConditionSnapshotRecord stored = Assert.Single(
+            await database.LoadInstrumentFinancialConditionSnapshotsAsync(7, 42));
+
+        Assert.Equal(0, result.NewSnapshotCount);
+        Assert.Equal(1, result.ReobservedSnapshotCount);
+        Assert.Equal("legacy-fingerprint-v1", stored.Fingerprint);
+        Assert.Equal("TEST", stored.Snapshot.InstrumentCode);
+        Assert.Equal(firstAt, stored.CapturedAtUtc);
+        Assert.Equal(firstAt.AddDays(1), stored.LastObservedAtUtc);
+        Assert.Equal(2, stored.ObservationCount);
+        Assert.Equal("Synthetic test snapshot", stored.Snapshot.OtherInstrumentMetadata!.TradingCalendar!.Source);
+    }
+
+    [Fact]
+    public async Task FinancialConditionFingerprint_ChangesForCommissionMinimumAndConversionTerms()
+    {
+        CTraderInstrumentFinancialMetadataSnapshot original = CreateFinancialSnapshot();
+        string originalFingerprint = FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(original);
+        CTraderInstrumentFinancialMetadataSnapshot changedRate = original with
+        {
+            PreciseTradingCommissionRateRaw = 20_000_000,
+            PreciseTradingCommissionRateDecoded = 0.2m
+        };
+        CTraderInstrumentFinancialMetadataSnapshot changedMinimum = original with
+        {
+            PreciseMinCommissionRaw = 1_000_000,
+            PreciseMinCommissionDecoded = 0.01m
+        };
+        CTraderInstrumentFinancialMetadataSnapshot changedMinimumType = original with
+        {
+            MinCommissionTypeRaw = 2,
+            MinCommissionType = "QUOTE_CURRENCY"
+        };
+        CTraderInstrumentFinancialMetadataSnapshot changedCommissionType = original with
+        {
+            CommissionTypeRaw = 2,
+            CommissionType = "USD_PER_LOT"
+        };
+        CTraderInstrumentFinancialMetadataSnapshot changedPnlFee = original with
+        {
+            PnlConversionFeeRateRaw = 15,
+            PnlConversionFeeRateFraction = 0.0015m,
+            PnlConversionFeeRatePercent = 0.15m
+        };
+
+        Assert.NotEqual(originalFingerprint,
+            FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(changedRate));
+        Assert.NotEqual(originalFingerprint,
+            FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(changedMinimum));
+        Assert.NotEqual(originalFingerprint,
+            FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(changedMinimumType));
+        Assert.NotEqual(originalFingerprint,
+            FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(changedCommissionType));
+        Assert.NotEqual(originalFingerprint,
+            FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(changedPnlFee));
+    }
+
+    [Fact]
+    public async Task FinancialConditionSnapshotAudit_ReadsReadOnlyAndExportsExactJsonAndCsv()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTimeOffset captured = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+        CTraderInstrumentFinancialMetadataSnapshot original = CreateFinancialSnapshot(captured);
+        CTraderInstrumentFinancialMetadataSnapshot changed = original with
+        {
+            CapturedAtUtc = captured.AddHours(1),
+            PreciseTradingCommissionRateRaw = 20_000_000,
+            PreciseTradingCommissionRateDecoded = 0.2m
+        };
+        CTraderInstrumentFinancialMetadataSnapshot zeroRate = CreateFinancialSnapshot(captured) with
+        {
+            SymbolId = 43,
+            InstrumentCode = "ZERO",
+            PreciseTradingCommissionRateRaw = 0,
+            PreciseTradingCommissionRateDecoded = 0m,
+            PreciseMinCommissionRaw = 0,
+            PreciseMinCommissionDecoded = 0m,
+            PnlConversionFeeRateRaw = 0,
+            PnlConversionFeeRateFraction = 0m,
+            PnlConversionFeeRatePercent = 0m
+        };
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([original]);
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([changed]);
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([zeroRate]);
+        FinancialConditionSnapshotAuditDatabaseData source =
+            await HistoryDatabase.ReadFinancialConditionSnapshotAuditDataAsync(database.DatabasePath);
+        FinancialConditionSnapshotAuditReport report = FinancialConditionSnapshotAuditor.CreateReport(
+            source, DateTimeOffset.Parse("2027-01-01T00:00:00Z"));
+        var exportDirectory = Path.Combine(directory.Root, "audit-export");
+        new FinancialConditionSnapshotAuditExporter().Write(exportDirectory, report);
+
+        Assert.Equal(3, report.SnapshotCount);
+        Assert.True(report.SnapshotCountMatchesDatabaseRowCount);
+        Assert.Equal(3, report.TotalObservationCount);
+        Assert.Equal(2, report.InstrumentCount);
+        Assert.Equal(1, report.SingleSnapshotInstrumentCount);
+        Assert.Equal(1, report.MultiSnapshotInstrumentCount);
+        Assert.Null(report.InstrumentCountWithoutHistory);
+        Assert.False(report.Instruments.Single(instrument => instrument.SymbolId == 43).FinancialConditionsChanged);
+        Assert.True(report.Instruments.Single(instrument => instrument.SymbolId == 42).FinancialConditionsChanged);
+        Assert.Equal(1, report.FieldPresence["preciseTradingCommissionRateRaw"].ExplicitZeroCount);
+        Assert.Contains("snapshot-audit.json", Directory.GetFiles(exportDirectory).Select(Path.GetFileName));
+        Assert.Contains("snapshot-instruments.csv", Directory.GetFiles(exportDirectory).Select(Path.GetFileName));
+        Assert.Contains("snapshot-history.csv", Directory.GetFiles(exportDirectory).Select(Path.GetFileName));
+
+        using JsonDocument exported = JsonDocument.Parse(await File.ReadAllTextAsync(
+            Path.Combine(exportDirectory, "snapshot-audit.json")));
+        JsonElement firstPayload = exported.RootElement.GetProperty("instruments")[0]
+            .GetProperty("versions")[0].GetProperty("snapshot");
+        Assert.Equal("12345678", firstPayload.GetProperty("preciseTradingCommissionRateRaw").GetRawText());
+        Assert.Equal("0.12345678", firstPayload.GetProperty("preciseTradingCommissionRateDecoded").GetRawText());
+        Assert.Equal(JsonValueKind.Null, firstPayload.GetProperty("pnlConversionFeeRateRaw").ValueKind);
+        string historyCsv = await File.ReadAllTextAsync(Path.Combine(exportDirectory, "snapshot-history.csv"));
+        Assert.Contains("0.12345678", historyCsv);
+        Assert.Contains(",null,", historyCsv);
+        Assert.Contains(",0,", historyCsv);
+    }
+
+    [Fact]
+    public void FinancialConditionSnapshotAudit_ClassifiesInvalidAndInconsistentValuesWithoutTreatingZeroAsMissing()
+    {
+        string payload = """
+            {
+              "schemaVersion": 1,
+              "accountId": 0,
+              "symbolId": 42,
+              "instrumentCode": "ZERO",
+              "instrumentName": "Zero rate",
+              "capturedAtUtc": "2026-12-01T10:00:00Z",
+              "commissionTypeRaw": 1,
+              "commissionType": "USD_PER_MILLION_USD",
+              "preciseTradingCommissionRateRaw": 0,
+              "preciseTradingCommissionRateDecoded": 0.1,
+              "lotSizeRawProtocol": 100,
+              "lotSizeRawUnits": 0.5,
+              "pnlConversionFeeRateRaw": null
+            }
+            """;
+        var source = new FinancialConditionSnapshotAuditDatabaseData
+        {
+            DatabaseSchemaVersion = 3,
+            DatabaseRowCount = 1,
+            Rows =
+            [
+                new FinancialConditionSnapshotAuditStoredRow
+                {
+                    SnapshotIdRaw = "1",
+                    SnapshotId = 1,
+                    AccountIdRaw = "7",
+                    AccountId = 7,
+                    SymbolIdRaw = "42",
+                    SymbolId = 42,
+                    SnapshotSchemaVersionRaw = "1",
+                    SnapshotSchemaVersion = 1,
+                    Fingerprint = "fingerprint",
+                    CapturedAtUtcRaw = "not-a-date",
+                    LastObservedAtUtcRaw = "2026-12-01T09:00:00Z",
+                    ObservationCountRaw = "0",
+                    ObservationCount = 0,
+                    SnapshotJson = payload
+                }
+            ]
+        };
+
+        FinancialConditionSnapshotAuditReport report = FinancialConditionSnapshotAuditor.CreateReport(
+            source, DateTimeOffset.Parse("2027-01-01T00:00:00Z"));
+
+        Assert.True(report.InvalidValueCount > 0);
+        Assert.True(report.MissingRequiredValueCount > 0);
+        Assert.True(report.MissingOptionalValueCount > 0);
+        Assert.True(report.InconsistentRawAndDecodedValueCount >= 2);
+        Assert.Equal(0, report.FieldPresence["preciseTradingCommissionRateRaw"].NullCount);
+        Assert.Equal(1, report.FieldPresence["preciseTradingCommissionRateRaw"].ExplicitZeroCount);
+        Assert.DoesNotContain(report.Issues, issue =>
+            issue.Category == "MissingOptionalValue" && issue.Field == "preciseTradingCommissionRateRaw");
     }
 
     [Fact]
@@ -1243,7 +1460,7 @@ public sealed class HistoryDatabaseTests
         QuoteAsset = new CTraderAssetFinancialSnapshot(),
         LotSizeRawProtocol = 100_000_000,
         LotSizeRawUnits = 1_000_000m,
-        LotSizeApiUnitsDerived = 1m,
+        LotSizeApiUnitsDerived = 100_000_000m,
         CommissionBaseRaw = 0,
         MinVolumeRawProtocol = 0,
         MinVolumeApiUnits = 0m,

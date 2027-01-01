@@ -252,7 +252,9 @@ public partial class MainForm : Form
 
             FinancialConditionSnapshotSaveResult result =
                 await _database.SaveInstrumentFinancialConditionSnapshotsAsync(batch.Snapshots);
-            Log($"SQLite finanční podmínky: {batch.Snapshots.Count:N0} instrumentů; " +
+            int skippedInstrumentCount = Math.Max(0, batch.ExpectedInstrumentCount - batch.Snapshots.Count);
+            Log($"SQLite finanční podmínky: {batch.Snapshots.Count:N0}/{batch.ExpectedInstrumentCount:N0} instrumentů načteno, " +
+                $"vynecháno {skippedInstrumentCount:N0} (diagnostické důvody {batch.Errors.Count:N0}); " +
                 $"nové verze {result.NewSnapshotCount:N0}, opakovaná pozorování {result.ReobservedSnapshotCount:N0}; " +
                 $"zachycení {batch.CapturedAtUtc:O}. Historická účinnost podmínek není z API známa.");
         }

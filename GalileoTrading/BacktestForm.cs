@@ -31,6 +31,11 @@ public partial class BacktestForm : Form
     private readonly Button _btnApplyOptimization = new() { Text = "Použít vybranou kombinaci", Enabled = false, AutoSize = true };
     private readonly Button _btnExportTrades = new() { Text = "Export obchodů CSV", Enabled = false, AutoSize = true };
     private readonly Button _btnExportDeals = new() { Text = "Exportovat diagnostiku financí/dealů (read-only)", AutoSize = true };
+    private readonly Button _btnSnapshotAudit = new()
+    {
+        Text = "Audit snapshotů (read-only)",
+        AccessibleDescription = "Exportuje audit uložených finančních snapshotů pouze ze SQLite; nepřipojuje se k cTraderu."
+    };
     private decimal _mainSplitRatio = 0.45m;
     private decimal _tradeSplitRatio = 0.45m;
     private decimal _chartSplitRatio = 0.35m;
@@ -46,6 +51,7 @@ public partial class BacktestForm : Form
     private CancellationTokenSource? _simulationCancellation;
     private CancellationTokenSource? _dealExportCancellation;
     private CancellationTokenSource? _historyDiagnosticsCancellation;
+    private bool _snapshotAuditInProgress;
     private readonly List<ExpectedMargin> _expectedMarginResults = [];
     private InstrumentLeverageProfile? _currentLeverageProfile;
     private int _expectedMarginRequestCount;
@@ -131,7 +137,7 @@ public partial class BacktestForm : Form
 
     private async void btnHistoryDiagnostics_Click(object? sender, EventArgs e)
     {
-        if (_simulationCancellation is not null || _dealExportCancellation is not null)
+        if (_simulationCancellation is not null || _dealExportCancellation is not null || _snapshotAuditInProgress)
             return;
         if (_historyDiagnosticsCancellation is not null)
         {
@@ -176,7 +182,7 @@ public partial class BacktestForm : Form
 
     private async void btnExportDealHistory_Click(object? sender, EventArgs e)
     {
-        if (_simulationCancellation is not null || _historyDiagnosticsCancellation is not null)
+        if (_simulationCancellation is not null || _historyDiagnosticsCancellation is not null || _snapshotAuditInProgress)
             return;
         if (_dealExportCancellation is not null)
         {
@@ -280,6 +286,61 @@ public partial class BacktestForm : Form
                 _btnExportDeals.Text = "Exportovat diagnostiku financí/dealů (read-only)";
                 SetBusy(false);
             }
+        }
+    }
+
+    private async void btnExportSnapshotAudit_Click(object? sender, EventArgs e)
+    {
+        if (_simulationCancellation is not null || _dealExportCancellation is not null ||
+            _historyDiagnosticsCancellation is not null || _snapshotAuditInProgress)
+            return;
+
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = "Vyber adresář pro read-only export historie finančních snapshotů.",
+            UseDescriptionForTitle = true
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        _snapshotAuditInProgress = true;
+        SetBusy(true);
+        try
+        {
+            lblStatus.Text = "Čtu historii finančních snapshotů ze SQLite v režimu pouze pro čtení...";
+            FinancialConditionSnapshotAuditDatabaseData databaseData =
+                await HistoryDatabase.ReadFinancialConditionSnapshotAuditDataAsync(_database.DatabasePath);
+            FinancialConditionSnapshotAuditReport report = FinancialConditionSnapshotAuditor.CreateReport(
+                databaseData, DateTimeOffset.UtcNow);
+            string exportDirectory = Path.Combine(dialog.SelectedPath,
+                $"snapshot-audit-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmssfff}-{Guid.NewGuid():N}");
+            new FinancialConditionSnapshotAuditExporter().Write(exportDirectory, report);
+            lblStatus.Text = $"Read-only audit finančních snapshotů dokončen: {exportDirectory}";
+            _diagnosticLog?.Invoke($"Read-only audit snapshotů: {report.InstrumentCount} instrumentů, " +
+                $"{report.SnapshotCount} snapshotů, {report.TotalObservationCount} pozorování; " +
+                $"chyby konzistence {report.InvalidValueCount + report.InconsistentRawAndDecodedValueCount}. " +
+                "Historická účinnost podmínek není známa.");
+            MessageBox.Show(this,
+                $"Audit dokončen bez připojení k cTraderu. Exportováno {report.InstrumentCount} instrumentů, " +
+                $"{report.SnapshotCount} snapshotů a {report.TotalObservationCount} pozorování.\n" +
+                $"Databáze: {_database.DatabasePath}\nExport: {exportDirectory}",
+                "Audit historie finančních snapshotů", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception exception)
+        {
+            _diagnosticLog?.Invoke("Read-only audit finančních snapshotů selhal: " + exception.Message);
+            if (!IsDisposed && !Disposing)
+            {
+                lblStatus.Text = "Audit historie finančních snapshotů selhal.";
+                MessageBox.Show(this, exception.Message, "Chyba auditu snapshotů",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+        finally
+        {
+            _snapshotAuditInProgress = false;
+            if (!IsDisposed && !Disposing)
+                SetBusy(false);
         }
     }
 
@@ -1678,9 +1739,11 @@ public partial class BacktestForm : Form
         _btnApplyOptimization.Click += (_, _) => ApplySelectedOptimization();
         _btnExportTrades.Click += btnExportTrades_Click;
         _btnExportDeals.Click += btnExportDealHistory_Click;
+        _btnSnapshotAudit.Click += btnExportSnapshotAudit_Click;
         panelActions.Controls.Add(_btnApplyOptimization);
         panelActions.Controls.Add(_btnExportTrades);
         panelActions.Controls.Add(_btnExportDeals);
+        panelActions.Controls.Add(_btnSnapshotAudit);
     }
 
     private void RestoreSplitters()
@@ -2112,6 +2175,7 @@ public partial class BacktestForm : Form
         btnRun.Enabled = !busy && strategySupported;
         btnOptimize.Enabled = !busy && strategySupported;
         btnHistoryDiagnostics.Enabled = !busy;
+        _btnSnapshotAudit.Enabled = !busy && !_snapshotAuditInProgress;
         UseWaitCursor = busy;
     }
 

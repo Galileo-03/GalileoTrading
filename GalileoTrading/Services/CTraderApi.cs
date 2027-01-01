@@ -408,6 +408,7 @@ public sealed class CTraderApi : IDisposable
         return new FinancialConditionSnapshotBatch
         {
             CapturedAtUtc = capturedAtUtc,
+            ExpectedInstrumentCount = Symbols.Count,
             Snapshots = snapshots,
             Errors = errors
         };
