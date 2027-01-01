@@ -708,6 +708,92 @@ public sealed class CTraderApi : IDisposable
         return result.Values.OrderBy(candle => candle.TimeUtc).ToArray();
     }
 
+    public async Task<CTraderDealHistorySnapshot> LoadDemoDealHistoryAsync(
+        long expectedAccountId,
+        long symbolId,
+        string instrumentCode,
+        DateTimeOffset fromInclusive,
+        DateTimeOffset toExclusive,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        OpenClient? client = _client;
+        if (client is null || _accountId == 0 || !IsConnected)
+            throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
+        if (!IsDemoAccount)
+            throw new InvalidOperationException("Historii dealů lze tímto diagnostickým exportem číst pouze z demo účtu.");
+        if (expectedAccountId != _accountId)
+            throw new InvalidOperationException("ID účtu v diagnostice neodpovídá aktuálně autorizovanému cTrader účtu.");
+        if (symbolId <= 0 || !_symbolDetailsById.ContainsKey(symbolId))
+            throw new ArgumentOutOfRangeException(nameof(symbolId), "SymbolId nepatří do aktuálně autorizovaného účtu.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(instrumentCode);
+
+        DateTimeOffset fromUtc = fromInclusive.ToUniversalTime();
+        DateTimeOffset toUtc = toExclusive.ToUniversalTime();
+        if (fromUtc < DateTimeOffset.UnixEpoch || toUtc <= fromUtc)
+            throw new ArgumentOutOfRangeException(nameof(toExclusive), "Požadovaný UTC interval dealů není platný.");
+
+        const long maximumSupportedTimestampMilliseconds = 2_147_483_646_000;
+        long fromMilliseconds = fromUtc.ToUnixTimeMilliseconds();
+        long toMilliseconds = toUtc.ToUnixTimeMilliseconds();
+        if (toMilliseconds > maximumSupportedTimestampMilliseconds)
+            throw new ArgumentOutOfRangeException(nameof(toExclusive),
+                "cTrader DealList nepodporuje koncový čas po 19. lednu 2038.");
+
+        DateTimeOffset startedAtUtc = DateTimeOffset.UtcNow;
+        var responseTask = client.OfType<ProtoOADealListRes>()
+            .Where(response => response.CtidTraderAccountId == expectedAccountId)
+            .FirstAsync().ToTask(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        await client.SendMessage(new ProtoOADealListReq
+        {
+            CtidTraderAccountId = expectedAccountId,
+            FromTimestamp = fromMilliseconds,
+            ToTimestamp = toMilliseconds,
+            MaxRows = 10_000
+        }, ProtoOAPayloadType.ProtoOaDealListReq);
+
+        ProtoOADealListRes response = await responseTask.WaitAsync(TimeSpan.FromSeconds(45), cancellationToken);
+        DateTimeOffset completedAtUtc = DateTimeOffset.UtcNow;
+        if (response.CtidTraderAccountId != expectedAccountId)
+            throw new InvalidDataException("cTrader vrátil historii dealů pro jiné ID účtu.");
+
+        var matchingDeals = response.Deal
+            .Where(deal => deal.SymbolId == symbolId && deal.HasExecutionTimestamp &&
+                deal.ExecutionTimestamp >= fromMilliseconds && deal.ExecutionTimestamp < toMilliseconds)
+            .OrderBy(deal => deal.ExecutionTimestamp)
+            .ThenBy(deal => deal.DealId)
+            .ToArray();
+        int duplicateDealIds = matchingDeals.Length - matchingDeals.Select(deal => deal.DealId).Distinct().Count();
+        bool hasMore = response.HasHasMore && response.HasMore;
+        string status = !response.HasHasMore
+            ? "ApiResponseUnverifiable"
+            : hasMore ? "ApiResponseIncomplete" : "Loaded";
+        string? error = !response.HasHasMore
+            ? "cTrader response neobsahovala povinné hasMore; úplnost exportu nelze potvrdit."
+            : hasMore ? "cTrader oznámil další výsledky nad limit 10 000; zkrať časový interval a spusť export znovu." : null;
+
+        return new CTraderDealHistorySnapshot
+        {
+            Status = status,
+            AccountId = expectedAccountId,
+            SymbolId = symbolId,
+            InstrumentCode = instrumentCode,
+            AccountCurrency = _accountCurrency,
+            RequestedFromUtc = fromUtc,
+            RequestedToUtcExclusive = toUtc,
+            StartedAtUtc = startedAtUtc,
+            CompletedAtUtc = completedAtUtc,
+            ApiResponseDealCount = response.Deal.Count,
+            MatchingDealCount = matchingDeals.Length,
+            DuplicateDealIdCount = duplicateDealIds,
+            ExcludedOtherSymbolOrOutOfRangeCount = response.Deal.Count - matchingDeals.Length,
+            HasMore = hasMore,
+            Error = error,
+            Deals = matchingDeals.Select(CTraderDealHistoryMapper.Map).ToArray()
+        };
+    }
+
     private async Task<string> GetAuthorizationCodeAsync(string clientId, string redirectUri)
     {
         var uri = new Uri(redirectUri);

@@ -46,6 +46,14 @@ public sealed record BacktestFinancialSnapshot
     public decimal GrossProfitEur { get; init; }
     public decimal SpreadCostEur { get; init; }
     public decimal SwapEur { get; init; }
+    public decimal? CommissionOpenEur { get; init; }
+    public decimal? CommissionCloseEur { get; init; }
+    public decimal? CommissionTotalEur { get; init; }
+    public decimal? PnlConversionFeeEur { get; init; }
+    public decimal? OtherFeesEur { get; init; }
+    public string CommissionOpenStatus { get; init; } = "Not included or verified.";
+    public string CommissionCloseStatus { get; init; } = "Not included or verified.";
+    public string OtherFeesStatus { get; init; } = "Not included or verified.";
     public decimal NetProfitEur { get; init; }
     public decimal MaximumDrawdownEur { get; init; }
     public int HistoricalFxRateCount { get; init; }

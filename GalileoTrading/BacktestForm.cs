@@ -30,6 +30,7 @@ public partial class BacktestForm : Form
     private CandleChartPanel? _chart;
     private readonly Button _btnApplyOptimization = new() { Text = "Použít vybranou kombinaci", Enabled = false, AutoSize = true };
     private readonly Button _btnExportTrades = new() { Text = "Export obchodů CSV", Enabled = false, AutoSize = true };
+    private readonly Button _btnExportDeals = new() { Text = "Exportovat skutečné demo dealy (read-only)", AutoSize = true };
     private decimal _mainSplitRatio = 0.45m;
     private decimal _tradeSplitRatio = 0.45m;
     private decimal _chartSplitRatio = 0.35m;
@@ -43,6 +44,7 @@ public partial class BacktestForm : Form
     private BacktestFinancialSnapshot? _financialSnapshot;
     private HistoricalM1VerificationSnapshot? _historyVerification;
     private CancellationTokenSource? _simulationCancellation;
+    private CancellationTokenSource? _dealExportCancellation;
     private readonly List<ExpectedMargin> _expectedMarginResults = [];
     private InstrumentLeverageProfile? _currentLeverageProfile;
     private int _expectedMarginRequestCount;
@@ -122,6 +124,127 @@ public partial class BacktestForm : Form
     private async void btnOptimize_Click(object? sender, EventArgs e)
     {
         await RunSimulationAsync(optimize: true);
+    }
+
+    private async void btnExportDealHistory_Click(object? sender, EventArgs e)
+    {
+        if (_dealExportCancellation is not null)
+        {
+            _dealExportCancellation.Cancel();
+            return;
+        }
+
+        DateTime fromLocal = DateTime.SpecifyKind(dtpFromDate.Value.Date, DateTimeKind.Local);
+        DateTime toLocalExclusive = DateTime.SpecifyKind(dtpToDate.Value.Date.AddDays(1), DateTimeKind.Local);
+        DateTimeOffset fromUtc = new DateTimeOffset(fromLocal).ToUniversalTime();
+        DateTimeOffset toUtcExclusive = new DateTimeOffset(toLocalExclusive).ToUniversalTime();
+        if (toUtcExclusive <= fromUtc)
+        {
+            MessageBox.Show(this, "Koncové datum dealů musí být stejné nebo pozdější než počáteční datum.",
+                "Neplatný interval", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        _dealExportCancellation = cancellation;
+        var exporter = new CTraderDealHistoryExporter();
+        string? directory = null;
+        DateTimeOffset startedAtUtc = DateTimeOffset.UtcNow;
+        _btnExportDeals.Text = "Zrušit export dealů";
+        try
+        {
+            if (!_api.IsConnected || !_api.IsDemoAccount || _api.AccountId != _accountId)
+                throw new InvalidOperationException("Export vyžaduje aktuálně připojený a autorizovaný demo účet se shodným AccountId.");
+
+            directory = exporter.CreateRunDirectory(_instrument.Code);
+            lblStatus.Text = "Načítám read-only historii realizovaných dealů cTrader...";
+            CTraderDealHistorySnapshot snapshot = await _api.LoadDemoDealHistoryAsync(
+                _accountId, _instrument.Id, _instrument.Code, fromUtc, toUtcExclusive, cancellation.Token);
+            exporter.Write(directory, snapshot);
+            if (!IsDisposed)
+            {
+                lblStatus.Text = snapshot.Status == "Loaded"
+                    ? $"Export skutečných demo dealů dokončen: {directory}"
+                    : $"Export dealů není úplný ({snapshot.Status}): {snapshot.Error} {directory}";
+                MessageBox.Show(this,
+                    $"Read-only export {snapshot.MatchingDealCount} dealů; API odpověď obsahovala {snapshot.ApiResponseDealCount} záznamů.\n" +
+                    $"Stav: {snapshot.Status}{(snapshot.Error is null ? "" : $"\n{snapshot.Error}")}\n{directory}",
+                    "Diagnostika dealů", MessageBoxButtons.OK,
+                    snapshot.Status == "Loaded" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            string? diagnosticWriteError = directory is null ? null : TryWriteDealHistoryFailure(
+                exporter, directory, fromUtc, toUtcExclusive, startedAtUtc, "Cancelled", "Export byl zrušen uživatelem.");
+            if (!IsDisposed)
+            {
+                lblStatus.Text = directory is null ? "Export dealů zrušen." : $"Export dealů zrušen; diagnostika: {directory}";
+                if (diagnosticWriteError is not null)
+                    MessageBox.Show(this, $"Export byl zrušen, ale diagnostický soubor se nepodařilo zapsat: {diagnosticWriteError}",
+                        "Chyba zápisu diagnostiky", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+        catch (Exception exception)
+        {
+            string? diagnosticWriteError = directory is null ? null : TryWriteDealHistoryFailure(
+                exporter, directory, fromUtc, toUtcExclusive, startedAtUtc, "ApiDealHistoryFailed", exception.Message);
+            if (!IsDisposed)
+            {
+                lblStatus.Text = directory is null ? "Export dealů selhal." : $"Export dealů selhal; chyba je v diagnostice: {directory}";
+                MessageBox.Show(this, $"Read-only export dealů selhal: {exception.Message}" +
+                    (directory is null ? "" : $"\nDiagnostika: {directory}") +
+                    (diagnosticWriteError is null ? "" : $"\nZápis diagnostiky také selhal: {diagnosticWriteError}"),
+                    "Chyba exportu dealů", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+        finally
+        {
+            _dealExportCancellation = null;
+            cancellation.Dispose();
+            if (!IsDisposed)
+                _btnExportDeals.Text = "Exportovat skutečné demo dealy (read-only)";
+        }
+    }
+
+    private CTraderDealHistorySnapshot CreateDealHistoryFailure(
+        DateTimeOffset fromUtc,
+        DateTimeOffset toUtcExclusive,
+        DateTimeOffset startedAtUtc,
+        string status,
+        string error) => new()
+        {
+            Status = status,
+            AccountId = _accountId,
+            SymbolId = _instrument.Id,
+            InstrumentCode = _instrument.Code,
+            AccountCurrency = _accountCurrency,
+            RequestedFromUtc = fromUtc,
+            RequestedToUtcExclusive = toUtcExclusive,
+            StartedAtUtc = startedAtUtc,
+            CompletedAtUtc = DateTimeOffset.UtcNow,
+            Error = error,
+            Deals = []
+        };
+
+    private string? TryWriteDealHistoryFailure(
+        CTraderDealHistoryExporter exporter,
+        string directory,
+        DateTimeOffset fromUtc,
+        DateTimeOffset toUtcExclusive,
+        DateTimeOffset startedAtUtc,
+        string status,
+        string error)
+    {
+        try
+        {
+            exporter.Write(directory, CreateDealHistoryFailure(fromUtc, toUtcExclusive, startedAtUtc, status, error));
+            return null;
+        }
+        catch (Exception writeException)
+        {
+            return writeException.Message;
+        }
     }
 
     private async Task RunSimulationAsync(bool optimize)
@@ -808,6 +931,12 @@ public partial class BacktestForm : Form
         }
         result.FinancialSnapshot = BuildFinancialSnapshot(result, sizing, leverageProfile);
         _financialSnapshot = result.FinancialSnapshot;
+        foreach (BacktestTrade trade in trades)
+        {
+            trade.CommissionStatus = result.CommissionStatus;
+            trade.PnlConversionFeeStatus = result.PnlConversionFeeStatus;
+            trade.OtherFeesStatus = "Další brokerové náklady nejsou zahrnuty ani ověřeny.";
+        }
         _btnExportTrades.Text = "Export obchodů CSV + JSON";
         gridTrades.DataSource = new BindingList<BacktestTrade>(trades);
         _btnExportTrades.Enabled = trades.Count > 0;
@@ -875,6 +1004,14 @@ public partial class BacktestForm : Form
             GrossProfitEur = result.Trades.Sum(trade => trade.GrossProfitEur),
             SpreadCostEur = result.Trades.Sum(trade => trade.SpreadEur),
             SwapEur = result.Trades.Sum(trade => trade.SwapEur),
+            CommissionOpenEur = null,
+            CommissionCloseEur = null,
+            CommissionTotalEur = null,
+            PnlConversionFeeEur = null,
+            OtherFeesEur = null,
+            CommissionOpenStatus = "Není vypočteno: chybí doložené chování minima a účtování za fill/realizaci.",
+            CommissionCloseStatus = "Není vypočteno: chybí doložené chování minima a účtování za fill/částečné uzavření.",
+            OtherFeesStatus = "Další poplatky brokera nejsou modelovány ani ověřeny.",
             NetProfitEur = result.NetProfitEur,
             MaximumDrawdownEur = result.MaximumDrawdownEur,
             HistoricalFxRateCount = parameters.HistoricalCurrencyRates?.Rates.Count ?? 0,
@@ -938,7 +1075,7 @@ public partial class BacktestForm : Form
                 TradingCommissionIncluded = result.CommissionsIncluded,
                 PnlConversionFeeIncluded = result.PnlConversionFeeIncluded,
                 OtherBrokerFeesIncluded = false,
-                ExclusionReason = "Komisní sazba a P/L conversion fee jsou v JSON zachyceny v původních jednotkách; nejsou odečteny, protože chybí ověření pravidel minima, měny účtování a částek účtovaných za konkrétní fill/close události."
+                ExclusionReason = "NetProfit zahrnuje cenový výsledek, modelový spread a swap podle jeho statusu. Komise, P/L conversion fee a další poplatky nejsou simulovány; sazby metadat nejsou náhradou za doložené fillové/uzavírací účtování."
             }
         };
     }
@@ -955,6 +1092,8 @@ public partial class BacktestForm : Form
     {
         if (quoteCurrency.Equals(accountCurrency, StringComparison.OrdinalIgnoreCase))
             return "Měna kotace a účtu se shodují; pravidlo cTrader P/L conversion fee se neuplatní.";
+        if (metadata?.PnlConversionFeeRateRaw == 0)
+            return "Metadata P/L conversion fee raw 0 se dekódují na sazbu 0 %; backtest poplatek nesimuluje a skutečné zaúčtování nebylo ověřeno proti close dealu.";
         if (metadata?.PnlConversionFeeRateRaw is int rawRate)
             return $"cTrader P/L conversion fee metadata={rawRate} (dekódováno {metadata.PnlConversionFeePercent}%); poplatek není odečten do ověření účtování na obchodu.";
         return "Měna kotace a účtu se liší, ale cTrader neposkytl metadata P/L conversion fee; poplatek není odečten a výsledek je neúplný.";
@@ -1327,8 +1466,10 @@ public partial class BacktestForm : Form
         tableTopArea.SetColumnSpan(panelActions, 1);
         _btnApplyOptimization.Click += (_, _) => ApplySelectedOptimization();
         _btnExportTrades.Click += btnExportTrades_Click;
+        _btnExportDeals.Click += btnExportDealHistory_Click;
         panelActions.Controls.Add(_btnApplyOptimization);
         panelActions.Controls.Add(_btnExportTrades);
+        panelActions.Controls.Add(_btnExportDeals);
     }
 
     private void RestoreSplitters()
@@ -1496,6 +1637,7 @@ public partial class BacktestForm : Form
         }
 
         _simulationCancellation?.Cancel();
+        _dealExportCancellation?.Cancel();
     }
 
     private void SaveWindowSettings()

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace GalileoTrading.Models;
 
 public sealed record HistoricalFxRate(DateTime TimeUtc, decimal Close)
@@ -185,6 +187,26 @@ public sealed class BacktestTrade
     public decimal GrossProfitEur { get; set; }
     public decimal ProfitEur { get; set; }
     public decimal GrossPriceProfitEur { get; set; }
+    [Browsable(false)]
+    public decimal SpreadCostEur => SpreadEur;
+    [Browsable(false)]
+    public decimal NetProfitEur => ProfitEur;
+    [Browsable(false)]
+    public decimal? CommissionOpenEur { get; set; }
+    [Browsable(false)]
+    public decimal? CommissionCloseEur { get; set; }
+    [Browsable(false)]
+    public decimal? CommissionTotalEur { get; set; }
+    [Browsable(false)]
+    public decimal? PnlConversionFeeEur { get; set; }
+    [Browsable(false)]
+    public decimal? OtherFeesEur { get; set; }
+    [Browsable(false)]
+    public string CommissionStatus { get; set; } = "Commission amounts are not included or verified.";
+    [Browsable(false)]
+    public string PnlConversionFeeStatus { get; set; } = "P/L conversion fee is not included or verified.";
+    [Browsable(false)]
+    public string OtherFeesStatus { get; set; } = "Other broker fees are not included or verified.";
     public decimal CumulativeProfitEur { get; set; }
     public decimal SwapEur { get; set; }
     public decimal EffectiveLeverage { get; set; }

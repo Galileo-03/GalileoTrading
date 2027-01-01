@@ -1,0 +1,75 @@
+{
+  "AccountId": 49801496,
+  "SymbolId": 10091,
+  "InstrumentCode": "XBRUSD",
+  "InstrumentName": "Brent Crude Oil",
+  "Timeframe": "M1",
+  "FromUtc": "2026-12-14T23:00:00.0000000Z",
+  "ToUtcExclusive": "2026-12-30T23:00:00.0000000Z",
+  "CandleCountBefore": 13198,
+  "CandleCountAfter": 13198,
+  "AddedCandleCount": 0,
+  "RemovedCandleCount": 0,
+  "ChangedCandleCount": 0,
+  "AddedCandleTimesUtc": [],
+  "RemovedCandleTimesUtc": [],
+  "ChangedCandles": [],
+  "CoverageIntervalCountBefore": 0,
+  "CoverageIntervalCountAfter": 0,
+  "AddedCoverageIntervals": [],
+  "RemovedCoverageIntervals": [],
+  "HistoryStatusBefore": "Unverifiable",
+  "HistoryStatusAfter": "Unverifiable",
+  "VerificationBefore": {
+    "Status": "Unverifiable",
+    "Diagnostic": "cTrader poskytl aktu\u00E1ln\u00ED pl\u00E1n obchodov\u00E1n\u00ED, ale ne jeho historick\u00E9 datum \u00FA\u010Dinnosti; pl\u00E1n nelze bezpe\u010Dn\u011B pou\u017E\u00EDt k ov\u011B\u0159en\u00ED tohoto obdob\u00ED.",
+    "FromUtc": "2026-12-14T23:00:00Z",
+    "ToUtcExclusive": "2026-12-30T23:00:00Z",
+    "LoadedCandleCount": 13198,
+    "FirstCandleUtc": "2026-12-15T01:00:00Z",
+    "LastCandleUtc": "2026-12-30T20:59:00Z",
+    "ExpectedTradingMinuteCount": 0,
+    "MissingUncoveredMinuteCount": 0,
+    "CoveredMinuteWithoutCandleCount": 0,
+    "CalendarSource": "cTrader ProtoOASymbol schedule/holiday snapshot; historical effective dates are not provided.",
+    "MissingIntervals": [],
+    "StatusText": "Unverifiable"
+  },
+  "VerificationAfter": {
+    "Status": "Unverifiable",
+    "Diagnostic": "cTrader poskytl aktu\u00E1ln\u00ED pl\u00E1n obchodov\u00E1n\u00ED, ale ne jeho historick\u00E9 datum \u00FA\u010Dinnosti; pl\u00E1n nelze bezpe\u010Dn\u011B pou\u017E\u00EDt k ov\u011B\u0159en\u00ED tohoto obdob\u00ED.",
+    "FromUtc": "2026-12-14T23:00:00Z",
+    "ToUtcExclusive": "2026-12-30T23:00:00Z",
+    "LoadedCandleCount": 13198,
+    "FirstCandleUtc": "2026-12-15T01:00:00Z",
+    "LastCandleUtc": "2026-12-30T20:59:00Z",
+    "ExpectedTradingMinuteCount": 0,
+    "MissingUncoveredMinuteCount": 0,
+    "CoveredMinuteWithoutCandleCount": 0,
+    "CalendarSource": "cTrader ProtoOASymbol schedule/holiday snapshot; historical effective dates are not provided.",
+    "MissingIntervals": [],
+    "StatusText": "Unverifiable"
+  },
+  "CheckResult": "CheckAndRepairAsync dokon\u010Deno: Unverifiable. cTrader poskytl aktu\u00E1ln\u00ED pl\u00E1n obchodov\u00E1n\u00ED, ale ne jeho historick\u00E9 datum \u00FA\u010Dinnosti; pl\u00E1n nelze bezpe\u010Dn\u011B pou\u017E\u00EDt k ov\u011B\u0159en\u00ED tohoto obdob\u00ED.",
+  "Diagnostic": "P\u0159ed a po dopln\u011Bn\u00ED jsou M1 sv\u00ED\u010Dky i coverage intervaly shodn\u00E9.",
+  "M1Before": {
+    "FileName": "M1-before.csv",
+    "RowCount": 13198,
+    "Sha256": "9AAC67CB65A7998D8C43BA85767724E426424F16C445924A5AD7F76CE8D0C063"
+  },
+  "M1After": {
+    "FileName": "M1-after.csv",
+    "RowCount": 13198,
+    "Sha256": "9AAC67CB65A7998D8C43BA85767724E426424F16C445924A5AD7F76CE8D0C063"
+  },
+  "CoverageBefore": {
+    "FileName": "Coverage-before.csv",
+    "RowCount": 0,
+    "Sha256": "CC3EC046E07BCA1D66D65AA17BC547594AABAECC5D8BD8D0ABF5F7070792A845"
+  },
+  "CoverageAfter": {
+    "FileName": "Coverage-after.csv",
+    "RowCount": 0,
+    "Sha256": "CC3EC046E07BCA1D66D65AA17BC547594AABAECC5D8BD8D0ABF5F7070792A845"
+  }
+}
