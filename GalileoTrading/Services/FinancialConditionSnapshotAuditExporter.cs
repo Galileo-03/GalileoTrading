@@ -35,6 +35,8 @@ public sealed class FinancialConditionSnapshotAuditExporter
         [
             "AccountId", "SymbolId", "InstrumentCode", "InstrumentName", "SnapshotCount", "ObservationCount",
             "FirstCapturedAtUtc", "LastCapturedAtUtc", "LastObservedAtUtc", "FinancialConditionsChanged",
+            "FinancialConditionsChangeAssessment", "AdjacentFinancialConditionDuplicatePairCount",
+            "UncertainFinancialConditionAdjacencyCount",
             "StoredFingerprints", "FinancialConditionsFingerprints"
         ]);
         foreach (FinancialConditionSnapshotAuditInstrument instrument in report.Instruments)
@@ -44,6 +46,9 @@ public sealed class FinancialConditionSnapshotAuditExporter
                 instrument.AccountId, instrument.SymbolId, instrument.InstrumentCode, instrument.InstrumentName,
                 instrument.SnapshotCount, instrument.ObservationCount, instrument.FirstCapturedAtUtc,
                 instrument.LastCapturedAtUtc, instrument.LastObservedAtUtc, instrument.FinancialConditionsChanged,
+                instrument.FinancialConditionsChangeAssessment,
+                instrument.AdjacentFinancialConditionDuplicatePairCount,
+                instrument.UncertainFinancialConditionAdjacencyCount,
                 JsonSerializer.Serialize(instrument.StoredFingerprints, JsonOptions),
                 JsonSerializer.Serialize(instrument.FinancialConditionsFingerprints, JsonOptions)
             ]);
@@ -59,6 +64,8 @@ public sealed class FinancialConditionSnapshotAuditExporter
         [
             "AccountId", "SymbolId", "SnapshotId", "SnapshotSchemaVersion", "CapturedAtUtc", "LastObservedAtUtc",
             "ObservationCount", "StoredFingerprint", "FinancialConditionsFingerprint", "InstrumentCode", "InstrumentName",
+            "FinancialConditionsAdjacencyStatus", "AdjacentPreviousSnapshotId", "SnapshotJsonErrorKind",
+            "HistoricalDataValidationErrorKind", "HistoricalDataValidationError",
             "AccountCurrency", "BaseAssetId", "BaseAssetName", "BaseAssetCurrency", "QuoteAssetId", "QuoteAssetName",
             "QuoteAssetCurrency", "LotSizeRawProtocol", "LotSizeRawUnits", "LotSizeApiUnitsDerived", "LotSizeDecodeRule",
             "MeasurementUnitsRaw", "MeasurementUnitsDecoded", "MinVolumeRawProtocol", "MinVolumeApiUnits",
@@ -80,7 +87,10 @@ public sealed class FinancialConditionSnapshotAuditExporter
                 instrument.AccountId, instrument.SymbolId, version.SnapshotId, version.SnapshotSchemaVersion,
                 version.CapturedAtUtcRaw, version.LastObservedAtUtcRaw, version.ObservationCount,
                 version.StoredFingerprint, version.FinancialConditionsFingerprint,
-                GetValue(snapshot, "instrumentCode"), GetValue(snapshot, "instrumentName"), GetValue(snapshot, "accountCurrency"),
+                GetValue(snapshot, "instrumentCode"), GetValue(snapshot, "instrumentName"),
+                version.FinancialConditionsAdjacencyStatus, version.AdjacentPreviousSnapshotId,
+                version.SnapshotJsonErrorKind, version.HistoricalDataValidationErrorKind,
+                version.HistoricalDataValidationError, GetValue(snapshot, "accountCurrency"),
                 GetValue(snapshot, "baseAsset.assetId"), GetValue(snapshot, "baseAsset.assetName"),
                 GetValue(snapshot, "baseAsset.currencyCode"), GetValue(snapshot, "quoteAsset.assetId"),
                 GetValue(snapshot, "quoteAsset.assetName"), GetValue(snapshot, "quoteAsset.currencyCode"),

@@ -43,6 +43,8 @@ public sealed class CTraderFinancialDiagnosticsTests
         Assert.Equal(10_000_000, snapshot.LotSizeRawProtocol);
         Assert.Equal(100_000m, snapshot.LotSizeRawUnits);
         Assert.Equal(10_000_000m, snapshot.LotSizeApiUnitsDerived);
+        Assert.Contains("contract units per lot", snapshot.LotSizeDecodeRule);
+        Assert.Contains("same protocol scale", snapshot.LotSizeDecodeRule);
         Assert.Equal(150_000_000, snapshot.CommissionBaseRaw);
         Assert.Contains("base amount", snapshot.CommissionBaseAvailability);
         Assert.Equal(100, snapshot.MinVolumeRawProtocol);

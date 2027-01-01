@@ -126,8 +126,12 @@ public static class FinancialConditionSnapshotAuditor
             .ToArray();
         var identifiableGroups = groups.Where(group => group.AccountId.HasValue && group.SymbolId.HasValue).ToArray();
         int duplicateStoredFingerprintGroups = CountDuplicateFingerprintGroups(identifiableGroups, version => version.StoredFingerprint);
-        int duplicateFinancialConditionsGroups = CountDuplicateFingerprintGroups(
-            identifiableGroups, version => version.FinancialConditionsFingerprint);
+        int duplicateFinancialConditionsGroups = identifiableGroups.Count(
+            instrument => instrument.AdjacentFinancialConditionDuplicatePairCount > 0);
+        int adjacentFinancialConditionDuplicatePairs = identifiableGroups.Sum(
+            instrument => instrument.AdjacentFinancialConditionDuplicatePairCount);
+        int uncertainFinancialConditionAdjacencies = identifiableGroups.Sum(
+            instrument => instrument.UncertainFinancialConditionAdjacencyCount);
 
         long totalObservationCount = 0;
         bool observationCountsAreValid = true;
@@ -192,6 +196,8 @@ public static class FinancialConditionSnapshotAuditor
             InstrumentCoverageAvailability = "Unavailable: SQLite does not persist the complete cTrader symbol catalog.",
             DuplicateStoredFingerprintGroupCount = duplicateStoredFingerprintGroups,
             DuplicateFinancialConditionsGroupCount = duplicateFinancialConditionsGroups,
+            AdjacentFinancialConditionDuplicatePairCount = adjacentFinancialConditionDuplicatePairs,
+            UncertainFinancialConditionAdjacencyCount = uncertainFinancialConditionAdjacencies,
             MissingOptionalValueCount = issues.Count(issue => issue.Category == "MissingOptionalValue"),
             MissingRequiredValueCount = issues.Count(issue => issue.Category == "MissingRequiredValue"),
             InvalidValueCount = issues.Count(issue => issue.Category == "InvalidValue"),
@@ -210,12 +216,15 @@ public static class FinancialConditionSnapshotAuditor
         IDictionary<string, MutableFieldPresence> presence,
         ICollection<FinancialConditionSnapshotAuditIssue> issues)
     {
+        int issueStart = issues.Count;
         JsonElement? payload = null;
         CTraderInstrumentFinancialMetadataSnapshot? snapshot = null;
         string? jsonError = null;
+        string? jsonErrorKind = null;
         if (string.IsNullOrWhiteSpace(row.SnapshotJson))
         {
             jsonError = "SnapshotJson is empty.";
+            jsonErrorKind = "JsonDeserializationError";
             AddIssue(issues, "InvalidValue", row, "SnapshotJson", jsonError);
         }
         else
@@ -226,6 +235,7 @@ public static class FinancialConditionSnapshotAuditor
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
                 {
                     jsonError = "SnapshotJson root is not an object.";
+                    jsonErrorKind = "JsonDeserializationError";
                     AddIssue(issues, "InvalidValue", row, "SnapshotJson", jsonError);
                 }
                 else
@@ -238,6 +248,7 @@ public static class FinancialConditionSnapshotAuditor
             catch (JsonException exception)
             {
                 jsonError = exception.Message;
+                jsonErrorKind = "JsonDeserializationError";
                 AddIssue(issues, "InvalidValue", row, "SnapshotJson", "SnapshotJson není platný JSON objekt: " + exception.Message);
             }
         }
@@ -311,9 +322,49 @@ public static class FinancialConditionSnapshotAuditor
         string? financialFingerprint = snapshot is null
             ? null
             : CreateFinancialConditionsFingerprint(snapshot);
-        return new AuditedRow(row, payload, snapshot, jsonError, capturedAtUtc, lastObservedAtUtc,
-            financialFingerprint, groupKey);
+        if (row.Fingerprint is { } storedFingerprint && storedFingerprint.StartsWith("FC2:", StringComparison.Ordinal))
+        {
+            string hash = storedFingerprint[4..];
+            if (hash.Length != 64 || hash.Any(character => !Uri.IsHexDigit(character)))
+            {
+                AddIssue(issues, "InvalidValue", row, "Fingerprint", "Uložený FC2 fingerprint nemá platný SHA-256 formát.");
+            }
+            else if (financialFingerprint is not null &&
+                     !string.Equals(storedFingerprint, financialFingerprint, StringComparison.Ordinal))
+            {
+                AddIssue(issues, "InvalidValue", row, "Fingerprint", "Uložený FC2 fingerprint neodpovídá hodnotám snapshotu.");
+            }
+        }
+        FinancialConditionSnapshotAuditIssue[] rowIssues = issues.Skip(issueStart).ToArray();
+        FinancialConditionSnapshotAuditIssue? invalidIssue = rowIssues.FirstOrDefault(issue =>
+            issue.Category is "InvalidValue" or "MissingRequiredValue" or "InconsistentRawAndDecodedValue");
+        FinancialConditionSnapshotAuditIssue? snapshotIssue = rowIssues.FirstOrDefault(issue =>
+            (issue.Category is "InvalidValue" or "MissingRequiredValue" or "InconsistentRawAndDecodedValue") &&
+            IsSnapshotPayloadField(issue.Field));
+        if (jsonErrorKind is null && snapshotIssue is not null)
+        {
+            jsonErrorKind = "SnapshotValidationError";
+            jsonError = snapshotIssue.Message;
+        }
+        string? historicalDataValidationErrorKind = invalidIssue is not null && jsonErrorKind is null
+            ? "HistoricalDataValidationError"
+            : null;
+        return new AuditedRow(row, payload, snapshot, jsonError, jsonErrorKind, capturedAtUtc,
+            lastObservedAtUtc, historicalDataValidationErrorKind is null ? null : invalidIssue?.Message,
+            historicalDataValidationErrorKind, financialFingerprint, groupKey,
+            jsonErrorKind is null && invalidIssue is null && snapshot is not null);
     }
+
+    private static bool IsSnapshotPayloadField(string field) => field is
+        "accountId" or "symbolId" or "schemaVersion" or "capturedAtUtc" or "instrumentCode" or
+        "accountCurrency" or "commissionTypeRaw" or "preciseTradingCommissionRateRaw" or
+        "minCommissionTypeRaw" or "minCommissionAssetRaw" or "preciseMinCommissionRaw" or
+        "pnlConversionFeeRateRaw" or "lotSizeRawProtocol" or "baseAsset.assetId" or "quoteAsset.assetId" or
+        "minVolumeRawProtocol" or "maxVolumeRawProtocol" or "stepVolumeRawProtocol" or
+        "preciseTradingCommissionRateDecoded" or "preciseMinCommissionDecoded" or
+        "pnlConversionFeeRateFraction" or "lotSizeRawUnits" or "lotSizeApiUnitsDerived" or
+        "minVolumeApiUnits" or "maxVolumeApiUnits" or "stepVolumeApiUnits" or
+        "pnlConversionFeeRatePercent" or "rawLotSizeProtocol" or "contractSizePerLotDerived";
 
     private static void ValidateRawDecodedPairs(
         ICollection<FinancialConditionSnapshotAuditIssue> issues,
@@ -488,6 +539,48 @@ public static class FinancialConditionSnapshotAuditor
             .OrderBy(row => row.CapturedAtUtc ?? DateTimeOffset.MinValue)
             .ThenBy(row => row.Row.SnapshotId ?? long.MaxValue)
             .ToArray();
+        var analyzedVersions = new List<AnalyzedVersion>(ordered.Length);
+        AuditedRow? previousValidVersion = null;
+        bool invalidVersionBetweenValidSnapshots = false;
+        int adjacentDuplicatePairCount = 0;
+        int uncertainAdjacencyCount = 0;
+        foreach (AuditedRow row in ordered)
+        {
+            if (!row.IsValidForFingerprint)
+            {
+                analyzedVersions.Add(new AnalyzedVersion(row, "UnreadableOrInvalid", null));
+                if (previousValidVersion is not null)
+                    invalidVersionBetweenValidSnapshots = true;
+                continue;
+            }
+
+            if (previousValidVersion is null)
+            {
+                analyzedVersions.Add(new AnalyzedVersion(row, "FirstValidSnapshot", null));
+            }
+            else if (invalidVersionBetweenValidSnapshots)
+            {
+                analyzedVersions.Add(new AnalyzedVersion(row, "UncertainDueToInvalidIntermediateSnapshot",
+                    previousValidVersion.Row.SnapshotId));
+                uncertainAdjacencyCount++;
+            }
+            else if (string.Equals(row.FinancialConditionsFingerprint,
+                         previousValidVersion.FinancialConditionsFingerprint, StringComparison.Ordinal))
+            {
+                analyzedVersions.Add(new AnalyzedVersion(row, "SuspectedAdjacentDuplicate",
+                    previousValidVersion.Row.SnapshotId));
+                adjacentDuplicatePairCount++;
+            }
+            else
+            {
+                analyzedVersions.Add(new AnalyzedVersion(row, "FinancialConditionsDiffer",
+                    previousValidVersion.Row.SnapshotId));
+            }
+
+            previousValidVersion = row;
+            invalidVersionBetweenValidSnapshots = false;
+        }
+
         long observationCount = 0;
         foreach (AuditedRow row in ordered)
         {
@@ -506,6 +599,13 @@ public static class FinancialConditionSnapshotAuditor
             instrumentName ??= row.Snapshot.InstrumentName;
         }
         string?[] semanticFingerprints = ordered.Select(row => row.FinancialConditionsFingerprint).ToArray();
+        string[] validFingerprints = ordered
+            .Where(row => row.IsValidForFingerprint)
+            .Select(row => row.FinancialConditionsFingerprint!)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        bool financialConditionsChanged = validFingerprints.Length > 1;
+        bool hasInvalidVersions = ordered.Any(row => !row.IsValidForFingerprint);
         DateTimeOffset? lastObservedAtUtc = ordered
             .Where(row => row.LastObservedAtUtc.HasValue)
             .Select(row => row.LastObservedAtUtc!.Value)
@@ -524,27 +624,40 @@ public static class FinancialConditionSnapshotAuditor
             FirstCapturedAtUtc = ordered.Select(row => row.CapturedAtUtc).FirstOrDefault(value => value.HasValue),
             LastCapturedAtUtc = ordered.Select(row => row.CapturedAtUtc).LastOrDefault(value => value.HasValue),
             LastObservedAtUtc = lastObservedAtUtc == default ? null : lastObservedAtUtc,
-            FinancialConditionsChanged = semanticFingerprints.Where(value => value is not null)
-                .Distinct(StringComparer.Ordinal).Skip(1).Any(),
+            FinancialConditionsChanged = financialConditionsChanged,
+            FinancialConditionsChangeAssessment = financialConditionsChanged
+                ? "Changed"
+                : hasInvalidVersions ? "IndeterminateDueToInvalidSnapshot" : "NoChangeObserved",
+            AdjacentFinancialConditionDuplicatePairCount = adjacentDuplicatePairCount,
+            UncertainFinancialConditionAdjacencyCount = uncertainAdjacencyCount,
             StoredFingerprints = ordered.Select(row => row.Row.Fingerprint).ToArray(),
             FinancialConditionsFingerprints = semanticFingerprints,
-            Versions = ordered.Select(ToVersion).ToArray()
+            Versions = analyzedVersions.Select(ToVersion).ToArray()
         };
     }
 
-    private static FinancialConditionSnapshotAuditVersion ToVersion(AuditedRow row) => new()
+    private static FinancialConditionSnapshotAuditVersion ToVersion(AnalyzedVersion analyzed)
     {
-        SnapshotId = row.Row.SnapshotId,
-        SnapshotSchemaVersion = row.Row.SnapshotSchemaVersion,
-        StoredFingerprint = row.Row.Fingerprint,
-        FinancialConditionsFingerprint = row.FinancialConditionsFingerprint,
-        CapturedAtUtcRaw = row.Row.CapturedAtUtcRaw,
-        LastObservedAtUtcRaw = row.Row.LastObservedAtUtcRaw,
-        ObservationCount = row.Row.ObservationCount,
-        Snapshot = row.Payload,
-        UnparsedSnapshotJson = row.Payload.HasValue ? null : row.Row.SnapshotJson,
-        SnapshotJsonError = row.JsonError
-    };
+        AuditedRow row = analyzed.Row;
+        return new FinancialConditionSnapshotAuditVersion
+        {
+            SnapshotId = row.Row.SnapshotId,
+            SnapshotSchemaVersion = row.Row.SnapshotSchemaVersion,
+            StoredFingerprint = row.Row.Fingerprint,
+            FinancialConditionsFingerprint = row.FinancialConditionsFingerprint,
+            FinancialConditionsAdjacencyStatus = analyzed.AdjacencyStatus,
+            AdjacentPreviousSnapshotId = analyzed.PreviousSnapshotId,
+            SnapshotJsonErrorKind = row.JsonErrorKind,
+            HistoricalDataValidationErrorKind = row.HistoricalDataValidationErrorKind,
+            HistoricalDataValidationError = row.HistoricalDataValidationError,
+            CapturedAtUtcRaw = row.Row.CapturedAtUtcRaw,
+            LastObservedAtUtcRaw = row.Row.LastObservedAtUtcRaw,
+            ObservationCount = row.Row.ObservationCount,
+            Snapshot = row.Payload,
+            UnparsedSnapshotJson = row.Payload.HasValue ? null : row.Row.SnapshotJson,
+            SnapshotJsonError = row.JsonError
+        };
+    }
 
     private static int CountDuplicateFingerprintGroups(
         IEnumerable<FinancialConditionSnapshotAuditInstrument> instruments,
@@ -597,10 +710,19 @@ public static class FinancialConditionSnapshotAuditor
         JsonElement? Payload,
         CTraderInstrumentFinancialMetadataSnapshot? Snapshot,
         string? JsonError,
+        string? JsonErrorKind,
         DateTimeOffset? CapturedAtUtc,
         DateTimeOffset? LastObservedAtUtc,
+        string? HistoricalDataValidationError,
+        string? HistoricalDataValidationErrorKind,
         string? FinancialConditionsFingerprint,
-        string GroupKey);
+        string GroupKey,
+        bool IsValidForFingerprint);
+
+    private sealed record AnalyzedVersion(
+        AuditedRow Row,
+        string AdjacencyStatus,
+        long? PreviousSnapshotId);
 
     private sealed class MutableFieldPresence
     {

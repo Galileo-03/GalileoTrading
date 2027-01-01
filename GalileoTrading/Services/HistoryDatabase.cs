@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using System.Diagnostics;
 using System.Text.Json;
 using GalileoTrading.Models;
 
@@ -143,13 +144,15 @@ public sealed class HistoryDatabase
                 string snapshotJson = JsonSerializer.Serialize(snapshot, SnapshotJsonOptions);
                 long? latestSnapshotId = null;
                 string? latestSnapshotJson = null;
+                int? latestSnapshotSchemaVersion = null;
+                string? latestCapturedUtc = null;
                 string? latestObservedUtc = null;
                 long latestObservationCount = 0;
                 await using (var latestCommand = connection.CreateCommand())
                 {
                     latestCommand.Transaction = transaction;
                     latestCommand.CommandText = """
-                        SELECT SnapshotId, SnapshotJson, LastObservedAtUtc, ObservationCount
+                        SELECT SnapshotId, SnapshotJson, SnapshotSchemaVersion, CapturedAtUtc, LastObservedAtUtc, ObservationCount
                         FROM InstrumentFinancialConditionSnapshots
                         WHERE AccountId = $account AND SymbolId = $symbol
                         ORDER BY CapturedAtUtc DESC, SnapshotId DESC
@@ -162,23 +165,76 @@ public sealed class HistoryDatabase
                     {
                         latestSnapshotId = reader.GetInt64(0);
                         latestSnapshotJson = reader.GetString(1);
-                        latestObservedUtc = reader.GetString(2);
-                        latestObservationCount = reader.GetInt64(3);
+                        latestSnapshotSchemaVersion = reader.GetInt32(2);
+                        latestCapturedUtc = reader.GetString(3);
+                        latestObservedUtc = reader.GetString(4);
+                        latestObservationCount = reader.GetInt64(5);
                     }
                 }
 
-                if (latestSnapshotId.HasValue &&
+                CTraderInstrumentFinancialMetadataSnapshot? latestSnapshot = null;
+                DateTimeOffset? previousObservedAtUtc = null;
+                bool jsonDeserializationFailed = false;
+                if (latestSnapshotId.HasValue)
+                {
+                    try
+                    {
+                        CTraderInstrumentFinancialMetadataSnapshot? deserializedSnapshot =
+                            JsonSerializer.Deserialize<CTraderInstrumentFinancialMetadataSnapshot>(
+                                latestSnapshotJson!, SnapshotJsonOptions);
+                        latestSnapshot = deserializedSnapshot;
+                    }
+                    catch (JsonException exception)
+                    {
+                        jsonDeserializationFailed = true;
+                        Trace.TraceWarning(
+                            "Financial snapshot deduplication skipped: AccountId={0}, SymbolId={1}, SnapshotId={2}, reason={3}.",
+                            snapshot.AccountId, snapshot.SymbolId, latestSnapshotId.Value, exception.GetType().Name);
+                    }
+
+                    if (latestSnapshot is null)
+                    {
+                        if (!jsonDeserializationFailed)
+                            Trace.TraceWarning(
+                                "Financial snapshot deduplication skipped: AccountId={0}, SymbolId={1}, SnapshotId={2}, reason=historical data validation.",
+                                snapshot.AccountId, snapshot.SymbolId, latestSnapshotId.Value);
+                    }
+                    else
+                    {
+                        try
+                        {
+                            ValidateHistoricalSnapshotForDeduplication(
+                                latestSnapshot, snapshot.AccountId, snapshot.SymbolId, latestSnapshotSchemaVersion!.Value,
+                                latestCapturedUtc!,
+                                latestObservedUtc!, latestObservationCount);
+                            previousObservedAtUtc = ParseUtcTimestamp(latestObservedUtc!);
+                        }
+                        catch (InvalidDataException exception)
+                        {
+                            latestSnapshot = null;
+                            Trace.TraceWarning(
+                                "Financial snapshot deduplication skipped: AccountId={0}, SymbolId={1}, SnapshotId={2}, reason={3}.",
+                                snapshot.AccountId, snapshot.SymbolId, latestSnapshotId.Value, exception.GetType().Name);
+                        }
+                        catch (FormatException exception)
+                        {
+                            latestSnapshot = null;
+                            Trace.TraceWarning(
+                                "Financial snapshot deduplication skipped: AccountId={0}, SymbolId={1}, SnapshotId={2}, reason={3}.",
+                                snapshot.AccountId, snapshot.SymbolId, latestSnapshotId.Value, exception.GetType().Name);
+                        }
+                    }
+                }
+
+                if (latestSnapshotId.HasValue && latestSnapshot is not null &&
                     string.Equals(
-                        FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(
-                            JsonSerializer.Deserialize<CTraderInstrumentFinancialMetadataSnapshot>(latestSnapshotJson!, SnapshotJsonOptions)
-                            ?? throw new InvalidDataException("SQLite obsahuje prázdný JSON snapshot finančních podmínek.")),
+                        FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(latestSnapshot),
                         fingerprint,
                         StringComparison.Ordinal))
                 {
-                    DateTimeOffset previousObservedAtUtc = ParseUtcTimestamp(latestObservedUtc!);
-                    DateTimeOffset lastObservedAtUtc = snapshot.CapturedAtUtc > previousObservedAtUtc
+                    DateTimeOffset lastObservedAtUtc = snapshot.CapturedAtUtc > previousObservedAtUtc!.Value
                         ? snapshot.CapturedAtUtc
-                        : previousObservedAtUtc;
+                        : previousObservedAtUtc.Value;
                     await using var updateCommand = connection.CreateCommand();
                     updateCommand.Transaction = transaction;
                     updateCommand.CommandText = """
@@ -969,6 +1025,28 @@ public sealed class HistoryDatabase
     private static DateTimeOffset ParseUtcTimestamp(string value) => DateTimeOffset.Parse(
         value, System.Globalization.CultureInfo.InvariantCulture,
         System.Globalization.DateTimeStyles.RoundtripKind).ToUniversalTime();
+
+    private static void ValidateHistoricalSnapshotForDeduplication(
+        CTraderInstrumentFinancialMetadataSnapshot snapshot,
+        long accountId,
+        long symbolId,
+        int storedSchemaVersion,
+        string capturedAtUtc,
+        string lastObservedAtUtc,
+        long observationCount)
+    {
+        if (snapshot.AccountId != accountId || snapshot.SymbolId != symbolId ||
+            snapshot.SchemaVersion <= 0 || snapshot.SchemaVersion != storedSchemaVersion ||
+            snapshot.CapturedAtUtc == default || string.IsNullOrWhiteSpace(snapshot.InstrumentCode) ||
+            string.IsNullOrWhiteSpace(snapshot.AccountCurrency) || observationCount <= 0)
+            throw new InvalidDataException("Historický snapshot neprošel validací identity, schématu nebo počtu pozorování.");
+
+        DateTimeOffset storedCapturedAtUtc = ParseUtcTimestamp(capturedAtUtc);
+        DateTimeOffset storedLastObservedAtUtc = ParseUtcTimestamp(lastObservedAtUtc);
+        if (snapshot.CapturedAtUtc.ToUniversalTime() != storedCapturedAtUtc ||
+            storedLastObservedAtUtc < storedCapturedAtUtc)
+            throw new InvalidDataException("Historický snapshot neodpovídá uloženým časům zachycení a pozorování.");
+    }
 
     private static void ValidateFinancialConditionIdentity(long accountId, long symbolId)
     {

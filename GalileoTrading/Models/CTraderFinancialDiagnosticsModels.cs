@@ -22,7 +22,7 @@ public sealed record CTraderInstrumentFinancialMetadataSnapshot
     public long? LotSizeRawProtocol { get; init; }
     public decimal? LotSizeRawUnits { get; init; }
     public decimal? LotSizeApiUnitsDerived { get; init; }
-    public string LotSizeDecodeRule { get; init; } = "ProtoOASymbol.LotSize is in hundredths of volume units.";
+    public string LotSizeDecodeRule { get; init; } = "LotSizeRawProtocol is cTrader hundredth-volume units; LotSizeRawUnits is protocol value / 100 (contract units per lot); LotSizeApiUnitsDerived retains the API hundredth-volume unit scale and equals the protocol value.";
     public long? CommissionBaseRaw { get; init; }
     public string CommissionBaseAvailability { get; init; } = "";
     public string VolumeDecodeRule { get; init; } = "ProtoOASymbol volume limits are in hundredths of a volume unit; decoded values divide by 100. ProtoOANewOrderReq retains the raw protocol scale.";

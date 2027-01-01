@@ -93,6 +93,8 @@ public sealed class TradeEconomicsTests
 
         Assert.Equal(0.01m, lots);
         Assert.Equal(1_000m, contractUnits);
+        Assert.Equal(10_000_000, TradeEconomicsCalculator.GetApiUnitsPerLot(protocolLotSize));
+        Assert.Equal(100_000m, TradeEconomicsCalculator.GetContractSizePerLot(protocolLotSize));
         Assert.Equal(0.1m, profit);
     }
 

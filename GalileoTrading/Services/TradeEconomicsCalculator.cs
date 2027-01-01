@@ -4,6 +4,7 @@ namespace GalileoTrading.Services;
 
 public static class TradeEconomicsCalculator
 {
+    /// <summary>Returns the cTrader API volume units per lot, which retain the protocol's hundredth-unit scale.</summary>
     public static long GetApiUnitsPerLot(long lotSizeCents)
     {
         if (lotSizeCents <= 0)
@@ -11,6 +12,7 @@ public static class TradeEconomicsCalculator
         return lotSizeCents;
     }
 
+    /// <summary>Converts cTrader LotSize protocol hundredth-units to contract units per lot.</summary>
     public static decimal GetContractSizePerLot(long lotSizeCents)
     {
         if (lotSizeCents <= 0)

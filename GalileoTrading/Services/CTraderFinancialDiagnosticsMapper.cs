@@ -46,6 +46,7 @@ public static class CTraderFinancialDiagnosticsMapper
             LotSizeApiUnitsDerived = symbol.HasLotSize
                 ? TradeEconomicsCalculator.GetApiUnitsPerLot(symbol.LotSize)
                 : null,
+            LotSizeDecodeRule = "ProtoOASymbol.LotSize is cTrader hundredth-volume units; LotSizeRawUnits = raw / 100 contract units per lot; LotSizeApiUnitsDerived is raw API volume units per lot (same protocol scale).",
             CommissionBaseRaw = ReadOptionalLong(symbol, "Commission"),
             CommissionBaseAvailability = symbol.GetType().GetProperty("Commission", BindingFlags.Instance | BindingFlags.Public) is null
                 ? "Not exposed by generated ProtoOASymbol."

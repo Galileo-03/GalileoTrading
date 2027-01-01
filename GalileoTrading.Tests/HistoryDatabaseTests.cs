@@ -324,7 +324,18 @@ public sealed class HistoryDatabaseTests
             item => Assert.Equal(origin.AddHours(1), item.CapturedAtUtc),
             item => Assert.Equal(origin.AddHours(3), item.CapturedAtUtc));
 
+        CTraderInstrumentFinancialMetadataSnapshot damagedHistory = CreateFinancialSnapshot(origin.AddHours(3)) with
+        {
+            SymbolId = 44,
+            InstrumentCode = "DAMAGED"
+        };
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([damagedHistory]);
         await using var connection = await OpenDatabaseAsync(database.DatabasePath);
+        await using (var damageCommand = connection.CreateCommand())
+        {
+            damageCommand.CommandText = "UPDATE InstrumentFinancialConditionSnapshots SET SnapshotJson = '{broken' WHERE SymbolId = 44;";
+            Assert.Equal(1, await damageCommand.ExecuteNonQueryAsync());
+        }
         await ExecuteAsync(connection, """
             CREATE TRIGGER RejectFinancialSnapshotInsert
             BEFORE INSERT ON InstrumentFinancialConditionSnapshots
@@ -334,9 +345,13 @@ public sealed class HistoryDatabaseTests
             """);
         await Assert.ThrowsAsync<SqliteException>(() => database.SaveInstrumentFinancialConditionSnapshotsAsync(
             [CreateFinancialSnapshot(origin.AddHours(4)) with { SymbolId = 44 }]));
-        InstrumentFinancialConditionSnapshotHistorySummary untouched =
+        InstrumentFinancialConditionSnapshotHistorySummary unchanged =
             await database.GetInstrumentFinancialConditionSnapshotHistorySummaryAsync(newest.AccountId, 44);
-        Assert.Equal(0, untouched.SnapshotCount);
+        Assert.Equal(1, unchanged.SnapshotCount);
+        FinancialConditionSnapshotAuditReport audit = FinancialConditionSnapshotAuditor.CreateReport(
+            await HistoryDatabase.ReadFinancialConditionSnapshotAuditDataAsync(database.DatabasePath), origin.AddDays(1));
+        Assert.Equal("{broken", Assert.Single(audit.Instruments.Single(instrument => instrument.SymbolId == 44).Versions)
+            .UnparsedSnapshotJson);
     }
 
     [Fact]
@@ -387,6 +402,152 @@ public sealed class HistoryDatabaseTests
         Assert.Equal(firstAt.AddDays(1), stored.LastObservedAtUtc);
         Assert.Equal(2, stored.ObservationCount);
         Assert.Equal("Synthetic test snapshot", stored.Snapshot.OtherInstrumentMetadata!.TradingCalendar!.Source);
+    }
+
+    [Theory]
+    [InlineData("{broken", "JsonDeserializationError")]
+    [InlineData("{}", "SnapshotValidationError")]
+    public async Task SaveInstrumentFinancialConditionSnapshotsAsync_PreservesUnreadableHistoryAndSavesWholeBatch(
+        string damagedJson,
+        string expectedErrorKind)
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTimeOffset capturedAtUtc = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+        CTraderInstrumentFinancialMetadataSnapshot original = CreateFinancialSnapshot(capturedAtUtc);
+        await database.SaveInstrumentFinancialConditionSnapshotsAsync([original]);
+
+        await using (var connection = await OpenDatabaseAsync(database.DatabasePath))
+        {
+            await using var update = connection.CreateCommand();
+            update.CommandText = "UPDATE InstrumentFinancialConditionSnapshots SET SnapshotJson = $json WHERE AccountId = 7 AND SymbolId = 42;";
+            update.Parameters.AddWithValue("$json", damagedJson);
+            Assert.Equal(1, await update.ExecuteNonQueryAsync());
+        }
+
+        CTraderInstrumentFinancialMetadataSnapshot reobserved = original with { CapturedAtUtc = capturedAtUtc.AddHours(1) };
+        CTraderInstrumentFinancialMetadataSnapshot otherInstrument = original with
+        {
+            SymbolId = 43,
+            InstrumentCode = "OTHER",
+            CapturedAtUtc = capturedAtUtc.AddHours(1)
+        };
+        FinancialConditionSnapshotSaveResult result =
+            await database.SaveInstrumentFinancialConditionSnapshotsAsync([reobserved, otherInstrument]);
+        FinancialConditionSnapshotAuditReport audit = FinancialConditionSnapshotAuditor.CreateReport(
+            await HistoryDatabase.ReadFinancialConditionSnapshotAuditDataAsync(database.DatabasePath),
+            capturedAtUtc.AddDays(1));
+
+        Assert.Equal(2, result.NewSnapshotCount);
+        Assert.Equal(0, result.ReobservedSnapshotCount);
+        FinancialConditionSnapshotAuditInstrument history = Assert.Single(
+            audit.Instruments.Where(instrument => instrument.SymbolId == 42));
+        Assert.Equal(2, history.SnapshotCount);
+        Assert.Equal(expectedErrorKind, history.Versions[0].SnapshotJsonErrorKind);
+        Assert.Equal(damagedJson, history.Versions[0].UnparsedSnapshotJson ?? history.Versions[0].Snapshot?.GetRawText());
+        Assert.Single(audit.Instruments.Single(instrument => instrument.SymbolId == 43).Versions);
+    }
+
+    [Theory]
+    [InlineData("AA", 1, 0, false)]
+    [InlineData("AB", 0, 0, true)]
+    [InlineData("ABA", 0, 0, true)]
+    [InlineData("ABBA", 1, 0, true)]
+    [InlineData("AXA", 0, 1, false)]
+    public void FinancialConditionSnapshotAudit_DetectsOnlyAdjacentDuplicatesAndMarksUncertainHistory(
+        string sequence,
+        int expectedAdjacentDuplicatePairs,
+        int expectedUncertainAdjacencies,
+        bool expectedConditionsChanged)
+    {
+        DateTimeOffset origin = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+        var rows = new List<FinancialConditionSnapshotAuditStoredRow>();
+        for (int index = 0; index < sequence.Length; index++)
+        {
+            char item = sequence[index];
+            if (item == 'X')
+            {
+                rows.Add(CreateSnapshotAuditRow(index + 1, "damaged", "{broken", origin.AddMinutes(index)));
+                continue;
+            }
+
+            long rateRaw = item == 'A' ? 12_345_678 : 20_000_000;
+            CTraderInstrumentFinancialMetadataSnapshot snapshot = CreateFinancialSnapshot(origin.AddMinutes(index)) with
+            {
+                PreciseTradingCommissionRateRaw = rateRaw,
+                PreciseTradingCommissionRateDecoded = rateRaw / 100_000_000m
+            };
+            string fingerprint = FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(snapshot);
+            rows.Add(CreateSnapshotAuditRow(index + 1, fingerprint, JsonSerializer.Serialize(snapshot,
+                new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }), snapshot.CapturedAtUtc));
+        }
+
+        FinancialConditionSnapshotAuditReport report = FinancialConditionSnapshotAuditor.CreateReport(
+            new FinancialConditionSnapshotAuditDatabaseData
+            {
+                DatabaseSchemaVersion = 3,
+                DatabaseRowCount = rows.Count,
+                Rows = rows
+            }, origin.AddDays(1));
+        FinancialConditionSnapshotAuditInstrument instrument = Assert.Single(report.Instruments);
+
+        Assert.Equal(expectedAdjacentDuplicatePairs, instrument.AdjacentFinancialConditionDuplicatePairCount);
+        Assert.Equal(expectedUncertainAdjacencies, instrument.UncertainFinancialConditionAdjacencyCount);
+        Assert.Equal(expectedConditionsChanged, instrument.FinancialConditionsChanged);
+        Assert.Equal(expectedAdjacentDuplicatePairs, report.AdjacentFinancialConditionDuplicatePairCount);
+        Assert.Equal(expectedUncertainAdjacencies, report.UncertainFinancialConditionAdjacencyCount);
+        Assert.Equal(expectedAdjacentDuplicatePairs > 0 ? 1 : 0, report.DuplicateFinancialConditionsGroupCount);
+        Assert.Equal(expectedUncertainAdjacencies > 0
+            ? "IndeterminateDueToInvalidSnapshot"
+            : expectedConditionsChanged ? "Changed" : "NoChangeObserved", instrument.FinancialConditionsChangeAssessment);
+        if (sequence == "ABA")
+        {
+            Assert.Equal(1, report.DuplicateStoredFingerprintGroupCount);
+            Assert.Equal(0, report.DuplicateFinancialConditionsGroupCount);
+        }
+        if (sequence == "ABBA")
+            Assert.Equal("SuspectedAdjacentDuplicate", instrument.Versions[2].FinancialConditionsAdjacencyStatus);
+        if (sequence == "AXA")
+        {
+            Assert.Equal("UnreadableOrInvalid", instrument.Versions[1].FinancialConditionsAdjacencyStatus);
+            Assert.Equal("UncertainDueToInvalidIntermediateSnapshot", instrument.Versions[2].FinancialConditionsAdjacencyStatus);
+            Assert.Equal("JsonDeserializationError", instrument.Versions[1].SnapshotJsonErrorKind);
+        }
+
+        string historyCsv = FinancialConditionSnapshotAuditExporter.WriteHistoryCsv(report);
+        Assert.Contains("FinancialConditionsAdjacencyStatus", historyCsv);
+        Assert.Contains(instrument.Versions[0].FinancialConditionsAdjacencyStatus, historyCsv);
+        using JsonDocument exported = JsonDocument.Parse(JsonSerializer.Serialize(report,
+            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
+        Assert.Equal(expectedAdjacentDuplicatePairs,
+            exported.RootElement.GetProperty("adjacentFinancialConditionDuplicatePairCount").GetInt32());
+    }
+
+    [Fact]
+    public void FinancialConditionSnapshotAudit_MissingStoredFingerprintBreaksAdjacencyAndReportsIssue()
+    {
+        DateTimeOffset origin = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+        CTraderInstrumentFinancialMetadataSnapshot snapshot = CreateFinancialSnapshot(origin);
+        FinancialConditionSnapshotAuditReport report = FinancialConditionSnapshotAuditor.CreateReport(
+            new FinancialConditionSnapshotAuditDatabaseData
+            {
+                DatabaseSchemaVersion = 3,
+                DatabaseRowCount = 3,
+                Rows =
+                [
+                    CreateSnapshotAuditRow(1, "same", SerializeSnapshot(snapshot), origin),
+                    CreateSnapshotAuditRow(2, null, SerializeSnapshot(snapshot with { CapturedAtUtc = origin.AddMinutes(1) }), origin.AddMinutes(1)),
+                    CreateSnapshotAuditRow(3, "same", SerializeSnapshot(snapshot with { CapturedAtUtc = origin.AddMinutes(2) }), origin.AddMinutes(2))
+                ]
+            }, origin.AddDays(1));
+        FinancialConditionSnapshotAuditInstrument instrument = Assert.Single(report.Instruments);
+
+        Assert.Equal(0, instrument.AdjacentFinancialConditionDuplicatePairCount);
+        Assert.Equal(1, instrument.UncertainFinancialConditionAdjacencyCount);
+        Assert.Null(instrument.Versions[1].SnapshotJsonErrorKind);
+        Assert.Equal("HistoricalDataValidationError", instrument.Versions[1].HistoricalDataValidationErrorKind);
+        Assert.Contains(report.Issues, issue => issue.Category == "MissingRequiredValue" && issue.Field == "Fingerprint");
     }
 
     [Fact]
@@ -553,6 +714,68 @@ public sealed class HistoryDatabaseTests
         Assert.Equal(1, report.FieldPresence["preciseTradingCommissionRateRaw"].ExplicitZeroCount);
         Assert.DoesNotContain(report.Issues, issue =>
             issue.Category == "MissingOptionalValue" && issue.Field == "preciseTradingCommissionRateRaw");
+    }
+
+    [Fact]
+    public void FinancialConditionSnapshotAudit_InvalidCurrentFingerprintBreaksAdjacencyAndReportsMismatch()
+    {
+        DateTimeOffset origin = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+        CTraderInstrumentFinancialMetadataSnapshot snapshot = CreateFinancialSnapshot(origin);
+        FinancialConditionSnapshotAuditReport report = FinancialConditionSnapshotAuditor.CreateReport(
+            new FinancialConditionSnapshotAuditDatabaseData
+            {
+                DatabaseSchemaVersion = 3,
+                DatabaseRowCount = 3,
+                Rows =
+                [
+                    CreateSnapshotAuditRow(1, "same", SerializeSnapshot(snapshot), origin),
+                    CreateSnapshotAuditRow(2, "FC2:bad", SerializeSnapshot(snapshot with { CapturedAtUtc = origin.AddMinutes(1) }), origin.AddMinutes(1)),
+                    CreateSnapshotAuditRow(3, "same", SerializeSnapshot(snapshot with { CapturedAtUtc = origin.AddMinutes(2) }), origin.AddMinutes(2))
+                ]
+            }, origin.AddDays(1));
+        FinancialConditionSnapshotAuditInstrument instrument = Assert.Single(report.Instruments);
+
+        Assert.Equal(0, instrument.AdjacentFinancialConditionDuplicatePairCount);
+        Assert.Equal(1, instrument.UncertainFinancialConditionAdjacencyCount);
+        Assert.Equal("HistoricalDataValidationError", instrument.Versions[1].HistoricalDataValidationErrorKind);
+        Assert.Contains(report.Issues, issue => issue.Category == "InvalidValue" && issue.Field == "Fingerprint");
+    }
+
+    [Fact]
+    public void FinancialConditionSnapshotAudit_UsesCTraderLotSizeAndVolumeScalesConsistently()
+    {
+        const long protocolLotSize = 10_000_000;
+        const long protocolVolume = 100_000;
+        DateTimeOffset capturedAtUtc = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+        CTraderInstrumentFinancialMetadataSnapshot original = CreateFinancialSnapshot(capturedAtUtc);
+        CTraderInstrumentFinancialMetadataSnapshot snapshot = original with
+        {
+            LotSizeRawProtocol = protocolLotSize,
+            LotSizeRawUnits = 100_000m,
+            LotSizeApiUnitsDerived = protocolLotSize,
+            OtherInstrumentMetadata = original.OtherInstrumentMetadata! with
+            {
+                RawLotSizeProtocol = protocolLotSize,
+                ContractSizePerLotDerived = 100_000m
+            }
+        };
+        string payload = JsonSerializer.Serialize(snapshot,
+            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        string fingerprint = FinancialConditionSnapshotAuditor.CreateFinancialConditionsFingerprint(snapshot);
+        FinancialConditionSnapshotAuditReport report = FinancialConditionSnapshotAuditor.CreateReport(
+            new FinancialConditionSnapshotAuditDatabaseData
+            {
+                DatabaseSchemaVersion = 3,
+                DatabaseRowCount = 1,
+                Rows = [CreateSnapshotAuditRow(1, fingerprint, payload, capturedAtUtc)]
+            }, capturedAtUtc.AddDays(1));
+
+        Assert.Equal(0.01m, TradeEconomicsCalculator.CalculateLots(protocolVolume, protocolLotSize));
+        Assert.Equal(100_000m, TradeEconomicsCalculator.GetContractSizePerLot(protocolLotSize));
+        Assert.Equal(10_000_000, TradeEconomicsCalculator.GetApiUnitsPerLot(protocolLotSize));
+        Assert.DoesNotContain(report.Issues, issue => issue.Category == "InconsistentRawAndDecodedValue" &&
+            (issue.Field == "lotSizeRawProtocol" || issue.Field == "rawLotSizeProtocol"));
+        Assert.Equal(0, report.InvalidValueCount);
     }
 
     [Fact]
@@ -1480,6 +1703,32 @@ public sealed class HistoryDatabaseTests
             }
         }
     };
+
+    private static FinancialConditionSnapshotAuditStoredRow CreateSnapshotAuditRow(
+        long snapshotId,
+        string? fingerprint,
+        string snapshotJson,
+        DateTimeOffset capturedAtUtc) => new()
+    {
+        SnapshotIdRaw = snapshotId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        SnapshotId = snapshotId,
+        AccountIdRaw = "7",
+        AccountId = 7,
+        SymbolIdRaw = "42",
+        SymbolId = 42,
+        SnapshotSchemaVersionRaw = "1",
+        SnapshotSchemaVersion = 1,
+        Fingerprint = fingerprint,
+        CapturedAtUtcRaw = capturedAtUtc.ToString("O"),
+        LastObservedAtUtcRaw = capturedAtUtc.ToString("O"),
+        ObservationCountRaw = "1",
+        ObservationCount = 1,
+        SnapshotJson = snapshotJson
+    };
+
+    private static string SerializeSnapshot(CTraderInstrumentFinancialMetadataSnapshot snapshot) =>
+        JsonSerializer.Serialize(snapshot,
+            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
 
     private static async Task CreateLegacyDatabaseAsync(string path, CandleRow candle)
     {

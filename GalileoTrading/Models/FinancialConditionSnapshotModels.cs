@@ -90,6 +90,11 @@ public sealed record FinancialConditionSnapshotAuditVersion
     public long? SnapshotSchemaVersion { get; init; }
     public string? StoredFingerprint { get; init; }
     public string? FinancialConditionsFingerprint { get; init; }
+    public string FinancialConditionsAdjacencyStatus { get; init; } = "NotEvaluated";
+    public long? AdjacentPreviousSnapshotId { get; init; }
+    public string? SnapshotJsonErrorKind { get; init; }
+    public string? HistoricalDataValidationErrorKind { get; init; }
+    public string? HistoricalDataValidationError { get; init; }
     public string? CapturedAtUtcRaw { get; init; }
     public string? LastObservedAtUtcRaw { get; init; }
     public long? ObservationCount { get; init; }
@@ -112,6 +117,9 @@ public sealed record FinancialConditionSnapshotAuditInstrument
     public DateTimeOffset? LastCapturedAtUtc { get; init; }
     public DateTimeOffset? LastObservedAtUtc { get; init; }
     public bool FinancialConditionsChanged { get; init; }
+    public string FinancialConditionsChangeAssessment { get; init; } = "NoChangeObserved";
+    public int AdjacentFinancialConditionDuplicatePairCount { get; init; }
+    public int UncertainFinancialConditionAdjacencyCount { get; init; }
     public IReadOnlyList<string?> StoredFingerprints { get; init; } = [];
     public IReadOnlyList<string?> FinancialConditionsFingerprints { get; init; } = [];
     public IReadOnlyList<FinancialConditionSnapshotAuditVersion> Versions { get; init; } = [];
@@ -143,6 +151,10 @@ public sealed record FinancialConditionSnapshotAuditReport
     public string InstrumentCoverageAvailability { get; init; } = "";
     public int DuplicateStoredFingerprintGroupCount { get; init; }
     public int DuplicateFinancialConditionsGroupCount { get; init; }
+    public int AdjacentFinancialConditionDuplicatePairCount { get; init; }
+    public int UncertainFinancialConditionAdjacencyCount { get; init; }
+    public string DuplicateStoredFingerprintMeaning { get; init; } = "Repeated stored hash groups across the full history; non-adjacent repeats can be legitimate.";
+    public string DuplicateFinancialConditionsMeaning { get; init; } = "Instrument histories with at least one adjacent repeated valid financial fingerprint.";
     public int MissingOptionalValueCount { get; init; }
     public int MissingRequiredValueCount { get; init; }
     public int InvalidValueCount { get; init; }
