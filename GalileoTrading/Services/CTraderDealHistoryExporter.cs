@@ -52,14 +52,18 @@ public sealed class CTraderDealHistoryExporter
         csv.AppendLine(string.Join(",", new[]
         {
             "Status", "AccountId", "SymbolId", "InstrumentCode", "AccountCurrency", "RequestedFromUtc",
-            "RequestedToUtcExclusive", "StartedAtUtc", "CompletedAtUtc", "ApiResponseDealCount", "MatchingDealCount",
-            "DuplicateDealIdCount", "ExcludedOtherSymbolOrOutOfRangeCount", "HasMore", "Error"
+            "RequestedToUtcExclusive", "StartedAtUtc", "CompletedAtUtc", "ApiResponseDealCount", "IncludedDealCount",
+            "MatchingDealCount", "DuplicateDealIdCount", "MissingDealIdCount", "MissingOrderIdCount",
+            "MissingPositionIdCount", "MissingSymbolIdCount", "UnverifiedSymbolAssociationCount",
+            "UnverifiedExecutionTimestampCount", "ExcludedOtherSymbolOrOutOfRangeCount", "HasMore", "Error"
         }.Select(EscapeCsv)));
         object?[] values =
         [
             snapshot.Status, snapshot.AccountId, snapshot.SymbolId, snapshot.InstrumentCode, snapshot.AccountCurrency,
             snapshot.RequestedFromUtc, snapshot.RequestedToUtcExclusive, snapshot.StartedAtUtc, snapshot.CompletedAtUtc,
-            snapshot.ApiResponseDealCount, snapshot.MatchingDealCount, snapshot.DuplicateDealIdCount,
+            snapshot.ApiResponseDealCount, snapshot.IncludedDealCount, snapshot.MatchingDealCount, snapshot.DuplicateDealIdCount,
+            snapshot.MissingDealIdCount, snapshot.MissingOrderIdCount, snapshot.MissingPositionIdCount,
+            snapshot.MissingSymbolIdCount, snapshot.UnverifiedSymbolAssociationCount, snapshot.UnverifiedExecutionTimestampCount,
             snapshot.ExcludedOtherSymbolOrOutOfRangeCount, snapshot.HasMore, snapshot.Error
         ];
         csv.AppendLine(string.Join(",", values.Select(value => EscapeCsv(FormatValue(value)))));

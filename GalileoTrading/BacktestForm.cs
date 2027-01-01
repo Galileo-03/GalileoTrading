@@ -227,7 +227,7 @@ public partial class BacktestForm : Form
                     ? $"Diagnostika finančních metadat a demo dealů dokončena: {directory}"
                     : $"Diagnostika dokončena s upozorněním ({snapshot.Status}): {snapshot.Error} {directory}";
                 MessageBox.Show(this,
-                    $"Read-only běh {snapshot.RunId}; exportováno {history.MatchingDealCount} dealů z {history.ApiResponseDealCount} záznamů API.\n" +
+                $"Read-only běh {snapshot.RunId}; exportováno {history.IncludedDealCount} dealů ({history.MatchingDealCount} potvrzeno pro symbol, {history.UnverifiedSymbolAssociationCount} bez SymbolId) z {history.ApiResponseDealCount} záznamů API.\n" +
                     $"Stav běhu: {snapshot.Status}; stav historie: {history.Status}{(snapshot.Error is null ? "" : $"\n{snapshot.Error}")}\n{directory}",
                     "Diagnostika financí a dealů", MessageBoxButtons.OK,
                     snapshot.Status == "Loaded" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
@@ -248,12 +248,18 @@ public partial class BacktestForm : Form
         }
         catch (Exception exception)
         {
+            string failureStatus = exception switch
+            {
+                CTraderApiResponseException => "ApiError",
+                TimeoutException => "Timeout",
+                _ => "Failed"
+            };
             string? diagnosticWriteError = directory is null ? null : TryWriteFinancialDiagnosticsFailure(
                 exporter, directory, runId, fromUtc, toUtcExclusive, startedAtUtc, metadata, history,
-                "Failed", exception.Message);
+                failureStatus, exception.Message);
             if (!IsDisposed)
             {
-                lblStatus.Text = directory is null ? "Diagnostika financí/dealů selhala." : $"Diagnostika selhala; chyba je v exportu: {directory}";
+                lblStatus.Text = directory is null ? $"Diagnostika financí/dealů selhala ({failureStatus})." : $"Diagnostika selhala ({failureStatus}); chyba je v exportu: {directory}";
                 MessageBox.Show(this, $"Read-only diagnostika financí/dealů selhala: {exception.Message}" +
                     (directory is null ? "" : $"\nDiagnostika: {directory}") +
                     (diagnosticWriteError is null ? "" : $"\nZápis diagnostiky také selhal: {diagnosticWriteError}"),

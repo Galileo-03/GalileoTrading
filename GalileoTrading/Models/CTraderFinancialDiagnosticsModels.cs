@@ -23,6 +23,8 @@ public sealed record CTraderInstrumentFinancialMetadataSnapshot
     public decimal? LotSizeRawUnits { get; init; }
     public decimal? LotSizeApiUnitsDerived { get; init; }
     public string LotSizeDecodeRule { get; init; } = "ProtoOASymbol.LotSize is in hundredths of volume units.";
+    public long? CommissionBaseRaw { get; init; }
+    public string CommissionBaseAvailability { get; init; } = "";
     public string VolumeDecodeRule { get; init; } = "ProtoOASymbol volume limits are in hundredths of a volume unit; decoded values divide by 100. ProtoOANewOrderReq retains the raw protocol scale.";
     public string? MeasurementUnitsRaw { get; init; }
     public string? MeasurementUnitsDecoded { get; init; }
@@ -61,9 +63,9 @@ public sealed record CTraderInstrumentFinancialMetadataSnapshot
 
 public sealed record CTraderDealGroupItemSnapshot
 {
-    public long DealId { get; init; }
-    public long OrderId { get; init; }
-    public long PositionId { get; init; }
+    public long? DealId { get; init; }
+    public long? OrderId { get; init; }
+    public long? PositionId { get; init; }
     public DateTimeOffset? ExecutionTimestampUtc { get; init; }
     public long? VolumeRawApiUnits { get; init; }
     public decimal? VolumeApiUnits { get; init; }
@@ -84,10 +86,10 @@ public sealed record CTraderDealGroupItemSnapshot
 public sealed record CTraderDealGroupDiagnostic
 {
     public string Grouping { get; init; } = "";
-    public long GroupId { get; init; }
+    public long? GroupId { get; init; }
     public int DealCount { get; init; }
-    public IReadOnlyList<long> DistinctPositionIds { get; init; } = [];
-    public IReadOnlyList<long> DistinctOrderIds { get; init; } = [];
+    public IReadOnlyList<long?> DistinctPositionIds { get; init; } = [];
+    public IReadOnlyList<long?> DistinctOrderIds { get; init; } = [];
     public IReadOnlyList<CTraderDealGroupItemSnapshot> Deals { get; init; } = [];
     public int DealCommissionAmountCount { get; init; }
     public decimal? DealCommissionSumAccountCurrency { get; init; }

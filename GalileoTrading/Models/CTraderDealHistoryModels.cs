@@ -14,8 +14,15 @@ public sealed record CTraderDealHistorySnapshot
     public DateTimeOffset StartedAtUtc { get; init; }
     public DateTimeOffset CompletedAtUtc { get; init; }
     public int? ApiResponseDealCount { get; init; }
+    public int IncludedDealCount { get; init; }
     public int? MatchingDealCount { get; init; }
     public int? DuplicateDealIdCount { get; init; }
+    public int? MissingDealIdCount { get; init; }
+    public int? MissingOrderIdCount { get; init; }
+    public int? MissingPositionIdCount { get; init; }
+    public int? MissingSymbolIdCount { get; init; }
+    public int? UnverifiedSymbolAssociationCount { get; init; }
+    public int? UnverifiedExecutionTimestampCount { get; init; }
     public int? ExcludedOtherSymbolOrOutOfRangeCount { get; init; }
     public bool? HasMore { get; init; }
     public string? Error { get; init; }
@@ -25,10 +32,10 @@ public sealed record CTraderDealHistorySnapshot
 
 public sealed record CTraderDealSnapshot
 {
-    public long DealId { get; init; }
-    public long OrderId { get; init; }
-    public long PositionId { get; init; }
-    public long SymbolId { get; init; }
+    public long? DealId { get; init; }
+    public long? OrderId { get; init; }
+    public long? PositionId { get; init; }
+    public long? SymbolId { get; init; }
     public DateTimeOffset? CreateTimestampUtc { get; init; }
     public DateTimeOffset? ExecutionTimestampUtc { get; init; }
     public long? VolumeRawApiUnits { get; init; }

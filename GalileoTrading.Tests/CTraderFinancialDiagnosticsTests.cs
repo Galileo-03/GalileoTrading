@@ -24,6 +24,7 @@ public sealed class CTraderFinancialDiagnosticsTests
             MinCommissionAsset = "USD",
             PnlConversionFeeRate = 1
         };
+        typeof(ProtoOASymbol).GetProperty("Commission")!.SetValue(symbol, 150_000_000L);
         byte[] fieldTagAndValue = [0xC2, 0x02, 0x05, (byte)'u', (byte)'n', (byte)'i', (byte)'t', (byte)'s'];
         byte[] symbolBytes = Google.Protobuf.MessageExtensions.ToByteArray(symbol).Concat(fieldTagAndValue).ToArray();
         ProtoOASymbol withUnits = ProtoOASymbol.Parser.ParseFrom(symbolBytes);
@@ -42,6 +43,8 @@ public sealed class CTraderFinancialDiagnosticsTests
         Assert.Equal(10_000_000, snapshot.LotSizeRawProtocol);
         Assert.Equal(100_000m, snapshot.LotSizeRawUnits);
         Assert.Equal(10_000_000m, snapshot.LotSizeApiUnitsDerived);
+        Assert.Equal(150_000_000, snapshot.CommissionBaseRaw);
+        Assert.Contains("base amount", snapshot.CommissionBaseAvailability);
         Assert.Equal(100, snapshot.MinVolumeRawProtocol);
         Assert.Equal(1m, snapshot.MinVolumeApiUnits);
         Assert.Equal("units", snapshot.MeasurementUnitsRaw);
@@ -76,6 +79,7 @@ public sealed class CTraderFinancialDiagnosticsTests
         Assert.Null(snapshot.QuoteAsset.CurrencyCode);
         Assert.Null(snapshot.LotSizeRawProtocol);
         Assert.Null(snapshot.MeasurementUnitsRaw);
+        Assert.Null(snapshot.CommissionBaseRaw);
         Assert.Equal(99, snapshot.CommissionTypeRaw);
         Assert.Equal(12_345, snapshot.PreciseTradingCommissionRateRaw);
         Assert.Null(snapshot.PreciseTradingCommissionRateDecoded);
@@ -104,6 +108,7 @@ public sealed class CTraderFinancialDiagnosticsTests
 
         Assert.Equal("ApiResponseIncomplete", incomplete.Status);
         Assert.Equal(3, incomplete.MatchingDealCount);
+        Assert.Equal(3, incomplete.IncludedDealCount);
         Assert.Equal(1, incomplete.DuplicateDealIdCount);
         Assert.Equal(1, incomplete.ExcludedOtherSymbolOrOutOfRangeCount);
         Assert.True(incomplete.HasMore);
@@ -122,6 +127,45 @@ public sealed class CTraderFinancialDiagnosticsTests
             [], 1, 8, "XAUUSD", "EUR", from, to, from, to, null);
         Assert.Equal("ApiResponseUnverifiable", unverifiable.Status);
         Assert.Null(unverifiable.HasMore);
+    }
+
+    [Fact]
+    public void MapHistory_PreservesMissingIdentifiersAndRetainsDealsWithoutSymbolIdAsUnverified()
+    {
+        DateTimeOffset from = DateTimeOffset.Parse("2027-01-01T00:00:00Z");
+        DateTimeOffset to = from.AddMinutes(1);
+        long fromMs = from.ToUnixTimeMilliseconds();
+        ProtoOADeal[] protocolDeals =
+        [
+            new() { SymbolId = 8, ExecutionTimestamp = fromMs, Commission = 0, MoneyDigits = 2 },
+            new() { DealId = 2, OrderId = 3, PositionId = 4, ExecutionTimestamp = fromMs + 1 },
+            new() { DealId = 8, OrderId = 9, PositionId = 10, SymbolId = 8 },
+            new() { DealId = 5, OrderId = 6, PositionId = 7, SymbolId = 9, ExecutionTimestamp = fromMs + 2 }
+        ];
+
+        CTraderDealHistorySnapshot history = CTraderDealHistoryMapper.MapHistory(
+            protocolDeals, 1, 8, "XAUUSD", "EUR", from, to, from, to, false);
+
+        Assert.Equal("MissingDealIdentifiersDetected", history.Status);
+        Assert.Equal(3, history.IncludedDealCount);
+        Assert.Equal(1, history.MatchingDealCount);
+        Assert.Equal(1, history.UnverifiedSymbolAssociationCount);
+        Assert.Equal(1, history.UnverifiedExecutionTimestampCount);
+        Assert.Equal(1, history.MissingDealIdCount);
+        Assert.Equal(1, history.MissingOrderIdCount);
+        Assert.Equal(1, history.MissingPositionIdCount);
+        Assert.Equal(1, history.MissingSymbolIdCount);
+        Assert.Equal(1, history.ExcludedOtherSymbolOrOutOfRangeCount);
+        Assert.Equal(0, history.DuplicateDealIdCount);
+        Assert.Equal(3, history.Deals.Count);
+        CTraderDealSnapshot missingIds = Assert.Single(history.Deals, deal => deal.DealId is null);
+        Assert.Null(missingIds.OrderId);
+        Assert.Null(missingIds.PositionId);
+        Assert.Equal(0L, missingIds.CommissionRaw);
+        Assert.Equal(0m, missingIds.CommissionAccountCurrency);
+        Assert.Null(Assert.Single(history.Deals, deal => deal.DealId == 2).SymbolId);
+        Assert.Null(Assert.Single(history.Deals, deal => deal.DealId == 8).ExecutionTimestampUtc);
+        Assert.Contains("příslušnost k instrumentu nelze ověřit", history.Error);
     }
 
     [Fact]
@@ -208,6 +252,30 @@ public sealed class CTraderFinancialDiagnosticsTests
     }
 
     [Fact]
+    public void Grouping_DoesNotMergeDealsWithMissingPositionOrOrderIdentifiers()
+    {
+        CTraderDealSnapshot[] deals =
+        [
+            new() { DealId = 1, SymbolId = 4, CommissionAccountCurrency = 0m },
+            new() { DealId = 2, SymbolId = 4, CommissionAccountCurrency = 0m }
+        ];
+
+        CTraderDealGroupDiagnostic[] positions = CTraderFinancialDiagnosticsMapper.GroupByPositionId(deals).ToArray();
+        CTraderDealGroupDiagnostic[] orders = CTraderFinancialDiagnosticsMapper.GroupByOrderId(deals).ToArray();
+
+        Assert.Equal(2, positions.Length);
+        Assert.All(positions, group =>
+        {
+            Assert.Null(group.GroupId);
+            Assert.Equal(1, group.DealCount);
+            Assert.Null(group.DealCommissionSumAccountCurrency);
+            Assert.Contains("identifier is missing", group.ClosureAssessment);
+        });
+        Assert.Equal(2, orders.Length);
+        Assert.All(orders, group => Assert.Null(group.GroupId));
+    }
+
+    [Fact]
     public async Task WaitForResponseAsync_ObservesCancellation()
     {
         var response = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -229,6 +297,43 @@ public sealed class CTraderFinancialDiagnosticsTests
         cancellation.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+    }
+
+    [Fact]
+    public async Task WaitForResponseOrApiErrorAsync_ReportsProtocolErrorAndCancelsPendingResponse()
+    {
+        var response = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var apiError = new ProtoOAErrorRes
+        {
+            CtidTraderAccountId = 12,
+            ErrorCode = "TRADING_BAD_VOLUME",
+            Description = "Invalid volume"
+        };
+        using var requestCancellation = new CancellationTokenSource();
+
+        CTraderApiResponseException exception = await Assert.ThrowsAsync<CTraderApiResponseException>(() =>
+            CTraderDealHistoryRequestUtilities.WaitForResponseOrApiErrorAsync(
+                response.Task, Task.FromResult(apiError), TimeSpan.FromSeconds(5), requestCancellation));
+
+        Assert.Equal(12, exception.AccountId);
+        Assert.Equal("TRADING_BAD_VOLUME", exception.ErrorCode);
+        Assert.Equal("Invalid volume", exception.ApiDescription);
+        Assert.True(requestCancellation.IsCancellationRequested);
+        Assert.Contains("request correlation ID", exception.Message);
+    }
+
+    [Fact]
+    public async Task WaitForResponseOrApiErrorAsync_ReportsTimeoutSeparately()
+    {
+        var response = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var apiError = new TaskCompletionSource<ProtoOAErrorRes>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var requestCancellation = new CancellationTokenSource();
+
+        await Assert.ThrowsAsync<TimeoutException>(() =>
+            CTraderDealHistoryRequestUtilities.WaitForResponseOrApiErrorAsync(
+                response.Task, apiError.Task, TimeSpan.FromMilliseconds(10), requestCancellation));
+
+        Assert.True(requestCancellation.IsCancellationRequested);
     }
 
     [Fact]
@@ -286,5 +391,130 @@ public sealed class CTraderFinancialDiagnosticsTests
             if (Directory.Exists(root))
                 Directory.Delete(root, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Exporter_PreservesNullIdentifiersAndZeroAmountsInJsonAndCsv()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "GalileoFinancialDiagnostics-" + Guid.NewGuid().ToString("N"));
+        DateTimeOffset now = DateTimeOffset.Parse("2027-01-01T00:00:00Z");
+        var history = new CTraderDealHistorySnapshot
+        {
+            Status = "MissingDealIdentifiersDetected",
+            AccountId = 12,
+            SymbolId = 4,
+            InstrumentCode = "XAUUSD",
+            AccountCurrency = "EUR",
+            RequestedFromUtc = now,
+            RequestedToUtcExclusive = now.AddDays(1),
+            StartedAtUtc = now,
+            CompletedAtUtc = now.AddMinutes(1),
+            ApiResponseDealCount = 1,
+            IncludedDealCount = 1,
+            MatchingDealCount = 1,
+            MissingDealIdCount = 1,
+            Deals = [new CTraderDealSnapshot
+            {
+                SymbolId = 4,
+                ExecutionTimestampUtc = now,
+                CommissionRaw = 0,
+                CommissionMoneyDigits = 2,
+                CommissionAccountCurrency = 0m
+            }]
+        };
+        var metadata = new CTraderInstrumentFinancialMetadataSnapshot
+        {
+            AccountId = 12,
+            SymbolId = 4,
+            InstrumentCode = "XAUUSD",
+            InstrumentName = "Gold",
+            CapturedAtUtc = now,
+            AccountCurrency = "EUR",
+            CommissionBaseRaw = 150_000_000,
+            CommissionBaseAvailability = "raw base amount"
+        };
+        CTraderFinancialDiagnosticsRunSnapshot run = CTraderFinancialDiagnosticsMapper.CreateRun(
+            Guid.NewGuid(), 12, 4, "XAUUSD", now, now.AddMinutes(1), now, now.AddDays(1),
+            "CompletedWithWarnings", history.Error, metadata, history);
+
+        try
+        {
+            new CTraderFinancialDiagnosticsExporter(root).Write(root, run);
+
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "deal-history.json")));
+            JsonElement deal = document.RootElement.GetProperty("deals")[0];
+            Assert.Equal(JsonValueKind.Null, deal.GetProperty("dealId").ValueKind);
+            Assert.Equal(JsonValueKind.Null, deal.GetProperty("orderId").ValueKind);
+            Assert.Equal(JsonValueKind.Null, deal.GetProperty("positionId").ValueKind);
+            Assert.Equal(0, deal.GetProperty("commissionRaw").GetInt64());
+            Assert.Equal(0, deal.GetProperty("commissionAccountCurrency").GetDecimal());
+            using JsonDocument diagnosticsDocument = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "financial-diagnostics.json")));
+            Assert.Equal(150_000_000, diagnosticsDocument.RootElement.GetProperty("instrumentMetadata").GetProperty("commissionBaseRaw").GetInt64());
+            Assert.Equal(1, diagnosticsDocument.RootElement.GetProperty("dealHistory").GetProperty("missingDealIdCount").GetInt32());
+            Assert.Equal(JsonValueKind.Null, diagnosticsDocument.RootElement.GetProperty("positionGroups")[0].GetProperty("groupId").ValueKind);
+
+            string[] metadataRows = File.ReadAllLines(Path.Combine(root, "instrument-metadata.csv"));
+            string[] metadataHeader = ParseCsvRow(metadataRows[0]);
+            string[] metadataValues = ParseCsvRow(metadataRows[1]);
+            Assert.True(metadataHeader.Length == metadataValues.Length,
+                $"Metadata CSV column mismatch: header={metadataHeader.Length} [{string.Join("|", metadataHeader)}], values={metadataValues.Length} [{string.Join("|", metadataValues)}]");
+            int commissionBaseIndex = Array.IndexOf(metadataHeader, "CommissionBaseRaw");
+            Assert.True(commissionBaseIndex >= 0);
+            Assert.Equal("150000000", metadataValues[commissionBaseIndex]);
+
+            string[] dealRows = File.ReadAllLines(Path.Combine(root, "deals.csv"));
+            string[] dealHeader = ParseCsvRow(dealRows[0]);
+            string[] dealValues = ParseCsvRow(dealRows[1]);
+            Assert.Equal(dealHeader.Length, dealValues.Length);
+            Assert.Equal("", dealValues[Array.IndexOf(dealHeader, "DealId")]);
+            Assert.Equal("", dealValues[Array.IndexOf(dealHeader, "OrderId")]);
+            Assert.Equal("", dealValues[Array.IndexOf(dealHeader, "PositionId")]);
+            Assert.Equal("0", dealValues[Array.IndexOf(dealHeader, "CommissionRaw")]);
+            Assert.Equal("0", dealValues[Array.IndexOf(dealHeader, "CommissionAccountCurrency")]);
+
+            foreach (string statusFile in new[] { "deal-export-status.csv", "diagnostic-run-status.csv" })
+            {
+                string[] statusRows = File.ReadAllLines(Path.Combine(root, statusFile));
+                Assert.Equal(ParseCsvRow(statusRows[0]).Length, ParseCsvRow(statusRows[1]).Length);
+            }
+            foreach (string groupsFile in new[] { "positions.csv", "orders.csv" })
+            {
+                string[] groupRows = File.ReadAllLines(Path.Combine(root, groupsFile));
+                Assert.Equal(2, groupRows.Length);
+                Assert.Equal(ParseCsvRow(groupRows[0]).Length, ParseCsvRow(groupRows[1]).Length);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static string[] ParseCsvRow(string row)
+    {
+        var values = new List<string>();
+        var value = new System.Text.StringBuilder();
+        bool quoted = false;
+        for (int index = 0; index < row.Length; index++)
+        {
+            char current = row[index];
+            if (quoted && current == '"' && index + 1 < row.Length && row[index + 1] == '"')
+            {
+                value.Append('"');
+                index++;
+            }
+            else if (current == '"')
+                quoted = !quoted;
+            else if (current == ',' && !quoted)
+            {
+                values.Add(value.ToString());
+                value.Clear();
+            }
+            else
+                value.Append(current);
+        }
+        values.Add(value.ToString());
+        return values.ToArray();
     }
 }

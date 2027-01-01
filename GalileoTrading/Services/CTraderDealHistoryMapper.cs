@@ -21,17 +21,31 @@ public static class CTraderDealHistoryMapper
         var (normalizedFromUtc, normalizedToUtc) =
             CTraderDealHistoryRequestUtilities.NormalizeAndValidateInterval(fromUtc, toUtcExclusive);
         ProtoOADeal[] responseDeals = protocolDeals.ToArray();
-        ProtoOADeal[] matchingDeals = responseDeals
-            .Where(deal => deal.SymbolId == symbolId && deal.HasExecutionTimestamp &&
+        ProtoOADeal[] includedDeals = responseDeals
+            .Where(deal => !deal.HasSymbolId || deal.SymbolId == symbolId)
+            .Where(deal => !deal.HasExecutionTimestamp ||
                 IsWithinUtcInterval(DateTimeOffset.FromUnixTimeMilliseconds(deal.ExecutionTimestamp), normalizedFromUtc, normalizedToUtc))
-            .OrderBy(deal => deal.ExecutionTimestamp)
-            .ThenBy(deal => deal.DealId)
+            .OrderBy(deal => deal.HasExecutionTimestamp ? 0 : 1)
+            .ThenBy(deal => deal.HasExecutionTimestamp ? deal.ExecutionTimestamp : long.MaxValue)
+            .ThenBy(deal => deal.HasDealId ? deal.DealId : long.MaxValue)
             .ToArray();
-        int duplicateDealIds = matchingDeals.Length - matchingDeals.Select(deal => deal.DealId).Distinct().Count();
+        int matchingDealCount = includedDeals.Count(deal => deal.HasSymbolId && deal.HasExecutionTimestamp);
+        int unverifiedSymbolAssociationCount = includedDeals.Count(deal => !deal.HasSymbolId);
+        int unverifiedExecutionTimestampCount = includedDeals.Count(deal => !deal.HasExecutionTimestamp);
+        int missingDealIdCount = includedDeals.Count(deal => !deal.HasDealId);
+        int missingOrderIdCount = includedDeals.Count(deal => !deal.HasOrderId);
+        int missingPositionIdCount = includedDeals.Count(deal => !deal.HasPositionId);
+        int missingSymbolIdCount = unverifiedSymbolAssociationCount;
+        ProtoOADeal[] identifiedDeals = includedDeals.Where(deal => deal.HasDealId).ToArray();
+        int duplicateDealIds = identifiedDeals.Length - identifiedDeals.Select(deal => deal.DealId).Distinct().Count();
         string status = hasMore is null
             ? "ApiResponseUnverifiable"
             : hasMore.Value ? "ApiResponseIncomplete"
             : duplicateDealIds > 0 ? "DuplicateDealIdsDetected"
+            : missingDealIdCount + missingOrderIdCount + missingPositionIdCount + missingSymbolIdCount > 0
+                ? "MissingDealIdentifiersDetected"
+            : unverifiedExecutionTimestampCount > 0
+                ? "UnverifiedExecutionTimestampsDetected"
             : "Loaded";
         var errors = new List<string>();
         if (hasMore is null)
@@ -40,6 +54,10 @@ public static class CTraderDealHistoryMapper
             errors.Add("cTrader oznámil další výsledky nad limit 10 000; rozhraní DealList SDK 1.4.4 neposkytuje offset ani další stránkovací token. Zkrať interval a spusť export znovu.");
         if (duplicateDealIds > 0)
             errors.Add($"cTrader vrátil {duplicateDealIds} duplicitních DealId; záznamy jsou zachovány a výsledek vyžaduje kontrolu.");
+        if (missingDealIdCount + missingOrderIdCount + missingPositionIdCount + missingSymbolIdCount > 0)
+            errors.Add($"Identifikátory chybí: DealId={missingDealIdCount}, OrderId={missingOrderIdCount}, PositionId={missingPositionIdCount}, SymbolId={missingSymbolIdCount}. Deal bez SymbolId je zachován, ale jeho příslušnost k instrumentu nelze ověřit.");
+        if (unverifiedExecutionTimestampCount > 0)
+            errors.Add($"{unverifiedExecutionTimestampCount} dealů bez ExecutionTimestampUtc bylo zachováno, ale jejich příslušnost k požadovanému časovému intervalu nelze ověřit.");
         string? error = errors.Count == 0 ? null : string.Join(" ", errors);
 
         return new CTraderDealHistorySnapshot
@@ -54,12 +72,19 @@ public static class CTraderDealHistoryMapper
             StartedAtUtc = startedAtUtc.ToUniversalTime(),
             CompletedAtUtc = completedAtUtc.ToUniversalTime(),
             ApiResponseDealCount = responseDeals.Length,
-            MatchingDealCount = matchingDeals.Length,
+            IncludedDealCount = includedDeals.Length,
+            MatchingDealCount = matchingDealCount,
             DuplicateDealIdCount = duplicateDealIds,
-            ExcludedOtherSymbolOrOutOfRangeCount = responseDeals.Length - matchingDeals.Length,
+            MissingDealIdCount = missingDealIdCount,
+            MissingOrderIdCount = missingOrderIdCount,
+            MissingPositionIdCount = missingPositionIdCount,
+            MissingSymbolIdCount = missingSymbolIdCount,
+            UnverifiedSymbolAssociationCount = unverifiedSymbolAssociationCount,
+            UnverifiedExecutionTimestampCount = unverifiedExecutionTimestampCount,
+            ExcludedOtherSymbolOrOutOfRangeCount = responseDeals.Length - includedDeals.Length,
             HasMore = hasMore,
             Error = error,
-            Deals = matchingDeals.Select(Map).ToArray()
+            Deals = includedDeals.Select(Map).ToArray()
         };
     }
 
@@ -87,10 +112,10 @@ public static class CTraderDealHistoryMapper
 
         return new CTraderDealSnapshot
         {
-            DealId = deal.DealId,
-            OrderId = deal.OrderId,
-            PositionId = deal.PositionId,
-            SymbolId = deal.SymbolId,
+            DealId = deal.HasDealId ? deal.DealId : null,
+            OrderId = deal.HasOrderId ? deal.OrderId : null,
+            PositionId = deal.HasPositionId ? deal.PositionId : null,
+            SymbolId = deal.HasSymbolId ? deal.SymbolId : null,
             CreateTimestampUtc = deal.HasCreateTimestamp
                 ? DateTimeOffset.FromUnixTimeMilliseconds(deal.CreateTimestamp)
                 : null,

@@ -56,7 +56,9 @@ public sealed class CTraderFinancialDiagnosticsExporter
             "RunId", "RunStatus", "RunError", "AccountId", "SymbolId", "InstrumentCode", "InstrumentName",
             "RunStartedAtUtc", "RunCompletedAtUtc", "FromUtc", "ToUtcExclusive", "MetadataCapturedAtUtc",
             "AccountCurrency", "BaseAssetId", "BaseAssetName", "BaseAssetCurrency", "QuoteAssetId", "QuoteAssetName",
-            "QuoteAssetCurrency", "LotSizeRawProtocol", "LotSizeRawUnits", "LotSizeApiUnitsDerived", "LotSizeDecodeRule", "VolumeDecodeRule",
+            "QuoteAssetCurrency",
+            "LotSizeRawProtocol", "LotSizeRawUnits", "LotSizeApiUnitsDerived", "LotSizeDecodeRule", "CommissionBaseRaw",
+            "CommissionBaseAvailability", "VolumeDecodeRule",
             "MeasurementUnitsRaw", "MeasurementUnitsDecoded", "MeasurementUnitsDecodeSource", "MinVolumeRawProtocol",
             "MinVolumeApiUnits", "MaxVolumeRawProtocol", "MaxVolumeApiUnits", "StepVolumeRawProtocol", "StepVolumeApiUnits",
             "CommissionTypeRaw", "CommissionType", "PreciseTradingCommissionRateRaw", "PreciseTradingCommissionRateDecoded",
@@ -77,7 +79,7 @@ public sealed class CTraderFinancialDiagnosticsExporter
             metadata.AccountCurrency, metadata.BaseAsset.AssetId, metadata.BaseAsset.AssetName, metadata.BaseAsset.CurrencyCode,
             metadata.QuoteAsset.AssetId, metadata.QuoteAsset.AssetName, metadata.QuoteAsset.CurrencyCode,
             metadata.LotSizeRawProtocol, metadata.LotSizeRawUnits, metadata.LotSizeApiUnitsDerived, metadata.LotSizeDecodeRule,
-            metadata.VolumeDecodeRule,
+            metadata.CommissionBaseRaw, metadata.CommissionBaseAvailability, metadata.VolumeDecodeRule,
             metadata.MeasurementUnitsRaw, metadata.MeasurementUnitsDecoded, metadata.MeasurementUnitsDecodeSource,
             metadata.MinVolumeRawProtocol, metadata.MinVolumeApiUnits, metadata.MaxVolumeRawProtocol, metadata.MaxVolumeApiUnits,
             metadata.StepVolumeRawProtocol, metadata.StepVolumeApiUnits, metadata.CommissionTypeRaw, metadata.CommissionType,
@@ -103,14 +105,18 @@ public sealed class CTraderFinancialDiagnosticsExporter
         [
             "RunId", "Status", "Error", "AccountId", "SymbolId", "InstrumentCode", "StartedAtUtc", "CompletedAtUtc",
             "FromUtc", "ToUtcExclusive", "MetadataCapturedAtUtc", "DealHistoryStatus", "DealHistoryError",
-            "ApiResponseDealCount", "MatchingDealCount", "DuplicateDealIdCount", "HasMore"
+            "ApiResponseDealCount", "IncludedDealCount", "MatchingDealCount", "DuplicateDealIdCount",
+            "MissingDealIdCount", "MissingOrderIdCount", "MissingPositionIdCount", "MissingSymbolIdCount",
+            "UnverifiedSymbolAssociationCount", "UnverifiedExecutionTimestampCount", "HasMore"
         ]);
         AppendRow(csv,
         [
             run.RunId, run.Status, run.Error, run.AccountId, run.SymbolId, run.InstrumentCode, run.StartedAtUtc,
             run.CompletedAtUtc, run.FromUtc, run.ToUtcExclusive, run.InstrumentMetadata?.CapturedAtUtc,
-            history?.Status, history?.Error, history?.ApiResponseDealCount, history?.MatchingDealCount,
-            history?.DuplicateDealIdCount, history?.HasMore
+            history?.Status, history?.Error, history?.ApiResponseDealCount, history?.IncludedDealCount,
+            history?.MatchingDealCount, history?.DuplicateDealIdCount, history?.MissingDealIdCount,
+            history?.MissingOrderIdCount, history?.MissingPositionIdCount, history?.MissingSymbolIdCount,
+            history?.UnverifiedSymbolAssociationCount, history?.UnverifiedExecutionTimestampCount, history?.HasMore
         ]);
         return csv.ToString();
     }

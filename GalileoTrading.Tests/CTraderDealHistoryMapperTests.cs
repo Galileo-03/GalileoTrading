@@ -65,6 +65,17 @@ public sealed class CTraderDealHistoryMapperTests
     }
 
     [Fact]
+    public void Map_PreservesMissingIdentifiersAsNullInsteadOfZero()
+    {
+        CTraderDealSnapshot mapped = CTraderDealHistoryMapper.Map(new ProtoOADeal());
+
+        Assert.Null(mapped.DealId);
+        Assert.Null(mapped.OrderId);
+        Assert.Null(mapped.PositionId);
+        Assert.Null(mapped.SymbolId);
+    }
+
+    [Fact]
     public void DecodeMoney_RejectsScaleBeyondDecimalPrecision()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => CTraderDealHistoryMapper.DecodeMoney(1, 29));

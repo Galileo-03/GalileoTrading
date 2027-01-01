@@ -46,6 +46,10 @@ public static class CTraderFinancialDiagnosticsMapper
             LotSizeApiUnitsDerived = symbol.HasLotSize
                 ? TradeEconomicsCalculator.GetApiUnitsPerLot(symbol.LotSize)
                 : null,
+            CommissionBaseRaw = ReadOptionalLong(symbol, "Commission"),
+            CommissionBaseAvailability = symbol.GetType().GetProperty("Commission", BindingFlags.Instance | BindingFlags.Public) is null
+                ? "Not exposed by generated ProtoOASymbol."
+                : "Obsolete ProtoOASymbol.commission field retained as raw base amount; total depends on commissionType; no decode applied.",
             MeasurementUnitsRaw = financial.MeasurementUnits,
             MeasurementUnitsDecoded = financial.MeasurementUnits,
             MeasurementUnitsDecodeSource = financial.MeasurementUnitsSource,
@@ -113,8 +117,8 @@ public static class CTraderFinancialDiagnosticsMapper
             Error = error,
             InstrumentMetadata = metadata,
             DealHistory = dealHistory,
-            PositionGroups = Group(deals, deal => deal.PositionId, "PositionId"),
-            OrderGroups = Group(deals, deal => deal.OrderId, "OrderId")
+            PositionGroups = Group(deals.Where(deal => deal.SymbolId == symbolId && deal.ExecutionTimestampUtc.HasValue).ToArray(), deal => deal.PositionId, "PositionId"),
+            OrderGroups = Group(deals.Where(deal => deal.SymbolId == symbolId && deal.ExecutionTimestampUtc.HasValue).ToArray(), deal => deal.OrderId, "OrderId")
         };
     }
 
@@ -126,17 +130,23 @@ public static class CTraderFinancialDiagnosticsMapper
 
     private static IReadOnlyList<CTraderDealGroupDiagnostic> Group(
         IReadOnlyList<CTraderDealSnapshot> deals,
-        Func<CTraderDealSnapshot, long> keySelector,
+        Func<CTraderDealSnapshot, long?> keySelector,
         string grouping)
     {
         ArgumentNullException.ThrowIfNull(deals);
         return deals.GroupBy(keySelector)
-            .OrderBy(group => group.Key)
-            .Select(group => CreateGroup(group.Key, grouping, group.ToArray()))
+            .SelectMany(group => group.Key.HasValue
+                ? new[] { CreateGroup(group.Key, grouping, group.ToArray()) }
+                : group.OrderBy(deal => deal.ExecutionTimestampUtc).ThenBy(deal => deal.DealId)
+                    .Select(deal => CreateGroup(null, grouping, [deal])))
+            .OrderBy(group => group.GroupId.HasValue ? 0 : 1)
+            .ThenBy(group => group.GroupId)
+            .ThenBy(group => group.Deals[0].ExecutionTimestampUtc)
+            .ThenBy(group => group.Deals[0].DealId)
             .ToArray();
     }
 
-    private static CTraderDealGroupDiagnostic CreateGroup(long groupId, string grouping, CTraderDealSnapshot[] deals)
+    private static CTraderDealGroupDiagnostic CreateGroup(long? groupId, string grouping, CTraderDealSnapshot[] deals)
     {
         CTraderDealSnapshot[] ordered = deals
             .OrderBy(deal => deal.ExecutionTimestampUtc)
@@ -145,16 +155,18 @@ public static class CTraderFinancialDiagnosticsMapper
         CTraderDealSnapshot[] closeDeals = ordered.Where(deal => deal.ClosePositionDetail is not null).ToArray();
         bool allDealCommissionsAvailable = ordered.All(deal => deal.CommissionAccountCurrency.HasValue);
         bool allCloseCommissionsAvailable = closeDeals.Length > 0 && closeDeals.All(deal => deal.ClosePositionDetail!.CommissionAccountCurrency.HasValue);
-        decimal? dealCommissionSum = allDealCommissionsAvailable
+        decimal? dealCommissionSum = groupId.HasValue && allDealCommissionsAvailable
             ? ordered.Sum(deal => deal.CommissionAccountCurrency!.Value)
             : null;
-        decimal? closeCommissionSum = closeDeals.Length == 1 && allCloseCommissionsAvailable
+        decimal? closeCommissionSum = groupId.HasValue && closeDeals.Length == 1 && allCloseCommissionsAvailable
             ? closeDeals.Sum(deal => deal.ClosePositionDetail!.CommissionAccountCurrency!.Value)
             : null;
-        decimal? commissionDifference = closeDeals.Length == 1 && allDealCommissionsAvailable && allCloseCommissionsAvailable
+        decimal? commissionDifference = groupId.HasValue && closeDeals.Length == 1 && allDealCommissionsAvailable && allCloseCommissionsAvailable
             ? dealCommissionSum - closeCommissionSum
             : null;
-        string commissionComparisonStatus = closeDeals.Length == 0
+        string commissionComparisonStatus = !groupId.HasValue
+            ? "NotCompared; grouping identifier is missing"
+            : closeDeals.Length == 0
             ? "NoClosePositionDetailToCompare"
             : closeDeals.Length > 1
                 ? "NotCompared; multiple close details may be cumulative and their semantics are not established"
@@ -165,13 +177,15 @@ public static class CTraderFinancialDiagnosticsMapper
         CTraderDealSnapshot[] nonCloseDeals = ordered.Where(deal => deal.ClosePositionDetail is null).ToArray();
         bool openFillsAvailable = nonCloseDeals.Length > 0 && nonCloseDeals.All(deal => deal.FilledVolumeRawApiUnits.HasValue);
         bool closedVolumesAvailable = closeDeals.Length == 1 && closeDeals[0].ClosePositionDetail!.ClosedVolumeRawApiUnits.HasValue;
-        long? observedNonCloseVolume = openFillsAvailable
+        long? observedNonCloseVolume = groupId.HasValue && openFillsAvailable
             ? nonCloseDeals.Sum(deal => deal.FilledVolumeRawApiUnits!.Value)
             : null;
-        long? observedClosedVolume = closedVolumesAvailable
+        long? observedClosedVolume = groupId.HasValue && closedVolumesAvailable
             ? closeDeals[0].ClosePositionDetail!.ClosedVolumeRawApiUnits
             : null;
-        string closureAssessment = closeDeals.Length > 1
+        string closureAssessment = !groupId.HasValue
+            ? "Unverified; grouping identifier is missing and this deal was not aggregated with other unidentified deals."
+            : closeDeals.Length > 1
             ? "Unverified; multiple close details are present and their closed-volume aggregation semantics are not established."
             : !openFillsAvailable || !closedVolumesAvailable
             ? "Unverified; non-close fills or the closed volume are missing from the requested export."
@@ -241,6 +255,19 @@ public static class CTraderFinancialDiagnosticsMapper
             return null;
         object? value = member.GetValue(symbol);
         return value is null ? null : Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+    }
+
+    private static long? ReadOptionalLong(ProtoOASymbol symbol, string memberName)
+    {
+        Type type = symbol.GetType();
+        PropertyInfo? member = type.GetProperty(memberName, BindingFlags.Instance | BindingFlags.Public);
+        if (member is null)
+            return null;
+        PropertyInfo? hasMember = type.GetProperty("Has" + memberName, BindingFlags.Instance | BindingFlags.Public);
+        if (hasMember?.PropertyType == typeof(bool) && hasMember.GetValue(symbol) is false)
+            return null;
+        object? value = member.GetValue(symbol);
+        return value is null ? null : Convert.ToInt64(value, CultureInfo.InvariantCulture);
     }
 
     private static string DescribeOptionalMember(ProtoOASymbol symbol, string memberName) =>

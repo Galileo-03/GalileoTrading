@@ -298,21 +298,35 @@ public sealed class CTraderApi : IDisposable
         if (!string.Equals(catalogItem.Code, instrumentCode, StringComparison.Ordinal))
             throw new InvalidOperationException("Kód instrumentu neodpovídá aktuálnímu SymbolId.");
 
+        using var symbolRequestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var assetsRequestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var symbolTask = client.OfType<ProtoOASymbolByIdRes>()
-            .Where(response => response.CtidTraderAccountId == expectedAccountId).FirstAsync().ToTask(cancellationToken);
+            .Where(response => response.CtidTraderAccountId == expectedAccountId).FirstAsync().ToTask(symbolRequestCancellation.Token);
+        var symbolApiErrorTask = CreateAccountApiErrorTask(client, expectedAccountId, symbolRequestCancellation.Token);
         var assetsTask = client.OfType<ProtoOAAssetListRes>()
-            .Where(response => response.CtidTraderAccountId == expectedAccountId).FirstAsync().ToTask(cancellationToken);
+            .Where(response => response.CtidTraderAccountId == expectedAccountId).FirstAsync().ToTask(assetsRequestCancellation.Token);
+        var assetsApiErrorTask = CreateAccountApiErrorTask(client, expectedAccountId, assetsRequestCancellation.Token);
         var symbolRequest = new ProtoOASymbolByIdReq { CtidTraderAccountId = expectedAccountId };
         symbolRequest.SymbolId.Add(symbolId);
-        await client.SendMessage(symbolRequest, ProtoOAPayloadType.ProtoOaSymbolByIdReq);
-        cancellationToken.ThrowIfCancellationRequested();
-        await client.SendMessage(new ProtoOAAssetListReq { CtidTraderAccountId = expectedAccountId },
-            ProtoOAPayloadType.ProtoOaAssetListReq);
+        ProtoOASymbolByIdRes symbolResponse;
+        ProtoOAAssetListRes assetsResponse;
+        try
+        {
+            await client.SendMessage(symbolRequest, ProtoOAPayloadType.ProtoOaSymbolByIdReq);
+            cancellationToken.ThrowIfCancellationRequested();
+            await client.SendMessage(new ProtoOAAssetListReq { CtidTraderAccountId = expectedAccountId },
+                ProtoOAPayloadType.ProtoOaAssetListReq);
 
-        ProtoOASymbolByIdRes symbolResponse = await CTraderDealHistoryRequestUtilities.WaitForResponseAsync(
-            symbolTask, TimeSpan.FromSeconds(20), cancellationToken);
-        ProtoOAAssetListRes assetsResponse = await CTraderDealHistoryRequestUtilities.WaitForResponseAsync(
-            assetsTask, TimeSpan.FromSeconds(20), cancellationToken);
+            symbolResponse = await CTraderDealHistoryRequestUtilities.WaitForResponseOrApiErrorAsync(
+                symbolTask, symbolApiErrorTask, TimeSpan.FromSeconds(20), symbolRequestCancellation);
+            assetsResponse = await CTraderDealHistoryRequestUtilities.WaitForResponseOrApiErrorAsync(
+                assetsTask, assetsApiErrorTask, TimeSpan.FromSeconds(20), assetsRequestCancellation);
+        }
+        finally
+        {
+            symbolRequestCancellation.Cancel();
+            assetsRequestCancellation.Cancel();
+        }
         if (symbolResponse.CtidTraderAccountId != expectedAccountId)
             throw new InvalidDataException("cTrader vrátil metadata instrumentu pro jiné ID účtu.");
         ProtoOASymbol symbol = symbolResponse.Symbol.FirstOrDefault(item => item.SymbolId == symbolId)
@@ -805,20 +819,30 @@ public sealed class CTraderApi : IDisposable
                 "cTrader DealList nepodporuje koncový čas po 19. lednu 2038.");
 
         DateTimeOffset startedAtUtc = DateTimeOffset.UtcNow;
+        using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var responseTask = client.OfType<ProtoOADealListRes>()
             .Where(response => response.CtidTraderAccountId == expectedAccountId)
-            .FirstAsync().ToTask(cancellationToken);
+            .FirstAsync().ToTask(requestCancellation.Token);
+        var apiErrorTask = CreateAccountApiErrorTask(client, expectedAccountId, requestCancellation.Token);
         cancellationToken.ThrowIfCancellationRequested();
-        await client.SendMessage(new ProtoOADealListReq
+        ProtoOADealListRes response;
+        try
         {
-            CtidTraderAccountId = expectedAccountId,
-            FromTimestamp = fromMilliseconds,
-            ToTimestamp = toMilliseconds,
-            MaxRows = 10_000
-        }, ProtoOAPayloadType.ProtoOaDealListReq);
+            await client.SendMessage(new ProtoOADealListReq
+            {
+                CtidTraderAccountId = expectedAccountId,
+                FromTimestamp = fromMilliseconds,
+                ToTimestamp = toMilliseconds,
+                MaxRows = 10_000
+            }, ProtoOAPayloadType.ProtoOaDealListReq);
 
-        ProtoOADealListRes response = await CTraderDealHistoryRequestUtilities.WaitForResponseAsync(
-            responseTask, TimeSpan.FromSeconds(45), cancellationToken);
+            response = await CTraderDealHistoryRequestUtilities.WaitForResponseOrApiErrorAsync(
+                responseTask, apiErrorTask, TimeSpan.FromSeconds(45), requestCancellation);
+        }
+        finally
+        {
+            requestCancellation.Cancel();
+        }
         DateTimeOffset completedAtUtc = DateTimeOffset.UtcNow;
         if (response.CtidTraderAccountId != expectedAccountId)
             throw new InvalidDataException("cTrader vrátil historii dealů pro jiné ID účtu.");
@@ -834,6 +858,15 @@ public sealed class CTraderApi : IDisposable
             completedAtUtc,
             response.HasHasMore ? response.HasMore : null);
     }
+
+    private static Task<ProtoOAErrorRes> CreateAccountApiErrorTask(
+        OpenClient client,
+        long expectedAccountId,
+        CancellationToken cancellationToken) =>
+        client.OfType<ProtoOAErrorRes>()
+            .Where(response => !response.HasCtidTraderAccountId || response.CtidTraderAccountId == expectedAccountId)
+            .FirstAsync()
+            .ToTask(cancellationToken);
 
     private async Task<string> GetAuthorizationCodeAsync(string clientId, string redirectUri)
     {

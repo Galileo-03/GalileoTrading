@@ -596,9 +596,32 @@ Při zahájení nové práce:
 > a zda jsou event handlery připojené v `.Designer.cs`. Na závěr navrhni
 > prioritizovaný seznam dalších kroků. Nic neupravuj a nic neodhaduj.
 
+## 14. Finanční diagnostika cTraderu (Etapa 2.2/2.3)
+
+- Export finančních metadat a deal historie se spouští pouze explicitním
+  tlačítkem v `BacktestForm`; API požadavky jsou read-only a vyžadují
+  aktuálně autorizovaný demo účet.
+- Výstup patří do `TestResults/HistoryDiagnostics/<instrument>/<run>-financial-diagnostics/`.
+  Metadata jsou snapshot pořízený v `CapturedAtUtc`, nikoli historická sazba
+  automaticky platná pro období dealů.
+- DealList je omezen na 10 000 záznamů. `hasMore=true` znamená neúplný běh;
+  chybějící `hasMore` znamená neověřitelnou úplnost. Duplicitní nebo chybějící
+  identifikátory, chybějící čas exekuce a neověřenou vazbu na instrument výstup
+  výslovně označuje. Neznámé ID ani finanční hodnoty se nenahrazují nulou.
+- `ProtoOAErrorRes`, timeout, zrušení, dosažení limitu a neověřitelná úplnost
+  jsou samostatně rozlišované stavy. API error response neobsahuje ID původního
+  požadavku, proto je jeho vazba na současně probíhající diagnostický požadavek
+  označena jako neověřená.
+- Komise ani P/L conversion fee nejsou zahrnuty do backtestu. Aktuální
+  `CommissionsIncluded=false` a `PnlConversionFeeIncluded=false`; historické
+  finanční náklady se nesmějí dopočítávat z dnešních metadat instrumentu.
+- V repozitáři jsou starší adresáře `*-deals` s exportem samotné deal historie;
+  nejde o nové společné finanční snapshoty z etapy 2.2. Bez čerstvého explicitního
+  exportu z účtu nelze tato data vydávat za ověření aktuálních metadat.
+
 ------------------------------------------------------------------------
 
 **Poznámka k aktuálnosti:** Tento dokument zachycuje známý kontext
-projektu k 22. 12. 2026. Aktuální zdrojový kód a konfigurace mají vždy
+projektu k 1. 1. 2027. Aktuální zdrojový kód a konfigurace mají vždy
 přednost. Pokud se dokument a implementace rozcházejí, nejprve na rozpor
 upozorni a neprováděj automatickou migraci ani mazání dat.
