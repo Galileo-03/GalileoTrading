@@ -29,8 +29,36 @@ public sealed class BacktestRegressionScenarioTests
         Assert.Equal(scenario.SpreadPrice, parameters.SpreadPrice);
         Assert.Equal(1_105.46m, result.StartingFreeMarginEur);
         Assert.Equal(scenario.QuoteCurrency, parameters.HistoricalCurrencyRates?.QuoteCurrency);
+        HistoricalCurrencyRateSeries fxRates = Assert.IsType<HistoricalCurrencyRateSeries>(parameters.HistoricalCurrencyRates);
+        Assert.Equal("EUR", fxRates.BaseCurrency);
+        Assert.Equal(scenario.QuoteCurrency, fxRates.QuoteCurrency);
+        Assert.Equal(scenario.FxSymbolCode, fxRates.SourceSymbolCode);
+        Assert.True(fxRates.SourceIsInverse);
+        Assert.Equal(scenario.EurToQuoteRate, Assert.Single(fxRates.Rates).Close);
+        decimal lots = TradeEconomicsCalculator.CalculateLots(scenario.Volume, scenario.LotSize);
+        Assert.Equal(scenario.ExpectedLots, lots);
+        decimal contractUnits = lots * scenario.ContractSizePerLot;
+        Assert.Equal(scenario.ExpectedContractUnits, contractUnits);
+        decimal nominalQuoteExposure = contractUnits * scenario.StartPrice;
+        Assert.Equal(scenario.ExpectedQuoteExposure, nominalQuoteExposure);
+        decimal quoteToEur = 1m / scenario.EurToQuoteRate;
+        AssertNear(scenario.ExpectedEurExposure, nominalQuoteExposure * quoteToEur);
         Assert.True(candles.All(candle => candle.TimeUtc.Kind == DateTimeKind.Utc &&
             candle.TimeUtc.Ticks % TimeSpan.TicksPerMinute == 0));
+        DateTime expectedFxAvailableAt = fxRates.Rates[0].AvailableAtUtc;
+        foreach (BacktestTrade trade in result.Trades)
+        {
+            AssertNear(quoteToEur, trade.EntryQuoteToAccountCurrencyRate ??
+                throw new Xunit.Sdk.XunitException("Entry FX conversion rate was not recorded."));
+            AssertNear(quoteToEur, trade.QuoteToAccountCurrencyRate ??
+                throw new Xunit.Sdk.XunitException("Exit FX conversion rate was not recorded."));
+            Assert.Equal(fxRates.Rates[0].TimeUtc, trade.EntryFxSourceTimeUtc);
+            Assert.Equal(expectedFxAvailableAt, trade.EntryFxAvailableAtUtc);
+            Assert.Equal(fxRates.Rates[0].TimeUtc, trade.ExitFxSourceTimeUtc);
+            Assert.Equal(expectedFxAvailableAt, trade.ExitFxAvailableAtUtc);
+            Assert.True(trade.EntryFxSourceIsInverse);
+            Assert.True(trade.ExitFxSourceIsInverse);
+        }
         var actual = new ExpectedResult(
             result.TradeCount,
             result.Trades.Count(trade => trade.Side == "BUY"),
@@ -200,20 +228,23 @@ public sealed class BacktestRegressionScenarioTests
 
     private static readonly Scenario Japan225 = new(
         "JAPAN 225", "JAPAN 225", "JPY", 1_000, 100, 1m, 34.95m, 100m, 0.1m,
-        2m, 6m, 3m, 5m, 1m, 15, false, 1, 160m, 38_000m, 3001, "EURJPY", 0m, 0m,
+        2m, 6m, 3m, 5m, 1m, 15, false, 1, 160m, 10m, 10m, 30_010m, 187.5625m,
+        3001m, 3001, "EURJPY", 0m, 0m,
         [new("BUY", "TP"), new("SELL", "Stop Loss"), new("BUY", "Trailing SL"), new("SELL", "TP")],
         new ExpectedResult(4, 2, 2, 2, 1, 1, 0, 11.025m, 11m, 0.025m, 0m, 11m, 3m));
 
     private static readonly Scenario XauUsd = new(
         "XAUUSD", "XAUUSD", "USD", 400, 10_000, 100m, 135.79m, 100m, 0.21m,
-        5m, 10m, 10m, 5m, 3m, 15, true, 3, 1.1m, 2_000m, 3002, "EURUSD", -2.0895m, -1.92m,
+        5m, 10m, 10m, 5m, 3m, 15, true, 3, 1.1m, 0.04m, 4m, 8_000m,
+        7_272.727272727272727272727273m, 2_000m, 3002, "EURUSD", -2.0895m, -1.92m,
         [new("BUY", "TP"), new("SELL", "Stop Loss"), new("BUY", "TP"), new("SELL", "TP")],
         new ExpectedResult(4, 2, 2, 3, 1, 0, 0,
             28.0545454545m, 25m, 3.0545454545m, 0m, 25m, 5m));
 
     private static readonly Scenario XbrUsd = new(
         "XBRUSD", "XBRUSD", "USD", 1_000, 10_000, 100m, 62.40m, 14m, 0.05m,
-        5m, 20m, 10m, 5m, 4m, 60, false, 2, 1.1m, 80m, 3002, "EURUSD", -1.584m, -1.497m,
+        5m, 20m, 10m, 5m, 4m, 60, false, 2, 1.1m, 0.1m, 10m, 800m,
+        727.2727272727272727272727273m, 80m, 3002, "EURUSD", -1.584m, -1.497m,
         [new("BUY", "TP"), new("SELL", "Stop Loss"), new("BUY", "Trailing SL"), new("SELL", "TP")],
         new ExpectedResult(4, 2, 2, 2, 1, 1, 0,
             37.8181818182m, 36m, 1.8181818182m, 0m, 36m, 10m));
@@ -237,6 +268,10 @@ public sealed class BacktestRegressionScenarioTests
         bool IncludePreviousTradePeriod,
         int ConcurrentTrades,
         decimal EurToQuoteRate,
+        decimal ExpectedLots,
+        decimal ExpectedContractUnits,
+        decimal ExpectedQuoteExposure,
+        decimal ExpectedEurExposure,
         decimal StartPrice,
         long FxSymbolId,
         string FxSymbolCode,

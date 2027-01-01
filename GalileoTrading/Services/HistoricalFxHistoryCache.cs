@@ -6,6 +6,7 @@ namespace GalileoTrading.Services;
 public sealed class HistoricalM1LoadMetrics
 {
     public int RequestCount { get; private set; }
+    public int DuplicateCandleCount { get; private set; }
     public TimeSpan RequestElapsed { get; private set; }
     public TimeSpan ThrottleElapsed { get; private set; }
 
@@ -16,6 +17,13 @@ public sealed class HistoricalM1LoadMetrics
     }
 
     public void AddThrottle(TimeSpan elapsed) => ThrottleElapsed += elapsed;
+
+    public void AddDuplicateCandles(int count)
+    {
+        if (count < 0)
+            throw new ArgumentOutOfRangeException(nameof(count));
+        DuplicateCandleCount += count;
+    }
 }
 
 public sealed record HistoricalFxCacheLoadResult(
@@ -91,9 +99,9 @@ public static class HistoricalFxHistoryCache
             CandleCoverageRange interval = missingIntervals[index];
             progress?.Invoke($"FX {symbolName}: cache {cachedCandles.Count:N0} svíček; chybí interval {index + 1:N0}/{missingIntervals.Length:N0} ({interval.StartUtc:yyyy-MM-dd HH:mm} až {interval.EndUtcExclusive:yyyy-MM-dd HH:mm} UTC). Stahuji...");
             DateTimeOffset requestFrom = new(interval.StartUtc);
-            DateTimeOffset requestToInclusive = new(interval.EndUtcExclusive.AddTicks(-1));
+            DateTimeOffset requestToExclusive = new(interval.EndUtcExclusive);
             var fetchTimer = Stopwatch.StartNew();
-            IReadOnlyList<CandleRow> fetched = await fetchMissingAsync(requestFrom, requestToInclusive,
+            IReadOnlyList<CandleRow> fetched = await fetchMissingAsync(requestFrom, requestToExclusive,
                 cancellationToken, networkMetrics);
             fetchTimer.Stop();
             downloadElapsed += fetchTimer.Elapsed;

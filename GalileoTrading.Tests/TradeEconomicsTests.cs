@@ -260,6 +260,24 @@ public sealed class TradeEconomicsTests
     }
 
     [Fact]
+    public void HistoricalFxRate_EurJpyInverseAndJpyEurDirectBothConvertJpyToEurCorrectly()
+    {
+        DateTime minute = Utc(10, 0);
+        var eurJpy = new HistoricalCurrencyRateSeries("EUR", "JPY",
+            [new HistoricalFxRate(minute, 160m)], sourceSymbolCode: "EURJPY", sourceIsInverse: true);
+        var jpyEur = new HistoricalCurrencyRateSeries("JPY", "EUR",
+            [new HistoricalFxRate(minute, 1m / 160m)], sourceSymbolCode: "JPYEUR");
+
+        decimal inversePair = TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            eurJpy, "JPY", "EUR", minute.AddMinutes(1), TimeSpan.FromMinutes(5));
+        decimal directPair = TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            jpyEur, "JPY", "EUR", minute.AddMinutes(1), TimeSpan.FromMinutes(5));
+
+        Assert.Equal(1m / 160m, inversePair);
+        Assert.Equal(inversePair, directPair);
+    }
+
+    [Fact]
     public void HistoricalFxRate_CarriesLastRateForwardAcrossHolidayGap()
     {
         var rates = new HistoricalCurrencyRateSeries("EUR", "USD",

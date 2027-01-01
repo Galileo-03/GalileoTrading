@@ -352,15 +352,20 @@ public sealed partial class TradeMonitorForm : Form
             await EnsureLiveFxAsync(api);
             _strategyParameters = BuildStrategyParameters(instrument);
             chartLive.SetMeasurementContext(_strategyParameters, _strategyParameters.MarginPerTradeEur);
-            DateTimeOffset to = DateTimeOffset.UtcNow;
-            DateTimeOffset from = to.AddMinutes(-Math.Max(120, (int)nudLookback.Value + 5));
+            DateTime toUtc = HistoricalM1DownloadService.FloorToMinuteUtc(DateTime.UtcNow);
+            DateTime fromUtc = HistoricalM1DownloadService.FloorToMinuteUtc(
+                toUtc.AddMinutes(-Math.Max(120, (int)nudLookback.Value + 5)));
+            DateTimeOffset from = new(fromUtc);
+            DateTimeOffset to = new(toUtc);
             var history = await database.LoadCandlesAsync(api.AccountId, instrument.Id, "M1",
-                from.UtcDateTime, to.UtcDateTime);
+                fromUtc, toUtc.AddTicks(-1));
             if (history.Count < 2)
             {
-                history = await api.LoadM1Async(instrument.Id, from, to,
-                    message => _log?.Invoke($"Sledování {instrument.Code}: {message}"));
-                await database.SaveCandlesAsync(api.AccountId, instrument.Id, instrument.Code, history);
+                history = await HistoricalM1DownloadService.DownloadAndSaveAsync(database, api.AccountId,
+                    instrument.Id, instrument.Code, fromUtc, toUtc,
+                    (requestFrom, requestTo, token) => api.LoadM1Async(instrument.Id, requestFrom, requestTo,
+                        message => _log?.Invoke($"Sledování {instrument.Code}: {message}"), token),
+                    message => _log?.Invoke(message), CancellationToken.None);
             }
 
             DateTime currentMinute = FloorToMinute(DateTime.UtcNow);

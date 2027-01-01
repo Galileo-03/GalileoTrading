@@ -1,0 +1,49 @@
+{
+  "SymbolId": 41,
+  "RequestedSymbolId": 41,
+  "InstrumentCode": "XAUUSD",
+  "InstrumentName": "Gold vs US Dollar",
+  "MetadataCapturedAtUtc": "2027-01-01T15:12:34.1340850Z",
+  "MetadataSource": "cTrader ProtoOASymbol schedule/holiday snapshot; historical effective dates are not provided.",
+  "HistoricalValidityVerified": false,
+  "Periods": [
+    {
+      "EffectiveFromUtc": null,
+      "EffectiveToUtcExclusive": null,
+      "ScheduleTimeZone": "UTC",
+      "WeeklyIntervals": [
+        {
+          "StartSecond": 82860,
+          "EndSecond": 165540,
+          "StartDisplay": "Sunday 23:01:00",
+          "EndDisplay": "Monday 21:59:00"
+        },
+        {
+          "StartSecond": 169260,
+          "EndSecond": 251940,
+          "StartDisplay": "Monday 23:01:00",
+          "EndDisplay": "Tuesday 21:59:00"
+        },
+        {
+          "StartSecond": 255660,
+          "EndSecond": 338340,
+          "StartDisplay": "Tuesday 23:01:00",
+          "EndDisplay": "Wednesday 21:59:00"
+        },
+        {
+          "StartSecond": 342060,
+          "EndSecond": 424740,
+          "StartDisplay": "Wednesday 23:01:00",
+          "EndDisplay": "Thursday 21:59:00"
+        },
+        {
+          "StartSecond": 428460,
+          "EndSecond": 511020,
+          "StartDisplay": "Thursday 23:01:00",
+          "EndDisplay": "Friday 21:57:00"
+        }
+      ],
+      "Holidays": []
+    }
+  ]
+}

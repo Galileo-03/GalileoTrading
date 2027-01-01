@@ -632,22 +632,24 @@ public sealed class CTraderApi : IDisposable
     public async Task<IReadOnlyList<CandleRow>> LoadM1Async(
         long symbolId,
         DateTimeOffset from,
-        DateTimeOffset to,
+        DateTimeOffset toExclusive,
         Action<string> log,
         CancellationToken cancellationToken = default,
         HistoricalM1LoadMetrics? metrics = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (_client is null || _accountId == 0) throw new InvalidOperationException("Nejprve se přihlas k cTraderu.");
-        var result = new List<CandleRow>();
-        var cursor = from;
-        while (cursor < to)
+        DateTime fromUtc = from.UtcDateTime;
+        DateTime toUtcExclusive = toExclusive.UtcDateTime;
+        IReadOnlyList<CandleCoverageRange> intervals = HistoricalM1DownloadService.SplitAtUtcDayBoundaries(
+            fromUtc, toUtcExclusive);
+        var result = new Dictionary<DateTime, CandleRow>();
+        foreach (CandleCoverageRange interval in intervals)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var chunkEnd = cursor.AddDays(1);
-            if (chunkEnd > to) chunkEnd = to;
             var responseTask = _client.OfType<ProtoOAGetTrendbarsRes>()
-                .Where(x => x.CtidTraderAccountId == _accountId).FirstAsync().ToTask(cancellationToken);
+                .Where(x => x.CtidTraderAccountId == _accountId && x.SymbolId == symbolId)
+                .FirstAsync().ToTask(cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var requestTimer = Stopwatch.StartNew();
             await _client.SendMessage(new ProtoOAGetTrendbarsReq
@@ -655,27 +657,43 @@ public sealed class CTraderApi : IDisposable
                 CtidTraderAccountId = _accountId,
                 SymbolId = symbolId,
                 Period = ProtoOATrendbarPeriod.M1,
-                FromTimestamp = cursor.ToUnixTimeMilliseconds(),
-                ToTimestamp = chunkEnd.ToUnixTimeMilliseconds()
+                FromTimestamp = new DateTimeOffset(interval.StartUtc).ToUnixTimeMilliseconds(),
+                ToTimestamp = new DateTimeOffset(interval.EndUtcExclusive).ToUnixTimeMilliseconds()
             }, ProtoOAPayloadType.ProtoOaGetTrendbarsReq);
             var response = await responseTask.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
             requestTimer.Stop();
             metrics?.AddRequest(requestTimer.Elapsed);
+            int chunkDuplicateCount = 0;
             foreach (var bar in response.Trendbar)
             {
+                DateTime timeUtc = DateTimeOffset.FromUnixTimeSeconds(bar.UtcTimestampInMinutes * 60).UtcDateTime;
+                if (timeUtc < interval.StartUtc || timeUtc >= interval.EndUtcExclusive)
+                    continue;
                 decimal low = (decimal)bar.Low / 100000m;
-                result.Add(new CandleRow
+                var candle = new CandleRow
                 {
-                    TimeUtc = DateTimeOffset.FromUnixTimeSeconds(bar.UtcTimestampInMinutes * 60).UtcDateTime,
+                    TimeUtc = timeUtc,
                     Low = low,
                     High = low + (decimal)bar.DeltaHigh / 100000m,
                     Open = low + (decimal)bar.DeltaOpen / 100000m,
                     Close = low + (decimal)bar.DeltaClose / 100000m,
                     TickVolume = (long)bar.Volume
-                });
+                };
+                if (result.TryGetValue(timeUtc, out CandleRow? existing))
+                {
+                    chunkDuplicateCount++;
+                    if (existing.Open != candle.Open || existing.High != candle.High || existing.Low != candle.Low ||
+                        existing.Close != candle.Close || existing.TickVolume != candle.TickVolume)
+                    {
+                        metrics?.AddDuplicateCandles(chunkDuplicateCount);
+                        throw new InvalidOperationException($"cTrader vrátil konfliktní historickou M1 svíčku {timeUtc:O}.");
+                    }
+                    continue;
+                }
+                result.Add(timeUtc, candle);
             }
+            metrics?.AddDuplicateCandles(chunkDuplicateCount);
             log($"Historie: {result.Count:N0} svíček načteno...");
-            cursor = chunkEnd;
             var throttleTimer = Stopwatch.StartNew();
             try
             {
@@ -687,7 +705,7 @@ public sealed class CTraderApi : IDisposable
                 metrics?.AddThrottle(throttleTimer.Elapsed);
             }
         }
-        return result.OrderBy(c => c.TimeUtc).ToArray();
+        return result.Values.OrderBy(candle => candle.TimeUtc).ToArray();
     }
 
     private async Task<string> GetAuthorizationCodeAsync(string clientId, string redirectUri)

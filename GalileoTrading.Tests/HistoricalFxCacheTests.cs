@@ -285,7 +285,7 @@ public sealed class HistoricalFxCacheTests
     {
         Assert.Equal(expected.Select(interval => new DateTimeOffset(interval.StartUtc)),
             actual.Select(interval => interval.From));
-        Assert.Equal(expected.Select(interval => new DateTimeOffset(interval.EndUtcExclusive.AddTicks(-1))),
+        Assert.Equal(expected.Select(interval => new DateTimeOffset(interval.EndUtcExclusive)),
             actual.Select(interval => interval.To));
     }
 

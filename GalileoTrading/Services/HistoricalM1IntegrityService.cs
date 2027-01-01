@@ -39,14 +39,18 @@ public sealed class HistoricalM1IntegrityService
 
         foreach (var missing in verification.MissingIntervals)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            IReadOnlyList<CandleRow> fetched = await fetchMissingAsync(
-                new DateTimeOffset(missing.FromUtc),
-                new DateTimeOffset(missing.ToUtcExclusive.AddTicks(-1)),
-                cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            await database.SaveCandlesAndCoverageAsync(accountId, symbolId, symbolName, fetched,
-                missing.FromUtc, missing.ToUtcExclusive, "M1");
+            IReadOnlyList<CandleCoverageRange> requestIntervals = HistoricalM1DownloadService.SplitAtUtcDayBoundaries(
+                missing.FromUtc, missing.ToUtcExclusive);
+            foreach (CandleCoverageRange requestInterval in requestIntervals)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                IReadOnlyList<CandleRow> fetched = await fetchMissingAsync(
+                    new DateTimeOffset(requestInterval.StartUtc),
+                    new DateTimeOffset(requestInterval.EndUtcExclusive),
+                    cancellationToken);
+                await database.SaveCandlesAndCoverageAsync(accountId, symbolId, symbolName, fetched,
+                    requestInterval.StartUtc, requestInterval.EndUtcExclusive, "M1");
+            }
         }
 
         cancellationToken.ThrowIfCancellationRequested();

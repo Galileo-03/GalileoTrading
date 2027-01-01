@@ -680,25 +680,27 @@ public partial class MainForm : Form
             return;
         }
 
-        var to = DateTimeOffset.UtcNow;
+        DateTime toUtc = HistoricalM1DownloadService.FloorToMinuteUtc(DateTime.UtcNow);
         var configuredFrom = _config.HistoryFromUtc;
         foreach (var instrument in watched)
         {
             try
             {
                 var latest = await _database.GetLatestCandleUtcAsync(_api.AccountId, instrument.Id, "M1");
-                var from = latest.HasValue
-                    ? new DateTimeOffset(latest.Value.AddMinutes(1), TimeSpan.Zero)
-                    : new DateTimeOffset(configuredFrom.Kind == DateTimeKind.Utc ? configuredFrom : configuredFrom.ToUniversalTime(), TimeSpan.Zero);
+                DateTime fromUtc = HistoricalM1DownloadService.FloorToMinuteUtc(latest.HasValue
+                    ? latest.Value.AddMinutes(1)
+                    : configuredFrom);
 
-                if (from >= to)
+                if (fromUtc >= toUtc)
                 {
                     Log($"Historie {instrument.Code}: lokální databáze je aktuální.");
                     continue;
                 }
 
-                var candles = await _api.LoadM1Async(instrument.Id, from, to, Log);
-                await _database.SaveCandlesAsync(_api.AccountId, instrument.Id, instrument.Code, candles);
+                var candles = await HistoricalM1DownloadService.DownloadAndSaveAsync(
+                    _database, _api.AccountId, instrument.Id, instrument.Code, fromUtc, toUtc,
+                    (requestFrom, requestTo, token) => _api.LoadM1Async(instrument.Id, requestFrom,
+                        requestTo, Log, token), Log, CancellationToken.None);
                 Log($"Historie {instrument.Code}: doplněno {candles.Count:N0} M1 svíček.");
             }
             catch (Exception ex)

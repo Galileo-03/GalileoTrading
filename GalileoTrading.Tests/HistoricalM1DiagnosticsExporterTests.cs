@@ -28,14 +28,25 @@ public sealed class HistoricalM1DiagnosticsExporterTests
                 code, code, from, to, calendar: null, CancellationToken.None);
             string output = await exporter.CaptureAfterAsync(database, run,
                 "No historical calendar; no repair attempted.");
+            string apiStatus = await exporter.CaptureCurrentApiComparisonAsync(database, run,
+                9, symbolId, code, true,
+                (requestFrom, requestTo, _, _) =>
+                {
+                    Assert.Equal(new DateTimeOffset(from), requestFrom);
+                    Assert.Equal(new DateTimeOffset(to), requestTo);
+                    return Task.FromResult<IReadOnlyList<CandleRow>>([]);
+                }, CancellationToken.None);
 
             Assert.Equal(run.DirectoryPath, output);
             Assert.Equal(new[]
             {
                 "Coverage-after.csv", "Coverage-before.csv", "M1-after.csv", "M1-before.csv",
-                "comparison.json", "trading-calendar.json"
+                "M1-ctrader-reference.csv", "api-comparison.json", "comparison.json", "trading-calendar.json"
             }, Directory.GetFiles(output).Select(Path.GetFileName).OrderBy(name => name, StringComparer.Ordinal));
+            Assert.Equal("DatabaseMatchesCurrentCTraderHistory", apiStatus);
             Assert.Equal("TimeUtc,Open,High,Low,Close,TickVolume", File.ReadLines(Path.Combine(output, "M1-before.csv")).First());
+            Assert.Equal("TimeUtc,Open,High,Low,Close,TickVolume",
+                File.ReadLines(Path.Combine(output, "M1-ctrader-reference.csv")).First());
             Assert.Equal("FromUtc,ToUtcExclusive", File.ReadLines(Path.Combine(output, "Coverage-after.csv")).First());
             Assert.Empty(File.ReadLines(Path.Combine(output, "M1-before.csv")).Skip(1));
 
@@ -54,7 +65,86 @@ public sealed class HistoricalM1DiagnosticsExporterTests
             using JsonDocument calendarJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "trading-calendar.json")));
             Assert.Equal(code, calendarJson.RootElement.GetProperty("InstrumentCode").GetString());
             Assert.False(calendarJson.RootElement.GetProperty("HistoricalValidityVerified").GetBoolean());
+            using JsonDocument apiJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "api-comparison.json")));
+            Assert.Equal("DatabaseMatchesCurrentCTraderHistory", apiJson.RootElement.GetProperty("Status").GetString());
+            Assert.Equal("HistoricalTradingCalendarUnverifiable",
+                apiJson.RootElement.GetProperty("HistoricalTradingCalendarStatus").GetString());
+            Assert.True(apiJson.RootElement.GetProperty("DataSetsMatch").GetBoolean());
+            Assert.Equal(Hash(Path.Combine(output, "M1-ctrader-reference.csv")),
+                apiJson.RootElement.GetProperty("ReferenceCsvSha256").GetString());
         }
+    }
+
+    [Fact]
+    public async Task CaptureCurrentApiComparison_ReportsMissingExtraChangedAndDuplicateBarsWithoutWritingDatabase()
+    {
+        await using var directory = new TestDataDirectory();
+        HistoryDatabase database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        var exporter = new HistoricalM1DiagnosticsExporter(directory.OutputRoot);
+        DateTime from = new(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc);
+        DateTime to = from.AddMinutes(2);
+        CandleRow local = Candle(from, 10m);
+        await database.SaveCandlesAsync(9, 8, "TEST", [local]);
+        HistoricalM1DiagnosticsRun run = await exporter.CaptureBeforeAsync(database, 9, 8,
+            "TEST", "Test instrument", from, to, calendar: null, CancellationToken.None);
+        CandleRow changed = Candle(from, 11m);
+        CandleRow apiOnly = Candle(from.AddMinutes(1), 20m);
+
+        string status = await exporter.CaptureCurrentApiComparisonAsync(database, run,
+            9, 8, "TEST", true,
+            (requestFrom, requestTo, _, _) =>
+            {
+                Assert.Equal(new DateTimeOffset(from), requestFrom);
+                Assert.Equal(new DateTimeOffset(to), requestTo);
+                return Task.FromResult<IReadOnlyList<CandleRow>>([changed, apiOnly, apiOnly]);
+            },
+            CancellationToken.None);
+
+        Assert.Equal("DatabaseDiffersFromCurrentCTraderHistory", status);
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(Path.Combine(run.DirectoryPath, "api-comparison.json")));
+        JsonElement root = document.RootElement;
+        Assert.Equal(1, root.GetProperty("LocalCandleCount").GetInt32());
+        Assert.Equal(3, root.GetProperty("ApiCandleCount").GetInt32());
+        Assert.Equal(2, root.GetProperty("ApiUniqueCandleCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("ApiDuplicateTimeCount").GetInt32());
+        Assert.Equal(0, root.GetProperty("LocalNotReturnedByApiCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("ApiMissingInSqliteCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("ChangedCandleCount").GetInt32());
+        Assert.Equal(from.ToString("O", CultureInfo.InvariantCulture),
+            root.GetProperty("ChangedCandles")[0].GetProperty("TimeUtc").GetString());
+        Assert.Equal(11m, root.GetProperty("ChangedCandles")[0].GetProperty("Api").GetProperty("Open").GetDecimal());
+        Assert.Equal(10m, root.GetProperty("ChangedCandles")[0].GetProperty("SQLite").GetProperty("Open").GetDecimal());
+        Assert.False(root.GetProperty("DataSetsMatch").GetBoolean());
+        Assert.Single(await database.LoadCandlesAsync(9, 8, "M1", from, to.AddTicks(-1)));
+        Assert.Equal(local.Close, Assert.Single(await database.LoadCandlesAsync(9, 8, "M1", from, from)).Close);
+        Assert.Empty(await database.LoadCandleCoverageAsync(9, 8, "M1", from, to));
+    }
+
+    [Fact]
+    public async Task CaptureCurrentApiComparison_FailureIsExportedAndNeverClaimsMatch()
+    {
+        await using var directory = new TestDataDirectory();
+        HistoryDatabase database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        var exporter = new HistoricalM1DiagnosticsExporter(directory.OutputRoot);
+        DateTime from = new(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc);
+        HistoricalM1DiagnosticsRun run = await exporter.CaptureBeforeAsync(database, 9, 8,
+            "TEST", "Test instrument", from, from.AddMinutes(1), calendar: null, CancellationToken.None);
+
+        string status = await exporter.CaptureCurrentApiComparisonAsync(database, run,
+            9, 8, "TEST", true,
+            (_, _, _, _) => throw new TimeoutException("synthetic timeout"), CancellationToken.None);
+
+        Assert.Equal("ApiComparisonFailed", status);
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(Path.Combine(run.DirectoryPath, "api-comparison.json")));
+        JsonElement root = document.RootElement;
+        Assert.Equal("ApiComparisonFailed", root.GetProperty("Status").GetString());
+        Assert.False(root.GetProperty("DataSetsMatch").ValueKind == JsonValueKind.True);
+        Assert.Contains("synthetic timeout", root.GetProperty("Error").GetString());
+        Assert.Equal(0, root.GetProperty("ReferenceCsvRowCount").GetInt32());
+        Assert.Empty(await database.LoadCandlesAsync(9, 8, "M1", from, from));
+        Assert.Empty(await database.LoadCandleCoverageAsync(9, 8, "M1", from, from.AddMinutes(1)));
     }
 
     [Fact]

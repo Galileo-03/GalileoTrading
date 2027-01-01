@@ -104,6 +104,129 @@ public sealed class HistoricalM1DiagnosticsExporter
         return run.DirectoryPath;
     }
 
+    public async Task<string> CaptureCurrentApiComparisonAsync(
+        HistoryDatabase database,
+        HistoricalM1DiagnosticsRun run,
+        long actualAccountId,
+        long actualSymbolId,
+        string actualInstrumentCode,
+        bool isAuthorizedDemoAccount,
+        Func<DateTimeOffset, DateTimeOffset, CancellationToken, HistoricalM1LoadMetrics,
+            Task<IReadOnlyList<CandleRow>>> fetchAsync,
+        CancellationToken cancellationToken,
+        HistoricalM1VerificationSnapshot? verificationAfter = null)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(fetchAsync);
+
+        DateTime comparisonStartedUtc = DateTime.UtcNow;
+        IReadOnlyList<CandleRow> localCandles = [];
+        IReadOnlyList<CandleRow> apiCandles = [];
+        bool localReadSucceeded = false;
+        string? error = null;
+        int? apiResponseCandleCount = null;
+        HistoricalM1LoadMetrics apiMetrics = new();
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!isAuthorizedDemoAccount)
+                throw new InvalidOperationException("Porovnání vyžaduje aktuálně autorizovaný demo účet cTraderu.");
+            if (actualAccountId != run.AccountId)
+                throw new InvalidOperationException(
+                    $"ID autorizovaného účtu ({actualAccountId}) neodpovídá účtu diagnostického běhu ({run.AccountId}).");
+            if (actualSymbolId != run.SymbolId ||
+                !string.Equals(actualInstrumentCode, run.InstrumentCode, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    $"Aktuální symbol {actualInstrumentCode} (ID {actualSymbolId}) neodpovídá instrumentu " +
+                    $"{run.InstrumentCode} (ID {run.SymbolId}).");
+
+            localCandles = await database.LoadCandlesAsync(run.AccountId, run.SymbolId, "M1",
+                run.FromUtc, run.ToUtcExclusive.AddTicks(-1));
+            localReadSucceeded = true;
+            cancellationToken.ThrowIfCancellationRequested();
+            IReadOnlyList<CandleRow> fetched = await fetchAsync(new DateTimeOffset(run.FromUtc),
+                new DateTimeOffset(run.ToUtcExclusive), cancellationToken, apiMetrics);
+            ArgumentNullException.ThrowIfNull(fetched);
+            int duplicateCountReportedByLoader = apiMetrics.DuplicateCandleCount;
+            apiResponseCandleCount = fetched.Count + duplicateCountReportedByLoader;
+            int responseDuplicates = CountDuplicateTimes(fetched);
+            apiMetrics.AddDuplicateCandles(responseDuplicates);
+            apiCandles = HistoricalM1DownloadService.DeduplicateAndCheck(fetched);
+        }
+        catch (Exception exception)
+        {
+            error = $"{exception.GetType().Name}: {exception.Message}";
+        }
+
+        DateTime comparisonCompletedUtc = DateTime.UtcNow;
+        FileMetadata referenceFile = WriteCandles(
+            Path.Combine(run.DirectoryPath, "M1-ctrader-reference.csv"), apiCandles);
+        bool comparisonSucceeded = localReadSucceeded && error is null;
+        var localByTime = localCandles.ToDictionary(candle => candle.TimeUtc);
+        var apiByTime = apiCandles.ToDictionary(candle => candle.TimeUtc);
+        CandleRow[] localOnly = comparisonSucceeded
+            ? localCandles.Where(candle => !apiByTime.ContainsKey(candle.TimeUtc)).OrderBy(candle => candle.TimeUtc).ToArray()
+            : [];
+        CandleRow[] apiOnly = comparisonSucceeded
+            ? apiCandles.Where(candle => !localByTime.ContainsKey(candle.TimeUtc)).OrderBy(candle => candle.TimeUtc).ToArray()
+            : [];
+        ChangedApiCandle[] changed = comparisonSucceeded
+            ? localCandles.Where(candle => apiByTime.TryGetValue(candle.TimeUtc, out CandleRow? api) && !SameCandle(candle, api))
+                .OrderBy(candle => candle.TimeUtc)
+                .Select(candle => new ChangedApiCandle(FormatUtc(candle.TimeUtc), ToCandleValues(candle),
+                    ToCandleValues(apiByTime[candle.TimeUtc])))
+                .ToArray()
+            : [];
+        bool? dataSetsMatch = comparisonSucceeded
+            ? localOnly.Length == 0 && apiOnly.Length == 0 && changed.Length == 0
+            : null;
+        string comparisonStatus = !comparisonSucceeded
+            ? "ApiComparisonFailed"
+            : dataSetsMatch == true
+                ? "DatabaseMatchesCurrentCTraderHistory"
+                : "DatabaseDiffersFromCurrentCTraderHistory";
+        string calendarStatus = IsHistoricalValidityVerified(run.Calendar, run.FromUtc, run.ToUtcExclusive)
+            ? "HistoricalTradingCalendarVerified"
+            : "HistoricalTradingCalendarUnverifiable";
+        var comparison = new ApiComparisonDocument(
+            comparisonStatus,
+            run.AccountId,
+            run.SymbolId,
+            run.InstrumentCode,
+            FormatUtc(run.FromUtc),
+            FormatUtc(run.ToUtcExclusive),
+            FormatUtc(comparisonStartedUtc),
+            FormatUtc(comparisonCompletedUtc),
+            localReadSucceeded ? localCandles.Count : null,
+            comparisonSucceeded ? apiResponseCandleCount : null,
+            comparisonSucceeded ? apiCandles.Count : null,
+            apiMetrics.DuplicateCandleCount,
+            localOnly.Length,
+            apiOnly.Length,
+            changed.Length,
+            localOnly.Select(candle => new CandleAtTime(FormatUtc(candle.TimeUtc), ToCandleValues(candle))).ToArray(),
+            apiOnly.Select(candle => new CandleAtTime(FormatUtc(candle.TimeUtc), ToCandleValues(candle))).ToArray(),
+            changed,
+            FirstTime(localCandles, localReadSucceeded),
+            LastTime(localCandles, localReadSucceeded),
+            FirstTime(apiCandles, comparisonSucceeded),
+            LastTime(apiCandles, comparisonSucceeded),
+            referenceFile.Sha256,
+            referenceFile.RowCount,
+            dataSetsMatch,
+            calendarStatus,
+            run.VerificationBefore.Status.ToString(),
+            (verificationAfter ?? run.VerificationBefore).Status.ToString(),
+            error,
+            "Shoda s aktuální odpovědí cTraderu nedokazuje existenci baru v každé otevřené obchodní minutě; " +
+            "API nemusí vrátit bar v minutě bez obchodní aktivity. Porovnání také neověřuje historickou účinnost kalendáře.");
+        File.WriteAllText(Path.Combine(run.DirectoryPath, "api-comparison.json"),
+            JsonSerializer.Serialize(comparison, JsonOptions),
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return comparisonStatus;
+    }
+
     private static HistoryComparisonDocument Compare(
         HistoricalM1DiagnosticsRun run,
         IReadOnlyList<CandleRow> candlesAfter,
@@ -315,6 +438,24 @@ public sealed class HistoricalM1DiagnosticsExporter
         left.Open == right.Open && left.High == right.High && left.Low == right.Low &&
         left.Close == right.Close && left.TickVolume == right.TickVolume;
 
+    private static int CountDuplicateTimes(IReadOnlyList<CandleRow> candles)
+    {
+        var times = new HashSet<DateTime>();
+        int duplicates = 0;
+        foreach (CandleRow candle in candles)
+        {
+            if (!times.Add(candle.TimeUtc))
+                duplicates++;
+        }
+        return duplicates;
+    }
+
+    private static string? FirstTime(IReadOnlyList<CandleRow> candles, bool available) =>
+        available && candles.Count > 0 ? FormatUtc(candles.Min(candle => candle.TimeUtc)) : null;
+
+    private static string? LastTime(IReadOnlyList<CandleRow> candles, bool available) =>
+        available && candles.Count > 0 ? FormatUtc(candles.Max(candle => candle.TimeUtc)) : null;
+
     private static string FormatUtc(DateTime value)
     {
         if (value.Kind != DateTimeKind.Utc)
@@ -370,6 +511,20 @@ public sealed class HistoricalM1DiagnosticsExporter
     private sealed record CandleValues(decimal Open, decimal High, decimal Low, decimal Close, long TickVolume);
     private sealed record CoverageValues(string FromUtc, string ToUtcExclusive);
     private sealed record ChangedCandle(string TimeUtc, CandleValues Before, CandleValues After);
+    private sealed record CandleAtTime(string TimeUtc, CandleValues Values);
+    private sealed record ChangedApiCandle(string TimeUtc, CandleValues SQLite, CandleValues Api);
+    private sealed record ApiComparisonDocument(string Status, long AccountId, long SymbolId,
+        string InstrumentCode, string FromUtc, string ToUtcExclusive, string ComparisonStartedUtc,
+        string ComparisonCompletedUtc, int? LocalCandleCount, int? ApiCandleCount, int? ApiUniqueCandleCount,
+        int ApiDuplicateTimeCount,
+        int LocalNotReturnedByApiCount, int ApiMissingInSqliteCount, int ChangedCandleCount,
+        IReadOnlyList<CandleAtTime> LocalNotReturnedByApi, IReadOnlyList<CandleAtTime> ApiMissingInSqlite,
+        IReadOnlyList<ChangedApiCandle> ChangedCandles, string? FirstLocalCandleUtc,
+        string? LastLocalCandleUtc, string? FirstApiCandleUtc, string? LastApiCandleUtc,
+        string ReferenceCsvSha256, int ReferenceCsvRowCount, bool? DataSetsMatch,
+        string HistoricalTradingCalendarStatus, string HistoryVerificationStatusBefore,
+        string HistoryVerificationStatusAfter, string? Error,
+        string InterpretationLimit);
     private sealed record WeeklyIntervalDocument(uint StartSecond, uint EndSecond, string StartDisplay, string EndDisplay);
     private sealed record HolidayDocument(long? HolidayDateEpochDays, string? HolidayDateUtc, bool? IsRecurring,
         string? ScheduleTimeZone, int? StartSecond, int? EndSecond, string? StartDisplay, string? EndDisplay, string Name);

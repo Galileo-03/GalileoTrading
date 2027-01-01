@@ -198,12 +198,27 @@ public partial class BacktestForm : Form
             }
             catch (Exception checkException)
             {
+                Exception? exportException = null;
                 try
                 {
                     await diagnosticsExporter.CaptureAfterAsync(_database, diagnosticsRun,
                         "CheckAndRepairAsync selhalo: " + checkException.Message, CancellationToken.None);
                 }
-                catch (Exception exportException)
+                catch (Exception exception)
+                {
+                    exportException = exception;
+                }
+                try
+                {
+                    await CaptureApiComparisonAsync(diagnosticsExporter, diagnosticsRun, cancellationToken);
+                }
+                catch (Exception exception)
+                {
+                    exportException = exportException is null
+                        ? exception
+                        : new AggregateException(exportException, exception);
+                }
+                if (exportException is not null)
                 {
                     throw new AggregateException("Kontrola historie selhala a její diagnostický export se také nezdařil.",
                         checkException, exportException);
@@ -213,6 +228,12 @@ public partial class BacktestForm : Form
             await diagnosticsExporter.CaptureAfterAsync(_database, diagnosticsRun,
                 $"CheckAndRepairAsync dokončeno: {historyIntegrity.Verification.StatusText}. " +
                 historyIntegrity.Verification.Diagnostic, CancellationToken.None);
+            string apiComparisonStatus = await CaptureApiComparisonAsync(
+                diagnosticsExporter, diagnosticsRun, cancellationToken, historyIntegrity.Verification);
+            if (apiComparisonStatus == "ApiComparisonFailed")
+                lblStatus.Text = $"cTrader M1 comparison failed; see api-comparison.json in {diagnosticsRun.DirectoryPath}.";
+            _diagnosticLog?.Invoke($"M1 cTrader comparison: {apiComparisonStatus}; diagnostics: {diagnosticsRun.DirectoryPath}");
+            cancellationToken.ThrowIfCancellationRequested();
             candles = historyIntegrity.Candles;
             _candles = candles;
             _historyVerification = historyIntegrity.Verification;
@@ -443,6 +464,35 @@ public partial class BacktestForm : Form
                 SetBusy(false);
             cancellation.Dispose();
         }
+    }
+
+    private Task<string> CaptureApiComparisonAsync(
+        HistoricalM1DiagnosticsExporter diagnosticsExporter,
+        HistoricalM1DiagnosticsRun diagnosticsRun,
+        CancellationToken cancellationToken,
+        HistoricalM1VerificationSnapshot? verificationAfter = null)
+    {
+        InstrumentCatalogItem? apiSymbol = _api.Symbols.FirstOrDefault(symbol => symbol.Id == _instrument.Id);
+        return diagnosticsExporter.CaptureCurrentApiComparisonAsync(
+            _database,
+            diagnosticsRun,
+            _api.AccountId,
+            apiSymbol?.Id ?? 0,
+            apiSymbol?.Code ?? "",
+            _api.IsConnected && _api.IsDemoAccount,
+            (requestFrom, requestTo, token, metrics) => _api.LoadM1Async(
+                _instrument.Id,
+                requestFrom,
+                requestTo,
+                message =>
+                {
+                    if (!IsDisposed && !Disposing)
+                        lblStatus.Text = message;
+                },
+                token,
+                metrics),
+            cancellationToken,
+            verificationAfter);
     }
 
     private void RefreshInstrumentMetadataFromApi()

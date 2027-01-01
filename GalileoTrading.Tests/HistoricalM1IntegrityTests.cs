@@ -326,7 +326,7 @@ public sealed class HistoricalM1IntegrityTests
         Assert.Equal(M1HistoryCompletenessStatus.Complete, result.Verification.Status);
         var requestedInterval = Assert.Single(requested);
         Assert.Equal(new DateTimeOffset(from.AddMinutes(1)), requestedInterval.From);
-        Assert.Equal(new DateTimeOffset(from.AddMinutes(2).AddTicks(-1)), requestedInterval.To);
+        Assert.Equal(new DateTimeOffset(from.AddMinutes(2)), requestedInterval.To);
         Assert.Equal(3, result.Candles.Count);
         Assert.Contains(result.Candles, candle => candle.TimeUtc == existing[0].TimeUtc);
         Assert.Contains(result.Candles, candle => candle.TimeUtc == existing[1].TimeUtc);
@@ -366,7 +366,7 @@ public sealed class HistoricalM1IntegrityTests
             {
                 fetchCount++;
                 Assert.Equal(new DateTimeOffset(from), requestFrom);
-                Assert.Equal(new DateTimeOffset(to.AddTicks(-1)), requestTo);
+                Assert.Equal(new DateTimeOffset(to), requestTo);
                 return Task.FromResult<IReadOnlyList<CandleRow>>([]);
             }, CancellationToken.None);
         var secondRun = await service.CheckAndRepairAsync(database, 7, 43, "TEST", from, to, calendar,
@@ -428,6 +428,41 @@ public sealed class HistoricalM1IntegrityTests
             (_, _, _) => throw new IOException("offline"), CancellationToken.None));
 
         Assert.Empty(await database.LoadCandleCoverageAsync(7, 44, "M1", from, to));
+    }
+
+    [Fact]
+    public async Task CheckAndRepairAsync_PreservesSuccessfulUtcDayWhenFollowingDayRequestFails()
+    {
+        await using var directory = new TestDataDirectory();
+        HistoryDatabase database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTime from = Utc(2026, 1, 5, 23, 59);
+        DateTime midnight = Utc(2026, 1, 6, 0, 0);
+        DateTime to = midnight.AddMinutes(1);
+        uint mondayStart = Second(DayOfWeek.Monday, 23, 59);
+        var calendar = Calendar(from, to, "UTC", (mondayStart, mondayStart + 120)) with { SymbolId = 46 };
+        int requestCount = 0;
+
+        await Assert.ThrowsAsync<IOException>(() => new HistoricalM1IntegrityService().CheckAndRepairAsync(
+            database, 7, 46, "TEST", from, to, calendar,
+            (requestFrom, requestTo, _) =>
+            {
+                requestCount++;
+                if (requestCount == 1)
+                {
+                    Assert.Equal(new DateTimeOffset(from), requestFrom);
+                    Assert.Equal(new DateTimeOffset(midnight), requestTo);
+                    return Task.FromResult<IReadOnlyList<CandleRow>>([CreateCandle(from)]);
+                }
+                Assert.Equal(new DateTimeOffset(midnight), requestFrom);
+                Assert.Equal(new DateTimeOffset(to), requestTo);
+                throw new IOException("second UTC day unavailable");
+            }, CancellationToken.None));
+
+        Assert.Equal(2, requestCount);
+        Assert.Equal(new CandleCoverageRange(from, midnight),
+            Assert.Single(await database.LoadCandleCoverageAsync(7, 46, "M1", from, to)));
+        Assert.Equal(from, Assert.Single(await database.LoadCandlesAsync(7, 46, "M1", from, to.AddTicks(-1))).TimeUtc);
     }
 
     [Fact]
