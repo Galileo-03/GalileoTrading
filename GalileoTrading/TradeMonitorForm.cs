@@ -855,7 +855,13 @@ public sealed partial class TradeMonitorForm : Form
             _log?.Invoke($"Signál {signal.Side} pro {instrument.Code} přeskočen kvůli limitu souběžných pozic ({activeForInstrument}/{maxConcurrent}).");
             return;
         }
-        decimal availableCapital = Math.Max(0m, _startingCapitalEur - activePositions.Sum(position => position.UsedMargin));
+        if (!OpenPositionUsedMarginMapper.TrySumVerified(activePositions, out decimal activeUsedMargin))
+        {
+            lblStatus.Text = "Signál přeskočen: Used Margin otevřených pozic není ověřena.";
+            _log?.Invoke("Signál přeskočen, protože cTrader nevrátil úplnou Used Margin všech otevřených pozic.");
+            return;
+        }
+        decimal availableCapital = Math.Max(0m, _startingCapitalEur - activeUsedMargin);
         if (!_bid.HasValue || !_ask.HasValue ||
             DateTimeOffset.UtcNow - _lastQuoteAtUtc > TimeSpan.FromSeconds(15))
         {
@@ -913,7 +919,9 @@ public sealed partial class TradeMonitorForm : Form
         var confirmedMargin = confirmedMargins.FirstOrDefault(margin => margin.Volume == volume)
             ?? throw new InvalidOperationException("cTrader nevrátil aktuální odhad marže po potvrzení.");
         decimal confirmedRequiredMargin = signal.Side == "BUY" ? confirmedMargin.BuyMargin : confirmedMargin.SellMargin;
-        decimal confirmedAvailableCapital = Math.Max(0m, _startingCapitalEur - positionsAtConfirmation.Sum(position => position.UsedMargin));
+        if (!OpenPositionUsedMarginMapper.TrySumVerified(positionsAtConfirmation, out decimal confirmedUsedMargin))
+            throw new InvalidOperationException("Used Margin otevřených pozic není úplná; obchodní příkaz nebyl odeslán.");
+        decimal confirmedAvailableCapital = Math.Max(0m, _startingCapitalEur - confirmedUsedMargin);
         if (confirmedRequiredMargin <= 0m || confirmedRequiredMargin > confirmedAvailableCapital)
             throw new InvalidOperationException($"Aktuální odhad marže {confirmedRequiredMargin:N2} EUR překračuje dostupný kapitál po odečtení otevřených pozic ({confirmedAvailableCapital:N2} EUR); příkaz nebyl odeslán.");
         if (!_bid.HasValue || !_ask.HasValue ||

@@ -431,13 +431,14 @@ public sealed class CTraderApi : IDisposable
         bool positionMarginsAvailable = true;
         foreach (var position in reconcileResponse.Position)
         {
-            if (!position.HasUsedMargin || !position.HasMoneyDigits || position.MoneyDigits > 28)
+            OpenPositionUsedMarginMapping positionMargin = OpenPositionUsedMarginMapper.Map(
+                position.HasUsedMargin, position.UsedMargin, position.HasMoneyDigits, position.MoneyDigits);
+            if (!positionMargin.IsAvailable)
             {
                 positionMarginsAvailable = false;
                 continue;
             }
-            decimal positionScale = Scale(position.MoneyDigits);
-            usedMargin += (decimal)position.UsedMargin * positionScale;
+            usedMargin += positionMargin.Amount!.Value;
         }
         bool hasPendingOrders = reconcileResponse.Order.Count > 0;
         bool usedMarginIsAvailable = !hasPendingOrders && positionMarginsAvailable;
@@ -447,7 +448,7 @@ public sealed class CTraderApi : IDisposable
                 ? reconcileResponse.Position.Count == 0
                     ? "Odvozeno: reconcile neobsahuje otevřené pozice ani čekající příkazy; UsedMargin = 0."
                     : "Odvozeno jako součet UsedMargin otevřených pozic z reconcile, přepočtených jejich MoneyDigits; nejde o samostatné account-level pole."
-                : "Neúplné: alespoň jedné otevřené pozici chybí UsedMargin nebo MoneyDigits.";
+                : "Neúplné: alespoň jedné otevřené pozici chybí platná UsedMargin nebo MoneyDigits.";
 
         _assetsById.Clear();
         foreach (var asset in assetsResponse.Asset)
@@ -549,6 +550,33 @@ public sealed class CTraderApi : IDisposable
         }
     }
 
+    public async Task<PositionUnrealizedPnlMapping> LoadOpenPositionUnrealizedPnlAsync(
+        IReadOnlyList<OpenPosition> positions,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(positions);
+        await _accountSnapshotGate.WaitAsync(cancellationToken);
+        try
+        {
+            var client = _client;
+            long accountId = _accountId;
+            if (client is null || accountId == 0 || !IsConnected)
+                throw new InvalidOperationException("Účet cTrader není připojen; nerealizovaný P/L nelze obnovit.");
+
+            PositionUnrealizedPnlMapping mapping = await LoadPositionUnrealizedPnlAsync(
+                accountId, positions, log: null, cancellationToken: cancellationToken, requestWhenEmpty: true);
+            if (accountId != _accountId || !ReferenceEquals(client, _client) || !IsConnected)
+                return CTraderPositionUnrealizedPnlMapper.Unavailable(
+                    positions, "Účet nebo připojení se během načítání P/L změnilo.");
+
+            return mapping;
+        }
+        finally
+        {
+            _accountSnapshotGate.Release();
+        }
+    }
+
     private OpenPosition[] MapOpenPositions(ProtoOAReconcileRes response)
     {
         var symbolsById = Symbols.ToDictionary(symbol => symbol.Id, symbol => symbol.Code);
@@ -561,6 +589,8 @@ public sealed class CTraderApi : IDisposable
             DateTimeOffset openedAt = trade.HasOpenTimestamp
                 ? DateTimeOffset.FromUnixTimeMilliseconds(trade.OpenTimestamp)
                 : DateTimeOffset.MinValue;
+            OpenPositionUsedMarginMapping usedMargin = OpenPositionUsedMarginMapper.Map(
+                position.HasUsedMargin, position.UsedMargin, position.HasMoneyDigits, position.MoneyDigits);
             return new OpenPosition(
                 position.PositionId,
                 trade.SymbolId,
@@ -570,8 +600,14 @@ public sealed class CTraderApi : IDisposable
                 (decimal)position.Price,
                 position.HasStopLoss ? (decimal)position.StopLoss : null,
                 position.HasTakeProfit ? (decimal)position.TakeProfit : null,
-                position.HasUsedMargin ? position.UsedMargin * Scale(position.MoneyDigits) : 0m,
-                openedAt);
+                usedMargin.Amount,
+                openedAt)
+            {
+                UsedMarginIsAvailable = usedMargin.IsAvailable,
+                UsedMarginRaw = usedMargin.Raw,
+                UsedMarginMoneyDigits = usedMargin.MoneyDigits,
+                UsedMarginUnavailableReason = usedMargin.UnavailableReason
+            };
         }).ToArray();
     }
 
@@ -579,9 +615,10 @@ public sealed class CTraderApi : IDisposable
         long accountId,
         IReadOnlyList<OpenPosition> positions,
         Action<string>? log,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool requestWhenEmpty = false)
     {
-        if (positions.Count == 0)
+        if (positions.Count == 0 && !requestWhenEmpty)
             return CTraderPositionUnrealizedPnlMapper.ConfirmedEmpty();
 
         try
@@ -800,7 +837,9 @@ public sealed class CTraderApi : IDisposable
                 var expectedMargin = expectedMargins.FirstOrDefault(margin => margin.Volume == volume)
                     ?? throw new InvalidOperationException("cTrader nevrátil odhad marže před odesláním příkazu.");
                 decimal requiredMargin = buy ? expectedMargin.BuyMargin : expectedMargin.SellMargin;
-                decimal availableCapital = Math.Max(0m, capital - activePositions.Sum(position => position.UsedMargin));
+                if (!OpenPositionUsedMarginMapper.TrySumVerified(activePositions, out decimal activeUsedMargin))
+                    throw new InvalidOperationException("Used Margin otevřených pozic není úplná; obchodní příkaz nebyl odeslán.");
+                decimal availableCapital = Math.Max(0m, capital - activeUsedMargin);
                 if (requiredMargin <= 0m || requiredMargin > availableCapital)
                     throw new InvalidOperationException($"Odhadovaná marže {requiredMargin:N2} EUR převyšuje dostupný kapitál po odečtení otevřených pozic ({availableCapital:N2} EUR); příkaz nebyl odeslán.");
             }

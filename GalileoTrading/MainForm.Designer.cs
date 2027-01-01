@@ -21,6 +21,7 @@ partial class MainForm
     private Button btnRefreshAccount = null!;
     private DataGridView gridPositions = null!;
     private Button btnRefreshPositions = null!;
+    private System.Windows.Forms.Timer positionPnlRefreshTimer = null!;
     private Panel panelPositionsToolbar = null!;
     private TableLayoutPanel layoutMain = null!;
     private TableLayoutPanel layoutCredentials = null!;
@@ -51,6 +52,8 @@ partial class MainForm
 
     private void InitializeComponent()
     {
+        components = new System.ComponentModel.Container();
+        positionPnlRefreshTimer = new System.Windows.Forms.Timer(components);
         tabMain = new TabControl();
         tabPositions = new TabPage();
         gridPositions = new DataGridView();
@@ -68,6 +71,8 @@ partial class MainForm
         dataGridViewTextBoxColumn28 = new DataGridViewTextBoxColumn();
         panelPositionsToolbar = new Panel();
         btnRefreshPositions = new Button();
+        positionPnlRefreshTimer.Interval = 2500;
+        positionPnlRefreshTimer.Tick += positionPnlRefreshTimer_Tick;
         tabFavorites = new TabPage();
         chkGlobalAutoTrading = new CheckBox();
         gridFavorites = new DataGridView();

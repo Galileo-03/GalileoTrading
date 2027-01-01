@@ -59,9 +59,13 @@ public sealed record OpenPosition(
     decimal EntryPrice,
     decimal? StopLoss,
     decimal? TakeProfit,
-    decimal UsedMargin,
+    decimal? UsedMargin,
     DateTimeOffset OpenedAtUtc)
 {
+    public bool UsedMarginIsAvailable { get; init; } = UsedMargin.HasValue;
+    public ulong? UsedMarginRaw { get; init; }
+    public uint? UsedMarginMoneyDigits { get; init; }
+    public string? UsedMarginUnavailableReason { get; init; }
     public decimal? GrossUnrealizedPnl { get; init; }
     public decimal? NetUnrealizedPnl { get; init; }
     public long? GrossUnrealizedPnlRaw { get; init; }
@@ -69,4 +73,5 @@ public sealed record OpenPosition(
     public uint? UnrealizedPnlMoneyDigits { get; init; }
     public bool UnrealizedPnlIsAvailable { get; init; }
     public string? UnrealizedPnlUnavailableReason { get; init; }
+    public DateTimeOffset? UnrealizedPnlUpdatedAtUtc { get; init; }
 }

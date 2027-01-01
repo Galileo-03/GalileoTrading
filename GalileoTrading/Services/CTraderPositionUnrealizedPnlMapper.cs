@@ -18,7 +18,8 @@ public static class CTraderPositionUnrealizedPnlMapper
     public static PositionUnrealizedPnlMapping Map(
         long expectedAccountId,
         IReadOnlyList<OpenPosition> openPositions,
-        CTraderPositionUnrealizedPnlResponse response)
+        CTraderPositionUnrealizedPnlResponse response,
+        DateTimeOffset? updatedAtUtc = null)
     {
         ArgumentNullException.ThrowIfNull(openPositions);
         ArgumentNullException.ThrowIfNull(response);
@@ -49,6 +50,7 @@ public static class CTraderPositionUnrealizedPnlMapper
                 missingCount, duplicateCount, unexpectedCount);
 
         decimal scale = Scale(response.MoneyDigits);
+        DateTimeOffset capturedAtUtc = (updatedAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
         var valuesByPositionId = response.Positions.ToDictionary(position => position.PositionId);
         OpenPosition[] mappedPositions = openPositions.Select(position =>
         {
@@ -61,7 +63,8 @@ public static class CTraderPositionUnrealizedPnlMapper
                 NetUnrealizedPnlRaw = value.NetUnrealizedPnlRaw,
                 UnrealizedPnlMoneyDigits = response.MoneyDigits,
                 UnrealizedPnlIsAvailable = true,
-                UnrealizedPnlUnavailableReason = null
+                UnrealizedPnlUnavailableReason = null,
+                UnrealizedPnlUpdatedAtUtc = capturedAtUtc
             };
         }).ToArray();
 

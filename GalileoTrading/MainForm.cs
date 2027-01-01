@@ -15,9 +15,17 @@ public partial class MainForm : Form
     private AccountSummary? _accountSummary;
     private IReadOnlyList<InstrumentCatalogItem> _catalogItems = [];
     private IReadOnlyList<OpenPosition> _openPositions = [];
-    private readonly Dictionary<long, SpotQuote> _positionQuotes = [];
+    private readonly Dictionary<long, (SpotQuote Quote, int ConnectionGeneration)> _positionQuotes = [];
     private readonly Dictionary<long, IDisposable> _positionSpotSubscriptions = [];
+    private readonly NonOverlappingRefreshGate _positionPnlRefreshGate = new();
+    private readonly PositionRefreshSession _positionRefreshSession = new();
+    private long _positionSnapshotVersion;
+    private int _connectionGeneration => _positionRefreshSession.Generation;
     private bool _refreshingPositions;
+    private bool _positionSnapshotRefreshRequested;
+    private bool _positionSnapshotShowErrorsRequested;
+    private string? _lastPositionPnlIssue;
+    private bool _isClosing;
     private bool _gridLayoutInitialized;
     private bool _applyingGridLayout;
     private bool _mainWindowSettingsReady;
@@ -86,7 +94,7 @@ public partial class MainForm : Form
         Log($"Spojení cTrader Open API bylo ukončeno: {exception.Message}. Při další simulaci se aplikace pokusí o obnovení.");
     }
 
-    private void Api_ConnectionRestored()
+    private async void Api_ConnectionRestored()
     {
         if (IsDisposed || Disposing)
             return;
@@ -108,6 +116,8 @@ public partial class MainForm : Form
             Log("Nepodařilo se uložit obnovený refresh token: " + exception.Message);
         }
         Log("Spojení cTrader Open API obnoveno.");
+        StartPositionUpdateSession();
+        await RefreshPositionsAsync(showErrors: false);
     }
 
     private void MainForm_Shown(object? sender, EventArgs e)
@@ -202,6 +212,7 @@ public partial class MainForm : Form
             if (string.IsNullOrWhiteSpace(_api.AccountCurrency))
                 throw new InvalidOperationException("cTrader neposkytl měnu depozitního účtu; katalog instrumentů nebyl aktualizován.");
             SetConnected(true);
+            StartPositionUpdateSession();
             RefreshInstrumentGrid();
             await RefreshPositionsAsync();
             await BackfillWatchedHistoryAsync();
@@ -556,128 +567,409 @@ public partial class MainForm : Form
         await RefreshPositionsAsync();
     }
 
-    private async Task RefreshPositionsAsync()
+    private async Task RefreshPositionsAsync(bool showErrors = true)
     {
-        if (_api.AccountId == 0 || _refreshingPositions)
+        if (_isClosing)
             return;
+        if (_api.IsConnected && _positionRefreshSession.Cancellation is null)
+            StartPositionUpdateSession();
+
+        _positionSnapshotVersion++;
+        if (_refreshingPositions)
+        {
+            _positionSnapshotRefreshRequested = true;
+            _positionSnapshotShowErrorsRequested |= showErrors;
+            return;
+        }
 
         _refreshingPositions = true;
         btnRefreshPositions.Enabled = false;
+        bool showErrorsForNextRequest = showErrors;
         try
         {
-            var positions = await _api.LoadOpenPositionsAsync(Log);
-            _openPositions = positions;
-            _positionQuotes.Clear();
-            gridPositions.Rows.Clear();
-            foreach (var position in positions.OrderBy(position => position.SymbolCode, StringComparer.OrdinalIgnoreCase)
-                         .ThenBy(position => position.PositionId))
+            while (!_isClosing)
             {
-                var symbol = _api.Symbols.FirstOrDefault(item => item.Id == position.SymbolId);
-                decimal lots = symbol?.LotSize > 0
-                    ? position.Volume / (decimal)symbol.LotSize
-                    : 0m;
-                int digits = Math.Clamp(symbol?.Digits ?? 2, 0, 8);
-                string currency = _accountSummary?.DepositCurrency ?? "";
-                gridPositions.Rows.Add(
-                    position.PositionId,
-                    position.SymbolCode,
-                    position.Side,
-                    symbol?.LotSize > 0 ? lots.ToString("G29", System.Globalization.CultureInfo.CurrentCulture) : $"{position.Volume:N0} units",
-                    position.EntryPrice.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture),
-                    FormatPositionQuote(position, digits),
-                    FormatPositionPnl(position.GrossUnrealizedPnl, position.UnrealizedPnlIsAvailable,
-                        position.UnrealizedPnlUnavailableReason, currency),
-                    FormatPositionPnl(position.NetUnrealizedPnl, position.UnrealizedPnlIsAvailable,
-                        position.UnrealizedPnlUnavailableReason, currency),
-                    $"{position.UsedMargin:N2} {currency}",
-                    position.StopLoss?.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture) ?? "—",
-                    position.TakeProfit?.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture) ?? "—",
-                    position.OpenedAtUtc == DateTimeOffset.MinValue
-                        ? "—"
-                        : position.OpenedAtUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss", System.Globalization.CultureInfo.CurrentCulture));
+                _positionSnapshotRefreshRequested = false;
+                showErrorsForNextRequest |= _positionSnapshotShowErrorsRequested;
+                _positionSnapshotShowErrorsRequested = false;
+                var sessionCancellation = _positionRefreshSession.Cancellation;
+                CancellationToken cancellationToken = sessionCancellation?.Token ?? CancellationToken.None;
+                int connectionGeneration = _connectionGeneration;
+                if (!_api.IsConnected || _api.AccountId == 0)
+                    break;
+
+                MarkPositionPnlUnavailable("Aktualizuji otevřené pozice…");
+                try
+                {
+                    IReadOnlyList<OpenPosition> positions = await _api.LoadOpenPositionsAsync(
+                        showErrorsForNextRequest ? Log : null, cancellationToken);
+                    if (_isClosing)
+                        break;
+                    if (connectionGeneration != _connectionGeneration || cancellationToken.IsCancellationRequested || !_api.IsConnected)
+                    {
+                        _positionSnapshotRefreshRequested = _api.IsConnected;
+                        continue;
+                    }
+
+                    ApplyPositionSnapshot(positions);
+                    await RefreshPositionSpotSubscriptionsAsync(positions, connectionGeneration, cancellationToken);
+                    if (connectionGeneration == _connectionGeneration && !cancellationToken.IsCancellationRequested && _api.IsConnected)
+                    {
+                        positionPnlRefreshTimer.Start();
+                        Log($"Načteno otevřených pozic: {positions.Count}.");
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    _positionSnapshotRefreshRequested = _api.IsConnected && !_isClosing;
+                }
+                catch (Exception ex)
+                {
+                    Log("CHYBA otevřených pozic: " + ex.Message);
+                    if (showErrorsForNextRequest)
+                        ShowError("Načtení otevřených obchodů se nezdařilo", ex);
+                }
+
+                if (!_positionSnapshotRefreshRequested)
+                    break;
+                showErrorsForNextRequest = _positionSnapshotShowErrorsRequested;
             }
-            await RefreshPositionSpotSubscriptionsAsync(positions);
-            Log($"Načteno otevřených pozic: {positions.Count}.");
-        }
-        catch (Exception ex)
-        {
-            Log("CHYBA otevřených pozic: " + ex.Message);
-            ShowError("Načtení otevřených obchodů se nezdařilo", ex);
         }
         finally
         {
             _refreshingPositions = false;
-            btnRefreshPositions.Enabled = _api.AccountId != 0 && btnConnect.Enabled;
+            _positionSnapshotShowErrorsRequested = false;
+            btnRefreshPositions.Enabled = _api.IsConnected && btnConnect.Enabled;
         }
+    }
+
+    private async void positionPnlRefreshTimer_Tick(object? sender, EventArgs e)
+    {
+        await RefreshPositionPnlAsync();
+    }
+
+    private async Task RefreshPositionPnlAsync()
+    {
+        if (_isClosing || !_api.IsConnected || _api.AccountId == 0 ||
+            _refreshingPositions || _refreshingAccount || !_positionPnlRefreshGate.TryEnter())
+            return;
+
+        var sessionCancellation = _positionRefreshSession.Cancellation;
+        if (sessionCancellation is null)
+        {
+            _positionPnlRefreshGate.Exit();
+            return;
+        }
+
+        int connectionGeneration = _connectionGeneration;
+        long snapshotVersion = _positionSnapshotVersion;
+        OpenPosition[] requestedPositions = _openPositions.ToArray();
+        try
+        {
+            MarkPositionPnlUnavailable("Aktualizace P/L probíhá…");
+            PositionUnrealizedPnlMapping mapping = await _api.LoadOpenPositionUnrealizedPnlAsync(
+                requestedPositions, sessionCancellation.Token);
+            if (!IsCurrentPositionPnlRequest(connectionGeneration, snapshotVersion, sessionCancellation))
+                return;
+
+            ApplyPositionPnlMapping(mapping);
+            if (!mapping.IsAvailable)
+            {
+                LogPositionPnlIssue(mapping.Status);
+                if (mapping.MissingPositionCount > 0 || mapping.DuplicatePositionIdCount > 0 ||
+                    mapping.UnexpectedPositionIdCount > 0)
+                    await RefreshPositionsAsync(showErrors: false);
+                return;
+            }
+
+            _lastPositionPnlIssue = null;
+        }
+        catch (OperationCanceledException) when (
+            sessionCancellation.IsCancellationRequested || connectionGeneration != _connectionGeneration)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!IsCurrentPositionPnlRequest(connectionGeneration, snapshotVersion, sessionCancellation))
+                return;
+
+            PositionUnrealizedPnlMapping unavailable = CTraderPositionUnrealizedPnlMapper.Unavailable(
+                requestedPositions, "Nerealizovaný P/L není dostupný: " + ex.Message);
+            ApplyPositionPnlMapping(unavailable);
+            LogPositionPnlIssue(unavailable.Status);
+        }
+        finally
+        {
+            _positionPnlRefreshGate.Exit();
+        }
+    }
+
+    private bool IsCurrentPositionPnlRequest(
+        int connectionGeneration,
+        long snapshotVersion,
+        CancellationTokenSource sessionCancellation) =>
+        !_isClosing && _positionRefreshSession.IsCurrent(connectionGeneration, sessionCancellation) &&
+        connectionGeneration == _connectionGeneration && snapshotVersion == _positionSnapshotVersion &&
+        _api.IsConnected;
+
+    private void ApplyPositionSnapshot(IReadOnlyList<OpenPosition> positions)
+    {
+        OpenPosition[] orderedPositions = positions
+            .OrderBy(position => position.SymbolCode, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(position => position.PositionId)
+            .ToArray();
+        long[] previousIds = _openPositions.Select(position => position.PositionId).Order().ToArray();
+        long[] currentIds = orderedPositions.Select(position => position.PositionId).Order().ToArray();
+        bool positionSetChanged = !previousIds.SequenceEqual(currentIds);
+        _openPositions = orderedPositions;
+
+        if (positionSetChanged)
+            RebuildPositionRows(orderedPositions);
+        else
+            UpdatePositionRows(orderedPositions);
+    }
+
+    private void RebuildPositionRows(IReadOnlyList<OpenPosition> positions)
+    {
+        long? selectedPositionId = GetGridPositionId(gridPositions.CurrentRow);
+        long? firstVisiblePositionId = null;
+        int firstVisibleIndex = gridPositions.FirstDisplayedScrollingRowIndex;
+        if (firstVisibleIndex >= 0 && firstVisibleIndex < gridPositions.Rows.Count)
+            firstVisiblePositionId = GetGridPositionId(gridPositions.Rows[firstVisibleIndex]);
+
+        gridPositions.Rows.Clear();
+        foreach (OpenPosition position in positions)
+            AddPositionRow(position);
+
+        if (selectedPositionId.HasValue)
+        {
+            DataGridViewRow? selectedRow = FindPositionRow(selectedPositionId.Value);
+            if (selectedRow is not null)
+            {
+                selectedRow.Selected = true;
+                gridPositions.CurrentCell = selectedRow.Cells[0];
+            }
+        }
+
+        if (firstVisiblePositionId.HasValue)
+        {
+            DataGridViewRow? firstVisibleRow = FindPositionRow(firstVisiblePositionId.Value);
+            if (firstVisibleRow is not null && firstVisibleRow.Index < gridPositions.Rows.Count)
+                gridPositions.FirstDisplayedScrollingRowIndex = firstVisibleRow.Index;
+        }
+    }
+
+    private void AddPositionRow(OpenPosition position)
+    {
+        int rowIndex = gridPositions.Rows.Add(CreatePositionRowValues(position));
+        UpdatePositionRowToolTips(gridPositions.Rows[rowIndex], position);
+    }
+
+    private object[] CreatePositionRowValues(OpenPosition position)
+    {
+        InstrumentCatalogItem? symbol = _api.Symbols.FirstOrDefault(item => item.Id == position.SymbolId);
+        decimal lots = symbol?.LotSize > 0 ? position.Volume / (decimal)symbol.LotSize : 0m;
+        int digits = Math.Clamp(symbol?.Digits ?? 2, 0, 28);
+        string currency = _accountSummary?.DepositCurrency ?? "";
+        return
+        [
+            position.PositionId,
+            position.SymbolCode,
+            position.Side,
+            symbol?.LotSize > 0 ? lots.ToString("G29", System.Globalization.CultureInfo.CurrentCulture) : $"{position.Volume:N0} units",
+            position.EntryPrice.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture),
+            FormatPositionQuote(position, digits),
+            FormatPositionPnl(position.GrossUnrealizedPnl, position.UnrealizedPnlIsAvailable, currency),
+            FormatPositionPnl(position.NetUnrealizedPnl, position.UnrealizedPnlIsAvailable, currency),
+            FormatPositionUsedMargin(position, currency),
+            position.StopLoss?.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture) ?? "—",
+            position.TakeProfit?.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture) ?? "—",
+            position.OpenedAtUtc == DateTimeOffset.MinValue
+                ? "—"
+                : position.OpenedAtUtc.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss", System.Globalization.CultureInfo.CurrentCulture)
+        ];
+    }
+
+    private void UpdatePositionRows(IReadOnlyList<OpenPosition> positions)
+    {
+        foreach (OpenPosition position in positions)
+        {
+            DataGridViewRow? row = FindPositionRow(position.PositionId);
+            if (row is null)
+                continue;
+            object[] values = CreatePositionRowValues(position);
+            for (int index = 0; index < values.Length; index++)
+                row.Cells[index].Value = values[index];
+            UpdatePositionRowToolTips(row, position);
+        }
+    }
+
+    private static long? GetGridPositionId(DataGridViewRow? row) =>
+        row?.Cells[0].Value is long positionId ? positionId : null;
+
+    private DataGridViewRow? FindPositionRow(long positionId) => gridPositions.Rows
+        .Cast<DataGridViewRow>()
+        .FirstOrDefault(row => GetGridPositionId(row) == positionId);
+
+    private void UpdatePositionRowToolTips(DataGridViewRow row, OpenPosition position)
+    {
+        row.Cells[dataGridViewTextBoxColumn6.Index].ToolTipText = PositionQuoteToolTip(position.SymbolId);
+        string pnlToolTip = PositionPnlToolTip(position);
+        row.Cells[dataGridViewTextBoxColumn28.Index].ToolTipText = pnlToolTip;
+        row.Cells[dataGridViewTextBoxColumn7.Index].ToolTipText = pnlToolTip;
+        row.Cells[dataGridViewTextBoxColumn8.Index].ToolTipText = position.UsedMarginIsAvailable
+            ? $"Used Margin MoneyDigits={position.UsedMarginMoneyDigits?.ToString() ?? "n/a"}."
+            : position.UsedMarginUnavailableReason ?? "Used Margin není dostupná.";
     }
 
     private string FormatPositionQuote(OpenPosition position, int digits)
     {
         if (!_positionQuotes.TryGetValue(position.SymbolId, out var quote))
-            return "Čekám na kotaci";
-        decimal? closingPrice = position.Side == "BUY" ? quote.Bid : quote.Ask;
-        return closingPrice.HasValue
-            ? closingPrice.Value.ToString($"N{digits}", System.Globalization.CultureInfo.CurrentCulture)
-            : "Čekám na kotaci";
+            return OpenPositionQuoteFormatter.MissingPriceText;
+        if (quote.ConnectionGeneration != _connectionGeneration)
+            return "Kotace zastaralá";
+        return OpenPositionQuoteFormatter.CreateUpdates(position.SymbolId, [position], quote.Quote, digits)[0].PriceText;
     }
 
-    private static string FormatPositionPnl(decimal? pnl, bool isAvailable, string? unavailableReason, string currency) =>
+    private static string FormatPositionPnl(decimal? pnl, bool isAvailable, string currency) =>
         isAvailable && pnl.HasValue
             ? $"{pnl.Value:N2} {currency}"
-            : unavailableReason ?? "Nerealizovaný P/L není dostupný.";
+            : "N/A";
 
-    private async Task RefreshPositionSpotSubscriptionsAsync(IReadOnlyList<OpenPosition> positions)
+    private static string FormatPositionUsedMargin(OpenPosition position, string currency) =>
+        position.UsedMarginIsAvailable && position.UsedMargin.HasValue
+            ? $"{position.UsedMargin.Value:N2} {currency}"
+            : "N/A";
+
+    private string PositionQuoteToolTip(long symbolId) => _positionQuotes.TryGetValue(symbolId, out var quote)
+        ? $"Poslední kotace: {quote.Quote.ReceivedAtUtc.ToUniversalTime():yyyy-MM-dd HH:mm:ss.fff} UTC."
+        : "Kotace zatím nebyla přijata.";
+
+    private static string PositionPnlToolTip(OpenPosition position)
     {
-        foreach (var subscription in _positionSpotSubscriptions.ToArray())
+        string lastSuccess = position.UnrealizedPnlUpdatedAtUtc.HasValue
+            ? $"Poslední úspěšná aktualizace: {position.UnrealizedPnlUpdatedAtUtc.Value.ToUniversalTime():yyyy-MM-dd HH:mm:ss.fff} UTC."
+            : "Úspěšná aktualizace zatím neproběhla.";
+        return position.UnrealizedPnlIsAvailable
+            ? lastSuccess
+            : $"{position.UnrealizedPnlUnavailableReason ?? "P/L není dostupný."} {lastSuccess}";
+    }
+
+    private void ApplyPositionPnlMapping(PositionUnrealizedPnlMapping mapping)
+    {
+        _openPositions = mapping.Positions;
+        UpdatePositionPnlCells(mapping.Positions);
+    }
+
+    private void MarkPositionPnlUnavailable(string reason)
+    {
+        if (_openPositions.Count == 0)
+            return;
+        PositionUnrealizedPnlMapping unavailable = CTraderPositionUnrealizedPnlMapper.Unavailable(_openPositions, reason);
+        ApplyPositionPnlMapping(unavailable);
+    }
+
+    private void UpdatePositionPnlCells(IReadOnlyList<OpenPosition> positions)
+    {
+        foreach (OpenPosition position in positions)
         {
-            subscription.Value.Dispose();
-            _positionSpotSubscriptions.Remove(subscription.Key);
+            DataGridViewRow? row = FindPositionRow(position.PositionId);
+            if (row is null)
+                continue;
+            string currency = _accountSummary?.DepositCurrency ?? "";
+            row.Cells[dataGridViewTextBoxColumn28.Index].Value =
+                FormatPositionPnl(position.GrossUnrealizedPnl, position.UnrealizedPnlIsAvailable, currency);
+            row.Cells[dataGridViewTextBoxColumn7.Index].Value =
+                FormatPositionPnl(position.NetUnrealizedPnl, position.UnrealizedPnlIsAvailable, currency);
+            string toolTip = PositionPnlToolTip(position);
+            row.Cells[dataGridViewTextBoxColumn28.Index].ToolTipText = toolTip;
+            row.Cells[dataGridViewTextBoxColumn7.Index].ToolTipText = toolTip;
+        }
+    }
+
+    private void LogPositionPnlIssue(string issue)
+    {
+        if (string.Equals(issue, _lastPositionPnlIssue, StringComparison.Ordinal))
+            return;
+        _lastPositionPnlIssue = issue;
+        Log("Nerealizovaný P/L není dostupný: " + issue);
+    }
+
+    private async Task RefreshPositionSpotSubscriptionsAsync(
+        IReadOnlyList<OpenPosition> positions,
+        int connectionGeneration,
+        CancellationToken cancellationToken)
+    {
+        var desiredSymbols = positions.Select(position => position.SymbolId).ToHashSet();
+        foreach (long symbolId in _positionSpotSubscriptions.Keys.Where(id => !desiredSymbols.Contains(id)).ToArray())
+        {
+            _positionSpotSubscriptions[symbolId].Dispose();
+            _positionSpotSubscriptions.Remove(symbolId);
+            _positionQuotes.Remove(symbolId);
             try
             {
-                await _api.UnsubscribeSpotsAsync(subscription.Key);
+                await _api.UnsubscribeSpotsAsync(symbolId);
             }
             catch (Exception ex)
             {
-                Log($"CHYBA odhlášení kotace pro otevřené pozice {subscription.Key}: {ex.Message}");
+                Log($"CHYBA odhlášení kotace pro otevřené pozice {symbolId}: {ex.Message}");
             }
         }
 
-        foreach (long symbolId in positions.Select(position => position.SymbolId).Distinct())
+        foreach (long symbolId in desiredSymbols.Where(id => !_positionSpotSubscriptions.ContainsKey(id)))
         {
+            if (connectionGeneration != _connectionGeneration || cancellationToken.IsCancellationRequested || !_api.IsConnected)
+                return;
             try
             {
-                var subscription = await _api.SubscribeSpotsAsync(symbolId, quote => ApplyPositionQuote(symbolId, quote));
+                IDisposable subscription = await _api.SubscribeSpotsAsync(
+                    symbolId, quote => ApplyPositionQuote(symbolId, quote, connectionGeneration));
+                if (connectionGeneration != _connectionGeneration || cancellationToken.IsCancellationRequested || !_api.IsConnected)
+                {
+                    subscription.Dispose();
+                    return;
+                }
                 _positionSpotSubscriptions.Add(symbolId, subscription);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 Log($"CHYBA načtení aktuální ceny otevřené pozice {symbolId}: {ex.Message}");
             }
         }
     }
 
-    private void ApplyPositionQuote(long symbolId, SpotQuote quote)
+    private void ApplyPositionQuote(long symbolId, SpotQuote quote, int connectionGeneration)
     {
-        if (IsDisposed || !IsHandleCreated)
+        if (IsDisposed || Disposing || !IsHandleCreated)
             return;
         if (InvokeRequired)
         {
-            BeginInvoke((Action)(() => ApplyPositionQuote(symbolId, quote)));
+            try
+            {
+                BeginInvoke((Action)(() => ApplyPositionQuote(symbolId, quote, connectionGeneration)));
+            }
+            catch (InvalidOperationException) when (IsDisposed || Disposing)
+            {
+            }
             return;
         }
 
-        _positionQuotes[symbolId] = quote;
-        int positionIdColumnIndex = dataGridViewTextBoxColumn1.Index;
-        int currentPriceColumnIndex = dataGridViewTextBoxColumn6.Index;
-        foreach (DataGridViewRow row in gridPositions.Rows)
+        if (connectionGeneration != _connectionGeneration || !_api.IsConnected ||
+            !_openPositions.Any(position => position.SymbolId == symbolId))
+            return;
+
+        _positionQuotes[symbolId] = (quote, connectionGeneration);
+        int digits = Math.Clamp(_api.Symbols.FirstOrDefault(item => item.Id == symbolId)?.Digits ?? 2, 0, 28);
+        IReadOnlyList<OpenPositionQuoteUpdate> updates = OpenPositionQuoteFormatter.CreateUpdates(
+            symbolId, _openPositions, quote, digits);
+        foreach (OpenPositionQuoteUpdate update in updates)
         {
-            if (row.Cells[positionIdColumnIndex].Value is not long positionId)
+            DataGridViewRow? row = FindPositionRow(update.PositionId);
+            if (row is null)
                 continue;
-            var position = _openPositions.FirstOrDefault(item => item.PositionId == positionId);
-            if (position is null)
-                continue;
-            int digits = Math.Clamp(_api.Symbols.FirstOrDefault(item => item.Id == symbolId)?.Digits ?? 2, 0, 8);
-            row.Cells[currentPriceColumnIndex].Value = FormatPositionQuote(position, digits);
+            DataGridViewCell priceCell = row.Cells[dataGridViewTextBoxColumn6.Index];
+            priceCell.Value = update.PriceText;
+            priceCell.ToolTipText = PositionQuoteToolTip(symbolId);
         }
     }
 
@@ -963,11 +1255,13 @@ public partial class MainForm : Form
 
     private void SetConnected(bool connected)
     {
+        if (!connected)
+            StopPositionUpdateSession("Účet cTrader není připojen.", updateRows: !_isClosing);
         lblStatus.Text = connected ? "Připojeno: " + _api.AccountDescription : "Nepřipojeno";
         lblStatus.ForeColor = connected ? Color.DarkGreen : Color.Firebrick;
         btnLoadHistory.Enabled = connected;
         btnRefreshAccount.Enabled = connected;
-        btnRefreshPositions.Enabled = connected;
+        btnRefreshPositions.Enabled = connected && !_refreshingPositions;
     }
 
     private void SetBusy(bool busy)
@@ -975,10 +1269,49 @@ public partial class MainForm : Form
         btnConnect.Enabled = !busy;
         btnReauthorize.Enabled = !busy;
         btnSave.Enabled = !busy;
-        btnLoadHistory.Enabled = !busy && _api.AccountId != 0;
-        btnRefreshAccount.Enabled = !busy && _api.AccountId != 0;
-        btnRefreshPositions.Enabled = !busy && _api.AccountId != 0 && !_refreshingPositions;
+        btnLoadHistory.Enabled = !busy && _api.IsConnected;
+        btnRefreshAccount.Enabled = !busy && _api.IsConnected;
+        btnRefreshPositions.Enabled = !busy && _api.IsConnected && !_refreshingPositions;
         UseWaitCursor = busy;
+    }
+
+    private void StartPositionUpdateSession()
+    {
+        if (_isClosing || !_api.IsConnected)
+            return;
+
+        positionPnlRefreshTimer.Stop();
+        _positionRefreshSession.Start();
+        _positionSnapshotVersion++;
+        _positionSnapshotRefreshRequested = false;
+        _positionSnapshotShowErrorsRequested = false;
+        _lastPositionPnlIssue = null;
+    }
+
+    private void StopPositionUpdateSession(string reason, bool updateRows)
+    {
+        positionPnlRefreshTimer.Stop();
+        _positionSnapshotVersion++;
+        _positionSnapshotRefreshRequested = false;
+        _positionSnapshotShowErrorsRequested = false;
+        _positionRefreshSession.Stop();
+
+        foreach (IDisposable subscription in _positionSpotSubscriptions.Values)
+            subscription.Dispose();
+        _positionSpotSubscriptions.Clear();
+
+        if (!updateRows || _openPositions.Count == 0)
+            return;
+
+        IReadOnlyList<OpenPosition> withoutPnl = CTraderPositionUnrealizedPnlMapper
+            .Unavailable(_openPositions, reason).Positions;
+        _openPositions = withoutPnl.Select(position => position with
+        {
+            UsedMargin = null,
+            UsedMarginIsAvailable = false,
+            UsedMarginUnavailableReason = reason
+        }).ToArray();
+        UpdatePositionRows(_openPositions);
     }
 
     private void Log(string message)
@@ -1006,9 +1339,8 @@ public partial class MainForm : Form
             return;
         }
 
-        foreach (var subscription in _positionSpotSubscriptions.Values)
-            subscription.Dispose();
-        _positionSpotSubscriptions.Clear();
+        _isClosing = true;
+        StopPositionUpdateSession("Aplikace byla zavřena.", updateRows: false);
         _positionQuotes.Clear();
         _api.Dispose();
         base.OnFormClosed(e);

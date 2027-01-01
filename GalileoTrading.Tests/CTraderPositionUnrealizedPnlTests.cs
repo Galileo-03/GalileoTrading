@@ -156,6 +156,26 @@ public sealed class CTraderPositionUnrealizedPnlTests
     }
 
     [Fact]
+    public void Mapper_RecordsLastSuccessfulUpdateAndPreservesItWhenTheNextReadFails()
+    {
+        DateTimeOffset updatedAtUtc = DateTimeOffset.Parse("2027-01-01T10:00:00Z");
+        OpenPosition[] openPositions = [CreatePosition(7)];
+        CTraderPositionUnrealizedPnlResponse response = CTraderPositionUnrealizedPnlProtocol.ParseResponse(
+            CreateResponse(42, 2, (7, 100, -25)));
+
+        PositionUnrealizedPnlMapping successful = CTraderPositionUnrealizedPnlMapper.Map(
+            42, openPositions, response, updatedAtUtc);
+        PositionUnrealizedPnlMapping unavailable = CTraderPositionUnrealizedPnlMapper.Unavailable(
+            successful.Positions, "timeout");
+
+        Assert.Equal(updatedAtUtc, successful.Positions[0].UnrealizedPnlUpdatedAtUtc);
+        Assert.True(successful.Positions[0].UnrealizedPnlIsAvailable);
+        Assert.False(unavailable.Positions[0].UnrealizedPnlIsAvailable);
+        Assert.Null(unavailable.Positions[0].NetUnrealizedPnl);
+        Assert.Equal(updatedAtUtc, unavailable.Positions[0].UnrealizedPnlUpdatedAtUtc);
+    }
+
+    [Fact]
     public void AccountMetrics_DeriveEquityFreeMarginAndMarginLevelFromCompleteInputs()
     {
         var account = new AccountSummary
