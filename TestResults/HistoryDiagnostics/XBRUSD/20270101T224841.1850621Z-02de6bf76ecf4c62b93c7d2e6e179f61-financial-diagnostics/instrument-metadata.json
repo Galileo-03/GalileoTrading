@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 1,
+  "accountId": 49801496,
+  "symbolId": 10091,
+  "instrumentCode": "XBRUSD",
+  "instrumentName": "Brent Crude Oil",
+  "capturedAtUtc": "2027-01-01T22:48:41.3317662+00:00",
+  "accountCurrency": "EUR",
+  "baseAsset": {
+    "assetId": 42,
+    "assetName": "BRENT",
+    "currencyCode": "BRENT",
+    "source": "ProtoOAAsset.Name; cTrader SDK exposes no separate currency-code field."
+  },
+  "quoteAsset": {
+    "assetId": 11,
+    "assetName": "USD",
+    "currencyCode": "USD",
+    "source": "ProtoOAAsset.Name; cTrader SDK exposes no separate currency-code field."
+  },
+  "lotSizeRawProtocol": 10000,
+  "lotSizeRawUnits": 100,
+  "lotSizeApiUnitsDerived": 10000,
+  "lotSizeDecodeRule": "ProtoOASymbol.LotSize is in hundredths of volume units.",
+  "commissionBaseRaw": 4000,
+  "commissionBaseAvailability": "Obsolete ProtoOASymbol.commission field retained as raw base amount; total depends on commissionType; no decode applied.",
+  "volumeDecodeRule": "ProtoOASymbol volume limits are in hundredths of a volume unit; decoded values divide by 100. ProtoOANewOrderReq retains the raw protocol scale.",
+  "measurementUnitsRaw": "Barrel",
+  "measurementUnitsDecoded": "Barrel",
+  "measurementUnitsDecodeSource": "ProtoOASymbol protobuf field 40 (measurementUnits); extracted from unknown fields because cTrader.OpenAPI.Net 1.4.4 does not generate this property.",
+  "minVolumeRawProtocol": 1000,
+  "minVolumeApiUnits": 10,
+  "maxVolumeRawProtocol": 10000000,
+  "maxVolumeApiUnits": 100000,
+  "stepVolumeRawProtocol": 1000,
+  "stepVolumeApiUnits": 10,
+  "commissionTypeRaw": 1,
+  "commissionType": "UsdPerMillionUsd",
+  "preciseTradingCommissionRateRaw": 4000000000,
+  "preciseTradingCommissionRateDecoded": 40,
+  "tradingCommissionRateUnit": "USD per 1,000,000 USD traded",
+  "tradingCommissionRateLegacyRaw": null,
+  "tradingCommissionRateLegacyDecoded": null,
+  "tradingCommissionRateLegacyAvailability": "Not exposed by generated ProtoOASymbol in cTrader.OpenAPI.Net 1.4.4; retained as null.",
+  "tradingCommissionRateDecodeRule": "PreciseTradingCommissionRate / 100,000,000; USD per 1,000,000 USD traded.",
+  "minCommissionTypeRaw": 2,
+  "minCommissionType": "QuoteCurrency",
+  "minCommissionAssetRaw": "USD",
+  "minCommissionAssetCurrency": "USD",
+  "preciseMinCommissionRaw": 0,
+  "preciseMinCommissionDecoded": 0,
+  "preciseMinCommissionUnit": "USD; raw precision 1e-8.",
+  "minCommissionLegacyRaw": 0,
+  "minCommissionLegacyAvailability": "Exposed by generated ProtoOASymbol; raw value preserved if present; no decode rule applied without verified units.",
+  "pnlConversionFeeRateRaw": 0,
+  "pnlConversionFeeRateFraction": 0,
+  "pnlConversionFeeRatePercent": 0,
+  "pnlConversionFeeDecodeRule": "ProtoOASymbol.PnlConversionFeeRate / 10,000 = fraction; fraction x 100 = percent.",
+  "otherInstrumentMetadata": {
+    "measurementUnits": "Barrel",
+    "measurementUnitsSource": "ProtoOASymbol protobuf field 40 (measurementUnits); extracted from unknown fields because cTrader.OpenAPI.Net 1.4.4 does not generate this property.",
+    "tradingCalendar": {
+      "symbolId": 10091,
+      "capturedAtUtc": "2027-01-01T22:48:41.3317662Z",
+      "source": "cTrader ProtoOASymbol schedule/holiday snapshot; historical effective dates are not provided.",
+      "periods": [
+        {
+          "effectiveFromUtc": null,
+          "effectiveToUtcExclusive": null,
+          "scheduleTimeZone": "UTC",
+          "weeklyIntervals": [
+            {
+              "startSecond": 86405,
+              "endSecond": 161995
+            },
+            {
+              "startSecond": 172805,
+              "endSecond": 248395
+            },
+            {
+              "startSecond": 259205,
+              "endSecond": 334795
+            },
+            {
+              "startSecond": 345605,
+              "endSecond": 421195
+            },
+            {
+              "startSecond": 432005,
+              "endSecond": 507595
+            }
+          ],
+          "holidays": []
+        }
+      ]
+    },
+    "rawLotSizeProtocol": 10000,
+    "contractSizePerLotDerived": 100,
+    "rawMinVolumeProtocol": 1000,
+    "rawMaxVolumeProtocol": 10000000,
+    "rawStepVolumeProtocol": 1000,
+    "digits": 2,
+    "pipPosition": 2,
+    "minimumPriceStep": null,
+    "minimumPriceStepAvailability": "ProtoOASymbol does not expose a minimum price step; Digits is display precision only.",
+    "swapLong": -1.584,
+    "swapShort": -1.497,
+    "swapCalculationTypeValue": 0,
+    "swapCalculationType": "Pips",
+    "swapRollover3Days": 3,
+    "swapPeriodHours": 24,
+    "swapTimeMinutesUtc": 1290,
+    "skipSwapPeriods": 0,
+    "chargeSwapAtWeekends": false,
+    "rolloverCommissionRaw": 0,
+    "skipRolloverDays": 3,
+    "rolloverCommission3Days": 3,
+    "commissionTypeValue": 1,
+    "commissionType": "UsdPerMillionUsd",
+    "preciseTradingCommissionRateRaw": 4000000000,
+    "tradingCommissionRate": 40,
+    "tradingCommissionRateUnit": "USD per 1,000,000 USD traded",
+    "minCommissionTypeValue": 2,
+    "minCommissionType": "QuoteCurrency",
+    "minCommissionAsset": "USD",
+    "preciseMinCommissionRaw": 0,
+    "preciseMinCommissionAmount": 0,
+    "pnlConversionFeeRateRaw": 0,
+    "pnlConversionFeePercent": 0,
+    "pnlConversionFeeFraction": 0,
+    "leverageId": 1042
+  },
+  "metadataValidityNote": "Current metadata captured at CapturedAtUtc; not a historical rate valid for the deal interval."
+}
