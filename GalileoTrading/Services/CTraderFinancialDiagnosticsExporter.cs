@@ -103,20 +103,34 @@ public sealed class CTraderFinancialDiagnosticsExporter
         var csv = new StringBuilder();
         AppendRow(csv,
         [
-            "RunId", "Status", "Error", "AccountId", "SymbolId", "InstrumentCode", "StartedAtUtc", "CompletedAtUtc",
+            "RunId", "Status", "Error", "AccountId", "SymbolId", "InstrumentCode", "InstrumentName", "StartedAtUtc", "CompletedAtUtc",
             "FromUtc", "ToUtcExclusive", "MetadataCapturedAtUtc", "DealHistoryStatus", "DealHistoryError",
             "ApiResponseDealCount", "IncludedDealCount", "MatchingDealCount", "DuplicateDealIdCount",
             "MissingDealIdCount", "MissingOrderIdCount", "MissingPositionIdCount", "MissingSymbolIdCount",
-            "UnverifiedSymbolAssociationCount", "UnverifiedExecutionTimestampCount", "HasMore"
+            "UnverifiedSymbolAssociationCount", "UnverifiedExecutionTimestampCount", "ExcludedDealCount",
+            "UniqueDealIdCount", "DuplicateDealIdValueCount", "DuplicateDealRecordCount", "InvalidDealIdCount",
+            "InvalidSymbolIdCount", "MissingExecutionTimestampCount", "InvalidExecutionTimestampCount",
+            "UnclassifiedDealCount", "FinancialMappingIssueCount", "ApiMaximumRows", "ApiResponseReachedMaximumRows", "ApiResponseMayBeTruncated",
+            "ExcludedDealCountByPrimaryReason", "ExcludedDealCountByReason", "HasMore"
         ]);
+        CTraderDealClassificationSummary? classification = history?.ClassificationSummary;
         AppendRow(csv,
         [
-            run.RunId, run.Status, run.Error, run.AccountId, run.SymbolId, run.InstrumentCode, run.StartedAtUtc,
-            run.CompletedAtUtc, run.FromUtc, run.ToUtcExclusive, run.InstrumentMetadata?.CapturedAtUtc,
+            run.RunId, run.Status, run.Error, run.AccountId, run.SymbolId, run.InstrumentCode, run.InstrumentName,
+            run.StartedAtUtc, run.CompletedAtUtc, run.FromUtc, run.ToUtcExclusive, run.InstrumentMetadata?.CapturedAtUtc,
             history?.Status, history?.Error, history?.ApiResponseDealCount, history?.IncludedDealCount,
             history?.MatchingDealCount, history?.DuplicateDealIdCount, history?.MissingDealIdCount,
             history?.MissingOrderIdCount, history?.MissingPositionIdCount, history?.MissingSymbolIdCount,
-            history?.UnverifiedSymbolAssociationCount, history?.UnverifiedExecutionTimestampCount, history?.HasMore
+            history?.UnverifiedSymbolAssociationCount, history?.UnverifiedExecutionTimestampCount,
+            classification?.ExcludedDealCount, classification?.UniqueDealIdCount,
+            classification?.DuplicateDealIdValueCount, classification?.DuplicateDealRecordCount,
+            classification?.InvalidDealIdCount, classification?.InvalidSymbolIdCount,
+            classification?.MissingExecutionTimestampCount, classification?.InvalidExecutionTimestampCount,
+            classification?.UnclassifiedDealCount, classification?.FinancialMappingIssueCount,
+            classification?.ApiMaximumRows, classification?.ApiResponseReachedMaximumRows,
+            classification?.ApiResponseMayBeTruncated,
+            classification is null ? null : FormatReasonCounts(classification.ExcludedDealCountByPrimaryReason),
+            classification is null ? null : FormatReasonCounts(classification.ExcludedDealCountByReason), history?.HasMore
         ]);
         return csv.ToString();
     }
@@ -164,6 +178,10 @@ public sealed class CTraderFinancialDiagnosticsExporter
 
     private static void AppendRow(StringBuilder csv, IEnumerable<object?> values) =>
         csv.AppendLine(string.Join(",", values.Select(value => EscapeCsv(FormatValue(value)))));
+
+    private static string FormatReasonCounts(IReadOnlyDictionary<string, int> reasonCounts) =>
+        string.Join(";", reasonCounts.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            .Select(pair => $"{pair.Key}={pair.Value}"));
 
     private static string FormatValue(object? value) => value switch
     {

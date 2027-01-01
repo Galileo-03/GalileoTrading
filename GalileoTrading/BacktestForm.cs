@@ -221,7 +221,7 @@ public partial class BacktestForm : Form
             string status = history.Status == "Loaded" ? "Loaded" : "CompletedWithWarnings";
             CTraderFinancialDiagnosticsRunSnapshot snapshot = CTraderFinancialDiagnosticsMapper.CreateRun(
                 runId, _accountId, _instrument.Id, _instrument.Code, startedAtUtc, DateTimeOffset.UtcNow,
-                fromUtc, toUtcExclusive, status, history.Error, metadata, history);
+                fromUtc, toUtcExclusive, status, history.Error, metadata, history, _instrument.Name);
             exporter.Write(directory, snapshot);
             if (!IsDisposed)
             {
@@ -311,7 +311,7 @@ public partial class BacktestForm : Form
             };
             CTraderFinancialDiagnosticsRunSnapshot snapshot = CTraderFinancialDiagnosticsMapper.CreateRun(
                 runId, _accountId, _instrument.Id, _instrument.Code, startedAtUtc, completedAtUtc,
-                fromUtc, toUtcExclusive, status, error, metadata, history);
+                fromUtc, toUtcExclusive, status, error, metadata, history, _instrument.Name);
             exporter.Write(directory, snapshot);
             return null;
         }

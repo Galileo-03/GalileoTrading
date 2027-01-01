@@ -16,12 +16,17 @@ public sealed class CTraderDealHistoryMapperTests
             OrderId = 8,
             PositionId = 4,
             SymbolId = 2,
+            CreateTimestamp = 1_798_761_600_000,
+            ExecutionTimestamp = 1_798_761_601_000,
+            UtcLastUpdateTimestamp = 1_798_761_602_000,
             Volume = 12_345,
             FilledVolume = 12_300,
+            MarginRate = 1.25,
             Commission = 25_500_000,
             MoneyDigits = 8,
             ClosePositionDetail = new ProtoOAClosePositionDetail
             {
+                BalanceVersion = 42,
                 Commission = 47_000_000,
                 GrossProfit = 1_234_000_000,
                 PnlConversionFee = 1_250_000,
@@ -33,7 +38,13 @@ public sealed class CTraderDealHistoryMapperTests
 
         Assert.Equal(123.45m, mapped.VolumeApiUnits);
         Assert.Equal(123m, mapped.FilledVolumeApiUnits);
+        Assert.Equal(1_798_761_600_000, mapped.CreateTimestampRawMilliseconds);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1_798_761_600_000), mapped.CreateTimestampUtc);
+        Assert.Equal(1_798_761_601_000, mapped.ExecutionTimestampRawMilliseconds);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1_798_761_602_000), mapped.UtcLastUpdateTimestampUtc);
+        Assert.Equal(1.25, mapped.MarginRate);
         Assert.Equal(0.255m, mapped.CommissionAccountCurrency);
+        Assert.Equal(42L, mapped.ClosePositionDetail?.BalanceVersionRaw);
         Assert.Equal(0.47m, mapped.ClosePositionDetail?.CommissionAccountCurrency);
         Assert.Equal(12.34m, mapped.ClosePositionDetail?.GrossProfitAccountCurrency);
         Assert.Equal(0.0125m, mapped.ClosePositionDetail?.PnlConversionFeeAccountCurrency);
@@ -105,10 +116,13 @@ public sealed class CTraderDealHistoryMapperTests
         string[] header = lines[0].Split(',').Select(Unquote).ToArray();
         string[] row = lines[1].Split(',').Select(Unquote).ToArray();
 
-        Assert.Equal("CommissionAccountCurrency", header[15]);
-        Assert.Equal("CloseCommissionAccountCurrency", header[28]);
-        Assert.Equal("1", row[15]);
-        Assert.Equal("2.5", row[28]);
+        int dealCommissionIndex = Array.IndexOf(header, "CommissionAccountCurrency");
+        int closeCommissionIndex = Array.IndexOf(header, "CloseCommissionAccountCurrency");
+        Assert.True(dealCommissionIndex >= 0);
+        Assert.True(closeCommissionIndex >= 0);
+        Assert.Equal(header.Length, row.Length);
+        Assert.Equal("1", row[dealCommissionIndex]);
+        Assert.Equal("2.5", row[closeCommissionIndex]);
     }
 
     private static string Unquote(string value) => value.Trim('"').Replace("\"\"", "\"");

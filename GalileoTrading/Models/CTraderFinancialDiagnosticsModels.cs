@@ -105,11 +105,12 @@ public sealed record CTraderDealGroupDiagnostic
 
 public sealed record CTraderFinancialDiagnosticsRunSnapshot
 {
-    public int SchemaVersion { get; init; } = 1;
+    public int SchemaVersion { get; init; } = 2;
     public Guid RunId { get; init; }
     public long AccountId { get; init; }
     public long SymbolId { get; init; }
     public string InstrumentCode { get; init; } = "";
+    public string? InstrumentName { get; init; }
     public DateTimeOffset StartedAtUtc { get; init; }
     public DateTimeOffset? CompletedAtUtc { get; init; }
     public DateTimeOffset FromUtc { get; init; }

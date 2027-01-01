@@ -1071,6 +1071,23 @@ public sealed class CTraderApi : IDisposable
         if (symbolId <= 0 || !_symbolDetailsById.ContainsKey(symbolId))
             throw new ArgumentOutOfRangeException(nameof(symbolId), "SymbolId nepatří do aktuálně autorizovaného účtu.");
         ArgumentException.ThrowIfNullOrWhiteSpace(instrumentCode);
+        InstrumentCatalogItem requestedInstrument = Symbols.FirstOrDefault(symbol => symbol.Id == symbolId)
+            ?? throw new InvalidOperationException($"cTrader neposkytl katalogové metadata instrumentu ID {symbolId}.");
+        if (!string.Equals(requestedInstrument.Code, instrumentCode, StringComparison.Ordinal))
+            throw new InvalidOperationException("Kód instrumentu neodpovídá aktuálnímu SymbolId.");
+        Dictionary<long, CTraderDealSymbolIdentity> symbolIdentities = Symbols
+            .Where(symbol => symbol.Id > 0)
+            .GroupBy(symbol => symbol.Id)
+            .ToDictionary(group => group.Key, group =>
+            {
+                InstrumentCatalogItem symbol = group.First();
+                return new CTraderDealSymbolIdentity
+                {
+                    SymbolId = symbol.Id,
+                    SymbolCode = symbol.Code,
+                    SymbolName = string.IsNullOrWhiteSpace(symbol.Name) ? null : symbol.Name
+                };
+            });
 
         var (fromUtc, toUtc) = CTraderDealHistoryRequestUtilities.NormalizeAndValidateInterval(fromInclusive, toExclusive);
 
@@ -1080,6 +1097,7 @@ public sealed class CTraderApi : IDisposable
         if (toMilliseconds > maximumSupportedTimestampMilliseconds)
             throw new ArgumentOutOfRangeException(nameof(toExclusive),
                 "cTrader DealList nepodporuje koncový čas po 19. lednu 2038.");
+        const int maximumRows = 10_000;
 
         DateTimeOffset startedAtUtc = DateTimeOffset.UtcNow;
         using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -1096,7 +1114,7 @@ public sealed class CTraderApi : IDisposable
                 CtidTraderAccountId = expectedAccountId,
                 FromTimestamp = fromMilliseconds,
                 ToTimestamp = toMilliseconds,
-                MaxRows = 10_000
+                MaxRows = maximumRows
             }, ProtoOAPayloadType.ProtoOaDealListReq);
 
             response = await CTraderDealHistoryRequestUtilities.WaitForResponseOrApiErrorAsync(
@@ -1119,7 +1137,10 @@ public sealed class CTraderApi : IDisposable
             toUtc,
             startedAtUtc,
             completedAtUtc,
-            response.HasHasMore ? response.HasMore : null);
+            response.HasHasMore ? response.HasMore : null,
+            requestedInstrument.Name,
+            symbolIdentities,
+            maximumRows);
     }
 
     private static Task<ProtoOAErrorRes> CreateAccountApiErrorTask(

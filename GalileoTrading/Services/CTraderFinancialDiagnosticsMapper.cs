@@ -100,7 +100,8 @@ public static class CTraderFinancialDiagnosticsMapper
         string status,
         string? error,
         CTraderInstrumentFinancialMetadataSnapshot? metadata,
-        CTraderDealHistorySnapshot? dealHistory)
+        CTraderDealHistorySnapshot? dealHistory,
+        string? instrumentName = null)
     {
         CTraderDealSnapshot[] deals = dealHistory?.Deals.ToArray() ?? [];
         return new CTraderFinancialDiagnosticsRunSnapshot
@@ -109,6 +110,9 @@ public static class CTraderFinancialDiagnosticsMapper
             AccountId = accountId,
             SymbolId = symbolId,
             InstrumentCode = instrumentCode,
+            InstrumentName = string.IsNullOrWhiteSpace(instrumentName)
+                ? metadata?.InstrumentName ?? dealHistory?.InstrumentName
+                : instrumentName,
             StartedAtUtc = startedAtUtc.ToUniversalTime(),
             CompletedAtUtc = completedAtUtc?.ToUniversalTime(),
             FromUtc = fromUtc.ToUniversalTime(),

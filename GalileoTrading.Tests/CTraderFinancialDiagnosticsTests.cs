@@ -108,7 +108,8 @@ public sealed class CTraderFinancialDiagnosticsTests
 
         Assert.Equal("ApiResponseIncomplete", incomplete.Status);
         Assert.Equal(3, incomplete.MatchingDealCount);
-        Assert.Equal(3, incomplete.IncludedDealCount);
+        Assert.Equal(1, incomplete.IncludedDealCount);
+        Assert.Equal(3, incomplete.ClassificationSummary.ExcludedDealCount);
         Assert.Equal(1, incomplete.DuplicateDealIdCount);
         Assert.Equal(1, incomplete.ExcludedOtherSymbolOrOutOfRangeCount);
         Assert.True(incomplete.HasMore);
@@ -116,11 +117,23 @@ public sealed class CTraderFinancialDiagnosticsTests
         Assert.Equal(to, incomplete.RequestedToUtcExclusive);
         Assert.Contains("offset", incomplete.Error);
         Assert.All(incomplete.Deals, deal => Assert.True(deal.ExecutionTimestampUtc >= from && deal.ExecutionTimestampUtc < to));
+        Assert.Equal(2, incomplete.ExcludedDeals.Count(deal => deal.ClassificationReason == "DuplicateDealId"));
+        Assert.Equal("OutsideRequestedInterval", Assert.Single(incomplete.ExcludedDeals,
+            deal => deal.DealId == 3).ClassificationReason);
+        Assert.Equal(4, incomplete.ClassificationSummary.ApiResponseDealCount);
+        Assert.Equal(incomplete.ClassificationSummary.ApiResponseDealCount,
+            incomplete.ClassificationSummary.IncludedDealCount + incomplete.ClassificationSummary.ExcludedDealCount);
+        Assert.Equal(1, incomplete.ClassificationSummary.DuplicateDealIdValueCount);
+        Assert.Equal(2, incomplete.ClassificationSummary.DuplicateDealRecordCount);
+        Assert.Equal(1, incomplete.ClassificationSummary.ExcludedDealCountByPrimaryReason["OutsideRequestedInterval"]);
+        Assert.Equal(2, incomplete.ClassificationSummary.ExcludedDealCountByPrimaryReason["DuplicateDealId"]);
 
         CTraderDealHistorySnapshot duplicate = CTraderDealHistoryMapper.MapHistory(
             protocolDeals.Take(2).Append(protocolDeals[3]), 1, 8, "XAUUSD", "EUR", from, to, from, to, false);
         Assert.Equal("DuplicateDealIdsDetected", duplicate.Status);
         Assert.Equal(1, duplicate.DuplicateDealIdCount);
+        Assert.Equal(1, duplicate.IncludedDealCount);
+        Assert.Equal(2, duplicate.ExcludedDeals.Count);
         Assert.NotNull(duplicate.Error);
 
         CTraderDealHistorySnapshot unverifiable = CTraderDealHistoryMapper.MapHistory(
@@ -130,7 +143,7 @@ public sealed class CTraderFinancialDiagnosticsTests
     }
 
     [Fact]
-    public void MapHistory_PreservesMissingIdentifiersAndRetainsDealsWithoutSymbolIdAsUnverified()
+    public void MapHistory_ExcludesUnverifiableInstrumentOrTimeAndPreservesAllIdentifiers()
     {
         DateTimeOffset from = DateTimeOffset.Parse("2027-01-01T00:00:00Z");
         DateTimeOffset to = from.AddMinutes(1);
@@ -147,7 +160,7 @@ public sealed class CTraderFinancialDiagnosticsTests
             protocolDeals, 1, 8, "XAUUSD", "EUR", from, to, from, to, false);
 
         Assert.Equal("MissingDealIdentifiersDetected", history.Status);
-        Assert.Equal(3, history.IncludedDealCount);
+        Assert.Equal(1, history.IncludedDealCount);
         Assert.Equal(1, history.MatchingDealCount);
         Assert.Equal(1, history.UnverifiedSymbolAssociationCount);
         Assert.Equal(1, history.UnverifiedExecutionTimestampCount);
@@ -157,15 +170,166 @@ public sealed class CTraderFinancialDiagnosticsTests
         Assert.Equal(1, history.MissingSymbolIdCount);
         Assert.Equal(1, history.ExcludedOtherSymbolOrOutOfRangeCount);
         Assert.Equal(0, history.DuplicateDealIdCount);
-        Assert.Equal(3, history.Deals.Count);
+        Assert.Equal(1, history.Deals.Count);
+        Assert.Equal(3, history.ExcludedDeals.Count);
         CTraderDealSnapshot missingIds = Assert.Single(history.Deals, deal => deal.DealId is null);
         Assert.Null(missingIds.OrderId);
         Assert.Null(missingIds.PositionId);
         Assert.Equal(0L, missingIds.CommissionRaw);
         Assert.Equal(0m, missingIds.CommissionAccountCurrency);
-        Assert.Null(Assert.Single(history.Deals, deal => deal.DealId == 2).SymbolId);
-        Assert.Null(Assert.Single(history.Deals, deal => deal.DealId == 8).ExecutionTimestampUtc);
-        Assert.Contains("příslušnost k instrumentu nelze ověřit", history.Error);
+        Assert.Equal("MissingSymbolId", Assert.Single(history.ExcludedDeals,
+            deal => deal.DealId == 2).ClassificationReason);
+        Assert.Null(Assert.Single(history.ExcludedDeals, deal => deal.DealId == 2).SymbolId);
+        Assert.Equal("MissingExecutionTimestamp", Assert.Single(history.ExcludedDeals,
+            deal => deal.DealId == 8).ClassificationReason);
+        Assert.Null(Assert.Single(history.ExcludedDeals, deal => deal.DealId == 8).ExecutionTimestampUtc);
+        Assert.Equal("OtherSymbolId", Assert.Single(history.ExcludedDeals,
+            deal => deal.DealId == 5).ClassificationReason);
+        Assert.Contains("nelze ověřit", history.Error);
+    }
+
+    [Fact]
+    public void MapHistory_ClassifiesSymbolTimeBoundariesAndAllReasonsForDuplicateRecords()
+    {
+        DateTimeOffset from = DateTimeOffset.Parse("2027-01-01T00:00:00Z");
+        DateTimeOffset to = from.AddMinutes(1);
+        long fromMs = from.ToUnixTimeMilliseconds();
+        long toMs = to.ToUnixTimeMilliseconds();
+        ProtoOADeal[] protocolDeals =
+        [
+            new() { DealId = 10, SymbolId = 8, ExecutionTimestamp = fromMs },
+            new() { DealId = 11, SymbolId = 9, ExecutionTimestamp = fromMs },
+            new() { DealId = 12, SymbolId = 8, ExecutionTimestamp = fromMs - 1 },
+            new() { DealId = 13, SymbolId = 8, ExecutionTimestamp = toMs },
+            new() { DealId = 14, ExecutionTimestamp = fromMs },
+            new() { DealId = 15, SymbolId = 0, ExecutionTimestamp = fromMs },
+            new() { DealId = 16, SymbolId = 8 },
+            new() { DealId = 17, SymbolId = 8, ExecutionTimestamp = long.MaxValue },
+            new() { DealId = 99, SymbolId = 8, ExecutionTimestamp = fromMs },
+            new() { DealId = 99, SymbolId = 9, ExecutionTimestamp = toMs }
+        ];
+
+        CTraderDealHistorySnapshot history = CTraderDealHistoryMapper.MapHistory(
+            protocolDeals, 1, 8, "XAUUSD", "EUR", from, to, from, to, false, "Gold", apiMaximumRows: 10);
+
+        Assert.Equal(10, history.ClassificationSummary.ApiResponseDealCount);
+        Assert.Equal(1, history.IncludedDealCount);
+        Assert.Equal(9, history.ClassificationSummary.ExcludedDealCount);
+        Assert.Equal(history.ClassificationSummary.ApiResponseDealCount,
+            history.IncludedDealCount + history.ClassificationSummary.ExcludedDealCount);
+        Assert.Equal("Included", Assert.Single(history.Deals).ClassificationReason);
+        Assert.Equal(2, history.MatchingDealCount);
+        Assert.Equal("OtherSymbolId", Assert.Single(history.ExcludedDeals, deal => deal.DealId == 11).ClassificationReason);
+        Assert.Equal("OutsideRequestedInterval", Assert.Single(history.ExcludedDeals, deal => deal.DealId == 12).ClassificationReason);
+        Assert.Equal("BeforeIntervalStart", Assert.Single(history.ExcludedDeals, deal => deal.DealId == 12).ClassificationDetail);
+        Assert.Equal("AtOrAfterExclusiveIntervalEnd", Assert.Single(history.ExcludedDeals, deal => deal.DealId == 13).ClassificationDetail);
+        Assert.Equal("MissingSymbolId", Assert.Single(history.ExcludedDeals, deal => deal.DealId == 14).ClassificationReason);
+        Assert.Equal("InvalidSymbolId", Assert.Single(history.ExcludedDeals, deal => deal.DealId == 15).ClassificationReason);
+        Assert.Equal("MissingExecutionTimestamp", Assert.Single(history.ExcludedDeals, deal => deal.DealId == 16).ClassificationReason);
+        Assert.Equal("InvalidExecutionTimestamp", Assert.Single(history.ExcludedDeals, deal => deal.DealId == 17).ClassificationReason);
+        CTraderDealSnapshot[] duplicateRecords = history.ExcludedDeals.Where(deal => deal.DealId == 99).ToArray();
+        Assert.Equal(2, duplicateRecords.Length);
+        Assert.All(duplicateRecords, deal => Assert.Equal("DuplicateDealId", deal.ClassificationReason));
+        Assert.Contains("OtherSymbolId", duplicateRecords[1].AdditionalExclusionReasons);
+        Assert.Contains("OutsideRequestedInterval", duplicateRecords[1].AdditionalExclusionReasons);
+        Assert.Equal("AtOrAfterExclusiveIntervalEnd", duplicateRecords[1].ClassificationDetail);
+        Assert.Equal(1, history.ClassificationSummary.DuplicateDealIdValueCount);
+        Assert.Equal(2, history.ClassificationSummary.DuplicateDealRecordCount);
+        Assert.Equal(1, history.ClassificationSummary.DuplicateDealIdCount);
+        Assert.Equal(9, history.ClassificationSummary.UniqueDealIdCount);
+        Assert.Equal(1, history.ClassificationSummary.MissingSymbolIdCount);
+        Assert.Equal(1, history.ClassificationSummary.InvalidSymbolIdCount);
+        Assert.Equal(1, history.ClassificationSummary.MissingExecutionTimestampCount);
+        Assert.Equal(1, history.ClassificationSummary.InvalidExecutionTimestampCount);
+        Assert.Equal(history.ClassificationSummary.ExcludedDealCount,
+            history.ClassificationSummary.ExcludedDealCountByPrimaryReason.Values.Sum());
+        Assert.True(history.ClassificationSummary.ApiResponseReachedMaximumRows);
+        Assert.False(history.ClassificationSummary.ApiResponseMayBeTruncated);
+    }
+
+    [Fact]
+    public void MapHistory_WarnsWhenApiRecordsContainNoMatchingSymbolAndInterval()
+    {
+        DateTimeOffset from = DateTimeOffset.Parse("2027-01-01T00:00:00Z");
+        CTraderDealHistorySnapshot history = CTraderDealHistoryMapper.MapHistory(
+        [
+            new ProtoOADeal
+            {
+                DealId = 1,
+                OrderId = 2,
+                PositionId = 3,
+                SymbolId = 9,
+                ExecutionTimestamp = from.ToUnixTimeMilliseconds()
+            }
+        ], 1, 8, "XBRUSD", "EUR", from, from.AddMinutes(1), from, from, false, "Brent Crude");
+
+        Assert.Equal("NoMatchingInstrumentDeals", history.Status);
+        Assert.Equal(0, history.MatchingDealCount);
+        Assert.Equal("OtherSymbolId", Assert.Single(history.ExcludedDeals).ClassificationReason);
+        Assert.Contains("žádný nemá", history.Error);
+    }
+
+    [Fact]
+    public void MapHistory_RetainsAnUnclassifiableResponseEntryInExcludedResults()
+    {
+        DateTimeOffset from = DateTimeOffset.Parse("2027-01-01T00:00:00Z");
+
+        CTraderDealHistorySnapshot history = CTraderDealHistoryMapper.MapHistory(
+            [null!], 1, 8, "XAUUSD", "EUR", from, from.AddMinutes(1), from, from, false);
+
+        Assert.Equal(1, history.ApiResponseDealCount);
+        Assert.Equal(0, history.IncludedDealCount);
+        Assert.Equal(1, history.ClassificationSummary.ExcludedDealCount);
+        CTraderDealSnapshot excluded = Assert.Single(history.ExcludedDeals);
+        Assert.Equal("Unclassified", excluded.ClassificationReason);
+        Assert.Contains("NullApiDealRecord", excluded.DataQualityIssues);
+        Assert.Equal(1, history.ClassificationSummary.UnclassifiedDealCount);
+        Assert.Equal(history.ApiResponseDealCount,
+            history.IncludedDealCount + history.ClassificationSummary.ExcludedDealCount);
+    }
+
+    [Fact]
+    public void MapHistory_PreservesRawFinancialValuesWhenDecimalMappingIsUnavailable()
+    {
+        DateTimeOffset from = DateTimeOffset.Parse("2027-01-01T00:00:00Z");
+        ProtoOADeal deal = new()
+        {
+            DealId = 1,
+            SymbolId = 8,
+            ExecutionTimestamp = from.ToUnixTimeMilliseconds(),
+            ExecutionPrice = double.NaN,
+            BaseToUsdConversionRate = double.PositiveInfinity,
+            Commission = 100,
+            MoneyDigits = 29,
+            ClosePositionDetail = new ProtoOAClosePositionDetail
+            {
+                EntryPrice = double.MaxValue,
+                GrossProfit = 0,
+                MoneyDigits = 29
+            }
+        };
+
+        CTraderDealHistorySnapshot history = CTraderDealHistoryMapper.MapHistory(
+            [deal], 1, 8, "XAUUSD", "EUR", from, from.AddMinutes(1), from, from, false);
+
+        CTraderDealSnapshot mapped = Assert.Single(history.Deals);
+        Assert.Equal("FinancialMappingIssuesDetected", history.Status);
+        Assert.Equal(100L, mapped.CommissionRaw);
+        Assert.Null(mapped.CommissionAccountCurrency);
+        Assert.Equal(29u, mapped.CommissionMoneyDigits);
+        Assert.Equal(double.NaN, mapped.ExecutionPriceRaw);
+        Assert.Null(mapped.ExecutionPrice);
+        Assert.Equal(double.PositiveInfinity, mapped.BaseToUsdConversionRateRaw);
+        Assert.Null(mapped.BaseToUsdConversionRate);
+        Assert.Equal(double.MaxValue, mapped.ClosePositionDetail?.EntryPriceRaw);
+        Assert.Null(mapped.ClosePositionDetail?.EntryPrice);
+        Assert.Equal(0L, mapped.ClosePositionDetail?.GrossProfitRaw);
+        Assert.Null(mapped.ClosePositionDetail?.GrossProfitAccountCurrency);
+        Assert.Contains("UnsupportedMoneyDigits", mapped.DataQualityIssues);
+        Assert.Contains("InvalidExecutionPrice", mapped.DataQualityIssues);
+        Assert.Contains("InvalidBaseToUsdConversionRate", mapped.DataQualityIssues);
+        Assert.Contains("InvalidCloseEntryPrice", mapped.DataQualityIssues);
+        Assert.Equal(4, history.ClassificationSummary.FinancialMappingIssueCount);
     }
 
     [Fact]
@@ -413,9 +577,17 @@ public sealed class CTraderFinancialDiagnosticsTests
             IncludedDealCount = 1,
             MatchingDealCount = 1,
             MissingDealIdCount = 1,
+            ClassificationSummary = new CTraderDealClassificationSummary
+            {
+                ApiResponseDealCount = 1,
+                IncludedDealCount = 1,
+                MissingDealIdCount = 1
+            },
             Deals = [new CTraderDealSnapshot
             {
                 SymbolId = 4,
+                ClassificationReason = "Included",
+                DataQualityIssues = ["MissingDealId", "MissingOrderId", "MissingPositionId"],
                 ExecutionTimestampUtc = now,
                 CommissionRaw = 0,
                 CommissionMoneyDigits = 2,
@@ -483,6 +655,109 @@ public sealed class CTraderFinancialDiagnosticsTests
                 Assert.Equal(2, groupRows.Length);
                 Assert.Equal(ParseCsvRow(groupRows[0]).Length, ParseCsvRow(groupRows[1]).Length);
             }
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Exporter_WritesExcludedDealsWithContextReasonsAndRawFieldsInJsonAndCsv()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "GalileoExcludedDeals-" + Guid.NewGuid().ToString("N"));
+        DateTimeOffset from = DateTimeOffset.Parse("2027-01-01T00:00:00Z");
+        DateTimeOffset to = from.AddDays(1);
+        var symbolIdentities = new Dictionary<long, CTraderDealSymbolIdentity>
+        {
+            [8] = new() { SymbolId = 8, SymbolCode = "XAUUSD", SymbolName = "Gold" },
+            [9] = new() { SymbolId = 9, SymbolCode = "JAPAN225", SymbolName = "Japan Index" }
+        };
+        CTraderDealHistorySnapshot history = CTraderDealHistoryMapper.MapHistory(
+        [
+            new ProtoOADeal
+            {
+                DealId = 1,
+                OrderId = 11,
+                PositionId = 21,
+                SymbolId = 8,
+                ExecutionTimestamp = from.ToUnixTimeMilliseconds(),
+                Commission = 0,
+                MoneyDigits = 2
+            },
+            new ProtoOADeal
+            {
+                DealId = 2,
+                OrderId = 12,
+                PositionId = 22,
+                SymbolId = 9,
+                ExecutionTimestamp = from.ToUnixTimeMilliseconds(),
+                Volume = 100,
+                FilledVolume = 100,
+                ExecutionPrice = 1.25,
+                TradeSide = ProtoOATradeSide.Sell,
+                DealStatus = ProtoOADealStatus.Filled,
+                MarginRate = 0.8,
+                UtcLastUpdateTimestamp = from.AddMinutes(1).ToUnixTimeMilliseconds(),
+                Commission = 0,
+                MoneyDigits = 2,
+                ClosePositionDetail = new ProtoOAClosePositionDetail
+                {
+                    GrossProfit = 0,
+                    Swap = 0,
+                    Commission = 0,
+                    PnlConversionFee = 0,
+                    Balance = 0,
+                    BalanceVersion = 31,
+                    MoneyDigits = 2,
+                    QuoteToDepositConversionRate = 1.1
+                }
+            }
+        ], 12, 8, "XAUUSD", "EUR", from, to, from, to, false, "Gold", symbolIdentities);
+        CTraderFinancialDiagnosticsRunSnapshot run = CTraderFinancialDiagnosticsMapper.CreateRun(
+            Guid.NewGuid(), 12, 8, "XAUUSD", from, to, from, to, "Loaded", null, null, history);
+
+        try
+        {
+            new CTraderFinancialDiagnosticsExporter(root).Write(root, run);
+
+            using JsonDocument excludedJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "excluded-deals.json")));
+            JsonElement excludedRoot = excludedJson.RootElement;
+            Assert.Equal("Gold", excludedRoot.GetProperty("requestedInstrumentName").GetString());
+            Assert.Contains("DuplicateDealId > MissingSymbolId", excludedRoot.GetProperty("primaryReasonPrecedence").GetString());
+            Assert.Equal(8, excludedRoot.GetProperty("requestedSymbolId").GetInt64());
+            Assert.Equal(1, excludedRoot.GetProperty("excludedDealCount").GetInt32());
+            JsonElement excludedDeal = excludedRoot.GetProperty("deals")[0];
+            Assert.Equal("OtherSymbolId", excludedDeal.GetProperty("classificationReason").GetString());
+            Assert.Equal("JAPAN225", excludedDeal.GetProperty("symbolCode").GetString());
+            Assert.Equal("Japan Index", excludedDeal.GetProperty("symbolName").GetString());
+            Assert.Equal(0L, excludedDeal.GetProperty("commissionRaw").GetInt64());
+            Assert.Equal(2u, excludedDeal.GetProperty("commissionMoneyDigits").GetUInt32());
+            Assert.Equal(0L, excludedDeal.GetProperty("closePositionDetail").GetProperty("grossProfitRaw").GetInt64());
+            Assert.Equal(31L, excludedDeal.GetProperty("closePositionDetail").GetProperty("balanceVersionRaw").GetInt64());
+            Assert.Equal(JsonValueKind.Null, excludedDeal.GetProperty("createTimestampRawMilliseconds").ValueKind);
+
+            using JsonDocument financialJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "financial-diagnostics.json")));
+            Assert.Equal("Gold", financialJson.RootElement.GetProperty("instrumentName").GetString());
+            JsonElement summary = financialJson.RootElement.GetProperty("dealHistory").GetProperty("classificationSummary");
+            Assert.Equal(2, summary.GetProperty("apiResponseDealCount").GetInt32());
+            Assert.Equal(1, summary.GetProperty("includedDealCount").GetInt32());
+            Assert.Equal(1, summary.GetProperty("excludedDealCount").GetInt32());
+            Assert.Equal(1, financialJson.RootElement.GetProperty("dealHistory").GetProperty("excludedDeals").GetArrayLength());
+
+            string[] csvLines = File.ReadAllLines(Path.Combine(root, "excluded-deals.csv"));
+            string[] csvHeader = ParseCsvRow(csvLines[0]);
+            string[] csvValues = ParseCsvRow(csvLines[1]);
+            Assert.Equal(csvHeader.Length, csvValues.Length);
+            Assert.Equal("Gold", csvValues[Array.IndexOf(csvHeader, "RequestedInstrumentName")]);
+            Assert.Equal("8", csvValues[Array.IndexOf(csvHeader, "RequestedSymbolId")]);
+            Assert.Equal("OtherSymbolId", csvValues[Array.IndexOf(csvHeader, "ClassificationReason")]);
+            Assert.Equal("JAPAN225", csvValues[Array.IndexOf(csvHeader, "SymbolCode")]);
+            Assert.Equal("0", csvValues[Array.IndexOf(csvHeader, "CommissionRaw")]);
+            Assert.Equal("0", csvValues[Array.IndexOf(csvHeader, "CloseGrossProfitRaw")]);
+            Assert.Equal("", csvValues[Array.IndexOf(csvHeader, "CreateTimestampRawMilliseconds")]);
+            Assert.True(File.Exists(Path.Combine(root, "excluded-deals.json")));
         }
         finally
         {
