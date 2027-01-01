@@ -1,0 +1,18 @@
+{
+  "accountId": 49801496,
+  "requestedInstrumentCode": "JAPAN 225",
+  "requestedInstrumentName": null,
+  "requestedSymbolId": 21507,
+  "requestedFromUtc": "2026-12-14T23:00:00+00:00",
+  "requestedToUtcExclusive": "2026-12-30T23:00:00+00:00",
+  "apiResponseDealCount": null,
+  "includedDealCount": 0,
+  "excludedDealCount": 0,
+  "hasMore": null,
+  "apiMaximumRows": 0,
+  "primaryReasonPrecedence": "DuplicateDealId \u003E MissingSymbolId \u003E InvalidSymbolId \u003E OtherSymbolId \u003E MissingExecutionTimestamp \u003E InvalidExecutionTimestamp \u003E OutsideRequestedInterval; otherwise Included. AdditionalExclusionReasons retains every other applicable exclusion.",
+  "reasonCountSemantics": "ExcludedDealCountByPrimaryReason is exclusive and sums to ExcludedDealCount; ExcludedDealCountByReason includes primary and additional reasons and can overlap.",
+  "excludedDealCountByPrimaryReason": {},
+  "excludedDealCountByReason": {},
+  "deals": []
+}
