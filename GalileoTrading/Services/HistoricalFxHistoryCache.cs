@@ -38,7 +38,8 @@ public sealed record HistoricalFxCacheLoadResult(
     TimeSpan CacheWriteElapsed,
     TimeSpan ApiRequestElapsed,
     TimeSpan ThrottleElapsed,
-    IReadOnlyList<CandleCoverageRange> DownloadedIntervals);
+    IReadOnlyList<CandleCoverageRange> DownloadedIntervals,
+    IReadOnlyList<CandleCoverageRange> UncoveredIntervals);
 
 public static class HistoricalFxHistoryCache
 {
@@ -69,6 +70,34 @@ public static class HistoricalFxHistoryCache
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentNullException.ThrowIfNull(fetchMissingAsync);
+        return await LoadCoreAsync(database, accountId, symbolId, symbolName, simulationFromInclusive,
+            simulationToInclusive, fetchMissingAsync, progress, cancellationToken);
+    }
+
+    public static Task<HistoricalFxCacheLoadResult> LoadFromCacheAsync(
+        HistoryDatabase database,
+        long accountId,
+        long symbolId,
+        string symbolName,
+        DateTimeOffset simulationFromInclusive,
+        DateTimeOffset simulationToInclusive,
+        Action<string>? progress,
+        CancellationToken cancellationToken) =>
+        LoadCoreAsync(database, accountId, symbolId, symbolName, simulationFromInclusive,
+            simulationToInclusive, null, progress, cancellationToken);
+
+    private static async Task<HistoricalFxCacheLoadResult> LoadCoreAsync(
+        HistoryDatabase database,
+        long accountId,
+        long symbolId,
+        string symbolName,
+        DateTimeOffset simulationFromInclusive,
+        DateTimeOffset simulationToInclusive,
+        Func<DateTimeOffset, DateTimeOffset, CancellationToken, HistoricalM1LoadMetrics, Task<IReadOnlyList<CandleRow>>>? fetchMissingAsync,
+        Action<string>? progress,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(database);
         var (fromUtc, toUtcExclusive) = GetRequiredRange(simulationFromInclusive, simulationToInclusive);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -93,7 +122,7 @@ public static class HistoricalFxHistoryCache
         TimeSpan downloadElapsed = TimeSpan.Zero;
         TimeSpan cacheWriteElapsed = TimeSpan.Zero;
         int downloadedCandleCount = 0;
-        for (int index = 0; index < missingIntervals.Length; index++)
+        for (int index = 0; fetchMissingAsync is not null && index < missingIntervals.Length; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             CandleCoverageRange interval = missingIntervals[index];
@@ -121,7 +150,8 @@ public static class HistoricalFxHistoryCache
         return new HistoricalFxCacheLoadResult(Array.AsReadOnly(deduplicated), fromUtc, toUtcExclusive,
             cachedCandles.Count, downloadedCandleCount, networkMetrics.RequestCount, cacheTimer.Elapsed,
             downloadElapsed, cacheWriteElapsed, networkMetrics.RequestElapsed, networkMetrics.ThrottleElapsed,
-            Array.AsReadOnly(downloadedIntervals.ToArray()));
+            Array.AsReadOnly(downloadedIntervals.ToArray()),
+            Array.AsReadOnly((fetchMissingAsync is null ? missingIntervals : []).ToArray()));
     }
 
     private static IEnumerable<CandleCoverageRange> SubtractCoverage(

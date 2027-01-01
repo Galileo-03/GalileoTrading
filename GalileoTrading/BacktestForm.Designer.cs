@@ -39,6 +39,7 @@ partial class BacktestForm
     private Label lblCombinationCount = null!;
     private Button btnRun = null!;
     private Button btnOptimize = null!;
+    private Button btnHistoryDiagnostics = null!;
     private Label lblStatus = null!;
     private Label lblResult = null!;
     private DataGridView gridTrades = null!;
@@ -91,6 +92,7 @@ partial class BacktestForm
         panelActions = new FlowLayoutPanel();
         btnRun = new Button();
         btnOptimize = new Button();
+        btnHistoryDiagnostics = new Button();
         lblCombinationCount = new Label();
         gridTrades = new DataGridView();
         gridOptimization = new DataGridView();
@@ -495,6 +497,7 @@ partial class BacktestForm
         tableTopArea.SetColumnSpan(panelActions, 2);
         panelActions.Controls.Add(btnRun);
         panelActions.Controls.Add(btnOptimize);
+        panelActions.Controls.Add(btnHistoryDiagnostics);
         panelActions.Controls.Add(lblCombinationCount);
         panelActions.Controls.Add(nudCombinationCount);
         panelActions.Dock = DockStyle.Fill;
@@ -523,6 +526,16 @@ partial class BacktestForm
         btnOptimize.TabIndex = 10;
         btnOptimize.Text = "Optimalizovat parametry";
         btnOptimize.Click += btnOptimize_Click;
+        //
+        // btnHistoryDiagnostics
+        //
+        btnHistoryDiagnostics.Location = new Point(355, 3);
+        btnHistoryDiagnostics.Margin = new Padding(3, 3, 3, 0);
+        btnHistoryDiagnostics.Name = "btnHistoryDiagnostics";
+        btnHistoryDiagnostics.Size = new Size(190, 32);
+        btnHistoryDiagnostics.TabIndex = 11;
+        btnHistoryDiagnostics.Text = "Diagnostika / oprava M1";
+        btnHistoryDiagnostics.Click += btnHistoryDiagnostics_Click;
         // 
         // lblCombinationCount
         // 

@@ -45,6 +45,7 @@ public partial class BacktestForm : Form
     private HistoricalM1VerificationSnapshot? _historyVerification;
     private CancellationTokenSource? _simulationCancellation;
     private CancellationTokenSource? _dealExportCancellation;
+    private CancellationTokenSource? _historyDiagnosticsCancellation;
     private readonly List<ExpectedMargin> _expectedMarginResults = [];
     private InstrumentLeverageProfile? _currentLeverageProfile;
     private int _expectedMarginRequestCount;
@@ -124,6 +125,51 @@ public partial class BacktestForm : Form
     private async void btnOptimize_Click(object? sender, EventArgs e)
     {
         await RunSimulationAsync(optimize: true);
+    }
+
+    private async void btnHistoryDiagnostics_Click(object? sender, EventArgs e)
+    {
+        if (_simulationCancellation is not null)
+            return;
+        if (_historyDiagnosticsCancellation is not null)
+        {
+            _historyDiagnosticsCancellation.Cancel();
+            return;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        _historyDiagnosticsCancellation = cancellation;
+        btnHistoryDiagnostics.Text = "Zrušit diagnostiku M1";
+        btnHistoryDiagnostics.Enabled = true;
+        btnRun.Enabled = false;
+        btnOptimize.Enabled = false;
+        UseWaitCursor = true;
+        try
+        {
+            await RunHistoryDiagnosticsAsync(cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!IsDisposed && !Disposing)
+                lblStatus.Text = "Diagnostika M1 zrušena; úspěšně uložená data zůstávají zachována.";
+        }
+        catch (Exception exception) when (!IsDisposed && !Disposing)
+        {
+            lblStatus.Text = "Diagnostika M1 selhala: " + exception.Message;
+            MessageBox.Show(this, exception.ToString(), "Chyba diagnostiky M1",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            if (ReferenceEquals(_historyDiagnosticsCancellation, cancellation))
+                _historyDiagnosticsCancellation = null;
+            if (!IsDisposed && !Disposing)
+            {
+                btnHistoryDiagnostics.Text = "Diagnostika / oprava M1";
+                SetBusy(false);
+            }
+            cancellation.Dispose();
+        }
     }
 
     private async void btnExportDealHistory_Click(object? sender, EventArgs e)
@@ -249,7 +295,7 @@ public partial class BacktestForm : Form
 
     private async Task RunSimulationAsync(bool optimize)
     {
-        if (_simulationCancellation is not null)
+        if (_simulationCancellation is not null || _historyDiagnosticsCancellation is not null)
             return;
 
         var cancellation = new CancellationTokenSource();
@@ -258,6 +304,9 @@ public partial class BacktestForm : Form
         var totalTimer = Stopwatch.StartNew();
         var phaseTimings = new Dictionary<string, TimeSpan>(StringComparer.Ordinal);
         HistoricalFxCacheLoadResult? fxCacheDiagnostics = null;
+        int sqliteM1ReadCount = 0;
+        int sqliteM1CandleCount = 0;
+        int historicalM1ApiRequestCount = 0;
         _historyVerification = null;
         string runOutcome = "dokončeno";
         _expectedMarginResults.Clear();
@@ -271,11 +320,8 @@ public partial class BacktestForm : Form
             if (toDate < fromDate)
                 throw new InvalidOperationException("Datum simulace do nesmí být před datem od.");
             var from = fromDate.ToUniversalTime();
-            var to = toDate.AddDays(1).AddTicks(-1).ToUniversalTime();
             DateTime toExclusive = toDate.AddDays(1).ToUniversalTime();
-            var candles = await _database.LoadCandlesAsync(_accountId, _instrument.Id, "M1", from, to);
-            cancellationToken.ThrowIfCancellationRequested();
-            _candles = candles;
+            DateTime to = toExclusive.AddTicks(-1);
 
             SaveParameters();
             bool wasApiConnected = _api.IsConnected;
@@ -292,79 +338,35 @@ public partial class BacktestForm : Form
 
             RefreshInstrumentMetadataFromApi();
             TradingCalendarSnapshot? tradingCalendar = _instrument.FinancialMetadata?.TradingCalendar;
-            var diagnosticsExporter = new HistoricalM1DiagnosticsExporter();
-            HistoricalM1DiagnosticsRun diagnosticsRun = await diagnosticsExporter.CaptureBeforeAsync(
-                _database, _accountId, _instrument.Id, _instrument.Code, _instrument.Name,
-                from, toExclusive, tradingCalendar, cancellationToken);
-            HistoricalM1IntegrityLoadResult historyIntegrity;
-            try
-            {
-                historyIntegrity = await new HistoricalM1IntegrityService().CheckAndRepairAsync(
-                    _database,
-                    _accountId,
-                    _instrument.Id,
-                    _instrument.Code,
-                    from,
-                    toExclusive,
-                    tradingCalendar,
-                    (requestFrom, requestTo, token) => _api.LoadM1Async(
-                        _instrument.Id,
-                        requestFrom,
-                        requestTo,
-                        message =>
-                        {
-                            if (!IsDisposed && !Disposing)
-                                lblStatus.Text = message;
-                        },
-                        token),
-                    cancellationToken);
-            }
-            catch (Exception checkException)
-            {
-                Exception? exportException = null;
-                try
-                {
-                    await diagnosticsExporter.CaptureAfterAsync(_database, diagnosticsRun,
-                        "CheckAndRepairAsync selhalo: " + checkException.Message, CancellationToken.None);
-                }
-                catch (Exception exception)
-                {
-                    exportException = exception;
-                }
-                try
-                {
-                    await CaptureApiComparisonAsync(diagnosticsExporter, diagnosticsRun, cancellationToken);
-                }
-                catch (Exception exception)
-                {
-                    exportException = exportException is null
-                        ? exception
-                        : new AggregateException(exportException, exception);
-                }
-                if (exportException is not null)
-                {
-                    throw new AggregateException("Kontrola historie selhala a její diagnostický export se také nezdařil.",
-                        checkException, exportException);
-                }
-                throw;
-            }
-            await diagnosticsExporter.CaptureAfterAsync(_database, diagnosticsRun,
-                $"CheckAndRepairAsync dokončeno: {historyIntegrity.Verification.StatusText}. " +
-                historyIntegrity.Verification.Diagnostic, CancellationToken.None);
-            string apiComparisonStatus = await CaptureApiComparisonAsync(
-                diagnosticsExporter, diagnosticsRun, cancellationToken, historyIntegrity.Verification);
-            if (apiComparisonStatus == "ApiComparisonFailed")
-                lblStatus.Text = $"cTrader M1 comparison failed; see api-comparison.json in {diagnosticsRun.DirectoryPath}.";
-            _diagnosticLog?.Invoke($"M1 cTrader comparison: {apiComparisonStatus}; diagnostics: {diagnosticsRun.DirectoryPath}");
-            cancellationToken.ThrowIfCancellationRequested();
-            candles = historyIntegrity.Candles;
+            BacktestM1HistoryLoadResult historyLoad = await new BacktestM1HistoryLoader().LoadFromSqliteAsync(
+                _database, _accountId, _instrument.Id, from, toExclusive, tradingCalendar, cancellationToken);
+            phaseTimings["SQLite instrument M1 query"] = historyLoad.CandleReadElapsed;
+            phaseTimings["SQLite instrument coverage query"] = historyLoad.CoverageReadElapsed;
+            phaseTimings["M1 integrita v paměti"] = historyLoad.IntegrityCheckElapsed;
+            sqliteM1ReadCount = historyLoad.SqliteCandleReadCount;
+            sqliteM1CandleCount = historyLoad.Candles.Count;
+            historicalM1ApiRequestCount = historyLoad.HistoricalApiRequestCount;
+            IReadOnlyList<CandleRow> candles = historyLoad.Candles;
             _candles = candles;
-            _historyVerification = historyIntegrity.Verification;
+            _historyVerification = historyLoad.Verification;
             if (candles.Count == 0)
                 throw new InvalidOperationException(
-                    $"Pro {_instrument.Code} nejsou v SQLite dostupné žádné M1 svíčky. Stav historie: " +
-                    $"{_historyVerification.StatusText} — {_historyVerification.Diagnostic} " +
-                    $"Diagnostika: {diagnosticsRun.DirectoryPath}");
+                    BuildHistoryAvailabilityMessage(from, toExclusive, _historyVerification));
+            if (_historyVerification.Status == M1HistoryCompletenessStatus.Incomplete)
+            {
+                DialogResult decision = MessageBox.Show(this,
+                    BuildHistoryAvailabilityMessage(from, toExclusive, _historyVerification) +
+                    "\n\nPokračovat pouze se svíčkami již uloženými v SQLite? Pro doplnění použijte Konfigurace → Dočíst sledovanou historii.",
+                    "Neúplná historie M1", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2);
+                if (decision != DialogResult.Yes)
+                {
+                    runOutcome = "zastaveno kvůli neúplné lokální historii";
+                    lblStatus.Text = "Simulace zastavena. " + BuildHistoryAvailabilityMessage(from, toExclusive,
+                        _historyVerification);
+                    return;
+                }
+            }
             if (_instrument.SpreadPips <= 0m)
                 throw new InvalidOperationException(
                     $"Instrument {_instrument.Code}: chybí kladný explicitně nastavený modelový spread. Backtest nepoužije nulový spread jako implicitní náhradu; nastav spread v konfiguraci instrumentu.");
@@ -389,6 +391,7 @@ public partial class BacktestForm : Form
             phaseTimings["vytvoření FX řady"] = historicalFx.SeriesElapsed;
             HistoricalCurrencyRateSeries? historicalCurrencyRates = historicalFx.Rates;
             fxCacheDiagnostics = historicalFx.CacheDiagnostics;
+            historicalM1ApiRequestCount = fxCacheDiagnostics?.NetworkRequestCount ?? 0;
             cancellationToken.ThrowIfCancellationRequested();
             decimal requestedMarginEur = _freeMarginEur * nudMarginPercent.Value / 100m;
             var sizingTimer = Stopwatch.StartNew();
@@ -580,7 +583,8 @@ public partial class BacktestForm : Form
             totalTimer.Stop();
             phaseTimings["celkem"] = totalTimer.Elapsed;
             _diagnosticLog?.Invoke(BuildPhaseTimingSummary(phaseTimings, fxCacheDiagnostics,
-                _expectedMarginRequestCount, runOutcome));
+                _expectedMarginRequestCount, runOutcome, sqliteM1ReadCount,
+                historicalM1ApiRequestCount, sqliteM1CandleCount));
             if (ReferenceEquals(_simulationCancellation, cancellation))
                 _simulationCancellation = null;
             if (!IsDisposed && !Disposing)
@@ -616,6 +620,114 @@ public partial class BacktestForm : Form
                 metrics),
             cancellationToken,
             verificationAfter);
+    }
+
+    private async Task RunHistoryDiagnosticsAsync(CancellationToken cancellationToken)
+    {
+        DateTime fromDate = dtpFromDate.Value.Date;
+        DateTime toDate = dtpToDate.Value.Date;
+        if (toDate < fromDate)
+            throw new InvalidOperationException("Datum simulace do nesmí být před datem od.");
+        DateTime fromUtc = fromDate.ToUniversalTime();
+        DateTime toUtcExclusive = toDate.AddDays(1).ToUniversalTime();
+
+        bool wasApiConnected = _api.IsConnected;
+        await _api.EnsureConnectedAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!wasApiConnected)
+        {
+            _appConfig.ProtectedRefreshToken = ConfigStore.Protect(_api.GetRefreshTokenFromLastConnection());
+            _persistConfiguration();
+        }
+        RefreshInstrumentMetadataFromApi();
+
+        var exporter = new HistoricalM1DiagnosticsExporter();
+        HistoricalM1DiagnosticsRun diagnosticsRun = await exporter.CaptureBeforeAsync(
+            _database, _accountId, _instrument.Id, _instrument.Code, _instrument.Name,
+            fromUtc, toUtcExclusive, _instrument.FinancialMetadata?.TradingCalendar, cancellationToken);
+        HistoricalM1IntegrityLoadResult historyIntegrity;
+        try
+        {
+            historyIntegrity = await new HistoricalM1IntegrityService().CheckAndRepairAsync(
+                _database,
+                _accountId,
+                _instrument.Id,
+                _instrument.Code,
+                fromUtc,
+                toUtcExclusive,
+                _instrument.FinancialMetadata?.TradingCalendar,
+                (requestFrom, requestTo, token) => _api.LoadM1Async(
+                    _instrument.Id,
+                    requestFrom,
+                    requestTo,
+                    message =>
+                    {
+                        if (!IsDisposed && !Disposing)
+                            lblStatus.Text = message;
+                    },
+                    token),
+                cancellationToken);
+        }
+        catch (Exception checkException)
+        {
+            Exception? exportException = null;
+            try
+            {
+                await exporter.CaptureAfterAsync(_database, diagnosticsRun,
+                    "CheckAndRepairAsync selhalo: " + checkException.Message, CancellationToken.None);
+            }
+            catch (Exception exception)
+            {
+                exportException = exception;
+            }
+            try
+            {
+                await CaptureApiComparisonAsync(exporter, diagnosticsRun, cancellationToken);
+            }
+            catch (Exception exception)
+            {
+                exportException = exportException is null
+                    ? exception
+                    : new AggregateException(exportException, exception);
+            }
+            if (exportException is not null)
+            {
+                throw new AggregateException("Kontrola historie selhala a její diagnostický export se také nezdařil.",
+                    checkException, exportException);
+            }
+            throw;
+        }
+
+        await exporter.CaptureAfterAsync(_database, diagnosticsRun,
+            $"CheckAndRepairAsync dokončeno: {historyIntegrity.Verification.StatusText}. " +
+            historyIntegrity.Verification.Diagnostic, CancellationToken.None);
+        string apiComparisonStatus = await CaptureApiComparisonAsync(
+            exporter, diagnosticsRun, cancellationToken, historyIntegrity.Verification);
+        _diagnosticLog?.Invoke($"M1 cTrader comparison: {apiComparisonStatus}; diagnostics: {diagnosticsRun.DirectoryPath}");
+        lblStatus.Text = $"Diagnostika M1: {historyIntegrity.Verification.StatusText}; porovnání cTraderu {apiComparisonStatus}; " +
+            $"export: {diagnosticsRun.DirectoryPath}";
+    }
+
+    private string BuildHistoryAvailabilityMessage(
+        DateTime fromUtc,
+        DateTime toUtcExclusive,
+        HistoricalM1VerificationSnapshot verification)
+    {
+        string observedRange = verification.FirstCandleUtc is DateTime first &&
+            verification.LastCandleUtc is DateTime last
+                ? $"pozorované M1 řádky {first:O} až {last:O} UTC ({verification.LoadedCandleCount:N0} svíček)"
+                : "v požadovaném intervalu nejsou v SQLite žádné M1 řádky";
+        return $"Instrument {_instrument.Code}; požadováno [{fromUtc:O}, {toUtcExclusive:O}) UTC; " +
+            $"{observedRange}; ověření {verification.StatusText}: {verification.Diagnostic} " +
+            "Běžná simulace historii nestahuje; případné doplnění spusťte na záložce Konfigurace tlačítkem „Dočíst sledovanou historii“.";
+    }
+
+    private string BuildHistoryAvailabilitySummary()
+    {
+        if (_historyVerification is null)
+            return "Ověření rozsahu M1 není k dispozici.";
+        return BuildHistoryAvailabilityMessage(_historyVerification.FromUtc,
+            _historyVerification.ToUtcExclusive, _historyVerification);
     }
 
     private void RefreshInstrumentMetadataFromApi()
@@ -661,12 +773,9 @@ public partial class BacktestForm : Form
             throw new InvalidOperationException(
                 $"Instrument {_instrument.Code}: v cTrader katalogu chybí přímý nebo obrácený měnový pár {quoteCurrency}/{accountCurrency} podle asset ID.");
 
-        var cacheResult = await HistoricalFxHistoryCache.LoadAsync(_database, _accountId,
+        var cacheResult = await HistoricalFxHistoryCache.LoadFromCacheAsync(_database, _accountId,
             conversionSymbol.Instrument.Id, conversionSymbol.Instrument.Code,
             new DateTimeOffset(fromUtc), new DateTimeOffset(toUtc),
-            (requestFrom, requestTo, token, metrics) => _api.LoadM1Async(
-                conversionSymbol.Instrument.Id, requestFrom, requestTo,
-                _ => { }, token, metrics),
             message =>
             {
                 if (!cancellationToken.IsCancellationRequested && !IsDisposed && !Disposing)
@@ -674,12 +783,16 @@ public partial class BacktestForm : Form
             }, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (cacheResult.Candles.Count == 0)
+        {
+            var requiredRange = HistoricalFxHistoryCache.GetRequiredRange(
+                new DateTimeOffset(fromUtc), new DateTimeOffset(toUtc));
             throw new InvalidOperationException(
-                $"Instrument {_instrument.Code}: pro převod {quoteCurrency}/{accountCurrency} nejsou dostupná historická M1 data symbolu {conversionSymbol.Instrument.Code}.");
+                $"Instrument {_instrument.Code}: pro převod {quoteCurrency}/{accountCurrency} nejsou v SQLite dostupná historická M1 data symbolu {conversionSymbol.Instrument.Code} " +
+                $"pro požadovaný rozsah [{requiredRange.FromUtc:O}, {requiredRange.ToUtcExclusive:O}) UTC. Simulace neprovádí historické API požadavky.");
+        }
 
-        lblStatus.Text = cacheResult.NetworkRequestCount == 0
-            ? $"FX {conversionSymbol.Instrument.Code}: načteno {cacheResult.Candles.Count:N0} svíček ze SQLite cache."
-            : $"FX {conversionSymbol.Instrument.Code}: cache {cacheResult.CachedCandleCount:N0}, staženo {cacheResult.DownloadedCandleCount:N0} svíček v {cacheResult.NetworkRequestCount:N0} požadavcích.";
+        lblStatus.Text = $"FX {conversionSymbol.Instrument.Code}: {cacheResult.Candles.Count:N0} svíček ze SQLite; " +
+            $"nepokryté coverage intervaly {cacheResult.UncoveredIntervals.Count:N0} (nejde o důkaz chybějících obchodních svíček); bez stahování.";
         var seriesTimer = Stopwatch.StartNew();
         var rates = new HistoricalCurrencyRateSeries(
             conversionSymbol.Instrument.BaseAssetCode,
@@ -1306,24 +1419,28 @@ public partial class BacktestForm : Form
             "Signály používají jen dokončené předchozí svíčky a reference začíná Open první svíčky; " +
             "ochranné úrovně aktivní před M1 svíčkou se kontrolují pro její Open/High/Low; trailing aktivovaný novým extrémem platí až od další svíčky " +
             "a při současném zásahu ochranných úrovní se vybírá horší proveditelný výsledek; gap se plní na Open. " +
-            "Otevřené pozice na konci historie jsou oceněny poslední cenou.";
+            "Otevřené pozice na konci historie jsou oceněny poslední cenou. " + BuildHistoryAvailabilitySummary();
     }
 
     private static string BuildPhaseTimingSummary(
         IReadOnlyDictionary<string, TimeSpan> phases,
         HistoricalFxCacheLoadResult? fx,
         int expectedMarginRequests,
-        string outcome)
+        string outcome,
+        int sqliteM1ReadCount,
+        int historicalM1ApiRequestCount,
+        int loadedCandleCount)
     {
         string phaseSummary = string.Join("; ", phases.Select(phase =>
             $"{phase.Key}={phase.Value.TotalMilliseconds:N0} ms"));
         string fxSummary = fx is null
             ? "FX bez historického převodu"
-            : $"FX cache {fx.CachedCandleCount:N0} svíček/{fx.CacheReadElapsed.TotalMilliseconds:N0} ms; " +
+            : $"FX SQLite M1 načtení=1; cache {fx.CachedCandleCount:N0} svíček/{fx.CacheReadElapsed.TotalMilliseconds:N0} ms; " +
               $"download {fx.DownloadedCandleCount:N0} svíček/{fx.NetworkRequestCount:N0} požadavků/{fx.DownloadElapsed.TotalMilliseconds:N0} ms; " +
               $"API čekání {fx.ApiRequestElapsed.TotalMilliseconds:N0} ms; throttle {fx.ThrottleElapsed.TotalMilliseconds:N0} ms; " +
-              $"SQLite zápis {fx.CacheWriteElapsed.TotalMilliseconds:N0} ms";
+              $"SQLite zápis {fx.CacheWriteElapsed.TotalMilliseconds:N0} ms; nepokryté FX coverage={fx.UncoveredIntervals.Count:N0}";
         return $"Backtest timing ({outcome}): {phaseSummary}; {fxSummary}; " +
+            $"primární SQLite M1 načtení={sqliteM1ReadCount:N0}, svíčky={loadedCandleCount:N0}, historické API požadavky={historicalM1ApiRequestCount:N0}, diagnostický export=ne; " +
             $"ExpectedMargin požadavky={expectedMarginRequests:N0}.";
     }
 
@@ -1638,6 +1755,7 @@ public partial class BacktestForm : Form
 
         _simulationCancellation?.Cancel();
         _dealExportCancellation?.Cancel();
+        _historyDiagnosticsCancellation?.Cancel();
     }
 
     private void SaveWindowSettings()
@@ -1899,6 +2017,7 @@ public partial class BacktestForm : Form
         bool strategySupported = cboStrategyType.SelectedIndex is 0 or 1;
         btnRun.Enabled = !busy && strategySupported;
         btnOptimize.Enabled = !busy && strategySupported;
+        btnHistoryDiagnostics.Enabled = !busy;
         UseWaitCursor = busy;
     }
 

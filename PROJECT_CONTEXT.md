@@ -381,10 +381,11 @@ kurz se nikdy nepoužívá jako náhrada historického. Převodní M1 řada se s
 existující tabulce `Candles` pod ID konverzního symbolu a účtu. Tabulka
 `CandleCoverage` ve schématu v2 zaznamenává i úspěšně načtené intervaly bez
 svíček, aby se stejné prázdné období znovu nestahovalo. Starší uložené FX svíčky
-se znovu používají; při chybějících dnech se dotahují pouze nepokryté UTC
-intervaly. Historické požadavky zůstávají nejvýše jednodenní a zachovávají
-250ms throttling. FX řada se načte jednou a stejná instance se předává všem
-optimalizačním kandidátům. Cache je append-only; odlišná svíčka na překryvném
+se znovu používají. Běžná simulace ani optimalizace FX M1 historii nestahují:
+načtou dostupné řádky z SQLite a nepokryté coverage intervaly pouze vykážou.
+FX řada se načte jednou a stejná instance se předává všem optimalizačním
+kandidátům. Historii lze doplnit při běžném startovním backfillu nebo servisním
+dočtením sledované historie na Konfiguraci. Cache je append-only; odlišná svíčka na překryvném
 času způsobí explicitní konflikt místo tichého přepsání. Automatická TTL ani
 uživatelské invalidování cache zatím není podporováno; před načtením opravených
 historických dat je nutné cíleně odstranit jejich coverage i odpovídající
@@ -392,12 +393,21 @@ svíčky, jinak se korekce nesmí tiše přijmout. Grid obsahuje ceny instrument
 souběžných obchodů plný, signálový extrém se nespotřebuje a lze jej otevřít po
 uvolnění slotu, pokud podmínka stále platí. Použitý extrém se eviduje podle
 konkrétní M1 svíčky a směru otevřeného obchodu. Historická M1 data se ukládají
-do SQLite pro sledované oblíbené instrumenty a backtest načítá uloženou historii
-bez obchodních příkazů.
+do SQLite pro sledované oblíbené instrumenty. Běžný backtest načte vybraný
+instrumentový UTC interval z SQLite jednou, v paměti ověří jeho stav pomocí
+uložené coverage a nepoužívá historické cTrader API, opravné stahování ani
+automatický diagnostický export. Optimalizační kandidáti sdílejí stejnou
+načtenou sadu svíček; strategie nedostává rezervní svíčky před vybraným obdobím.
+Neověřitelný stav zůstává `Unverifiable`; chybějící obchodní minuty se
+neodvozují pouze z kalendáře. Při prokázaném `Incomplete` se uživatel rozhodne,
+zda pokračovat jen s uloženými svíčkami, nebo historii nejprve doplnit na
+Konfiguraci. Tlačítko „Diagnostika / oprava M1“ ve formuláři backtestu
+samostatně zachovává before/after export, opravu a porovnání proti aktuálním
+M1 datům cTraderu.
 
 Konfigurace obsahuje konkrétní datum začátku historie. Nové instrumenty
-začínají stahovat od tohoto data; existující instrumenty se načítají pouze
-a od nejnovějšího uloženého M1 bodu. Formulář backtestu ukládá datum simulace od/do
+začínají stahovat od tohoto data; existující instrumenty se při automatickém
+nebo servisním backfillu načítají od nejnovějšího uloženého M1 bodu. Formulář backtestu ukládá datum simulace od/do
 a načítá včetně celého koncového dne; pro reprodukovatelné srovnání je nutné
 ponechat stejný interval i stejný uložený rozsah M1 dat. Parametry a interval
 strategie se ukládají ke konkrétnímu oblíbenému instrumentu; formulář nabízí

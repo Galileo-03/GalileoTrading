@@ -77,6 +77,34 @@ public sealed class HistoricalM1DownloadServiceTests
     }
 
     [Fact]
+    public async Task DownloadAndSaveAsync_CancellationAfterCompletedDayPreservesThatDaysDataAndCoverage()
+    {
+        await using var directory = new TestDataDirectory();
+        HistoryDatabase database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        DateTime from = Utc(2026, 12, 31, 0, 0);
+        using var cancellation = new CancellationTokenSource();
+        int requests = 0;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => HistoricalM1DownloadService.DownloadAndSaveAsync(
+            database, 42, 7, "TEST", from, from.AddDays(2),
+            (_, _, token) =>
+            {
+                requests++;
+                if (requests == 1)
+                    return Task.FromResult<IReadOnlyList<CandleRow>>([CreateCandle(from)]);
+                cancellation.Cancel();
+                return Task.FromCanceled<IReadOnlyList<CandleRow>>(token);
+            }, null, cancellation.Token));
+
+        Assert.Equal(2, requests);
+        Assert.Equal(new CandleCoverageRange(from, from.AddDays(1)),
+            Assert.Single(await database.LoadCandleCoverageAsync(42, 7, "M1", from, from.AddDays(2))));
+        Assert.Equal(from, Assert.Single(await database.LoadCandlesAsync(42, 7, "M1", from,
+            from.AddDays(2).AddTicks(-1))).TimeUtc);
+    }
+
+    [Fact]
     public void DeduplicateAndCheck_IdenticalApiBarsDeduplicateButConflictingBarsFail()
     {
         DateTime time = Utc(2026, 12, 31, 12, 0);

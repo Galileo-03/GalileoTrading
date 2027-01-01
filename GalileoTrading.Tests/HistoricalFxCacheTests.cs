@@ -56,6 +56,31 @@ public sealed class HistoricalFxCacheTests
     }
 
     [Fact]
+    public async Task LoadFromCacheAsync_ReturnsStoredBarsAndUncoveredRangesWithoutFetchingOrWritingCoverage()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        var simulationFrom = new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero);
+        var simulationTo = simulationFrom.AddDays(1).AddTicks(-1);
+        DateTime requiredStart = new(2025, 1, 3, 0, 0, 0, DateTimeKind.Utc);
+        CandleRow stored = CreateCandle(requiredStart.AddHours(12));
+        await database.SaveCandlesAndCoverageAsync(7, 44, "EURUSD", [stored],
+            requiredStart, requiredStart.AddDays(1));
+
+        HistoricalFxCacheLoadResult result = await HistoricalFxHistoryCache.LoadFromCacheAsync(
+            database, 7, 44, "EURUSD", simulationFrom, simulationTo, null, CancellationToken.None);
+
+        Assert.Equal(0, result.NetworkRequestCount);
+        Assert.Empty(result.DownloadedIntervals);
+        Assert.Equal(7, result.UncoveredIntervals.Count);
+        Assert.Equal(stored.TimeUtc, Assert.Single(result.Candles).TimeUtc);
+        Assert.Equal(new CandleCoverageRange(requiredStart, requiredStart.AddDays(1)),
+            Assert.Single(await database.LoadCandleCoverageAsync(7, 44, "M1",
+                result.RequestedFromUtc, result.RequestedToUtcExclusive)));
+    }
+
+    [Fact]
     public async Task LoadAsync_OneUncoveredCandleDoesNotSuppressItsFullDayRequest()
     {
         await using var directory = new TestDataDirectory();
