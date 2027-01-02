@@ -1,0 +1,49 @@
+{
+  "SymbolId": 10091,
+  "RequestedSymbolId": 10091,
+  "InstrumentCode": "XBRUSD",
+  "InstrumentName": "Brent Crude Oil",
+  "MetadataCapturedAtUtc": "2027-01-02T00:05:19.5437828Z",
+  "MetadataSource": "cTrader ProtoOASymbol schedule/holiday snapshot; historical effective dates are not provided.",
+  "HistoricalValidityVerified": false,
+  "Periods": [
+    {
+      "EffectiveFromUtc": null,
+      "EffectiveToUtcExclusive": null,
+      "ScheduleTimeZone": "UTC",
+      "WeeklyIntervals": [
+        {
+          "StartSecond": 86405,
+          "EndSecond": 161995,
+          "StartDisplay": "Monday 00:00:05",
+          "EndDisplay": "Monday 20:59:55"
+        },
+        {
+          "StartSecond": 172805,
+          "EndSecond": 248395,
+          "StartDisplay": "Tuesday 00:00:05",
+          "EndDisplay": "Tuesday 20:59:55"
+        },
+        {
+          "StartSecond": 259205,
+          "EndSecond": 334795,
+          "StartDisplay": "Wednesday 00:00:05",
+          "EndDisplay": "Wednesday 20:59:55"
+        },
+        {
+          "StartSecond": 345605,
+          "EndSecond": 421195,
+          "StartDisplay": "Thursday 00:00:05",
+          "EndDisplay": "Thursday 20:59:55"
+        },
+        {
+          "StartSecond": 432005,
+          "EndSecond": 507595,
+          "StartDisplay": "Friday 00:00:05",
+          "EndDisplay": "Friday 20:59:55"
+        }
+      ],
+      "Holidays": []
+    }
+  ]
+}
