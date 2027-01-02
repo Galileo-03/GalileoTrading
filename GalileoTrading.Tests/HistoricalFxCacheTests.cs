@@ -56,6 +56,180 @@ public sealed class HistoricalFxCacheTests
     }
 
     [Fact]
+    public async Task LoadAsync_BackfillsOlderFxHistoryAndReusesItOnSecondRun()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        var simulationFrom = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var simulationTo = new DateTimeOffset(2026, 12, 15, 23, 59, 59, TimeSpan.Zero);
+        DateTime existingStart = new(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc);
+        for (int day = 0; day < 8; day++)
+        {
+            DateTime dayStart = existingStart.AddDays(day);
+            await database.SaveCandlesAndCoverageAsync(7, 42, "EURUSD", [CreateCandle(dayStart)],
+                dayStart, dayStart.AddDays(1));
+        }
+        var requested = new List<(DateTimeOffset From, DateTimeOffset To)>();
+        Func<DateTimeOffset, DateTimeOffset, CancellationToken, HistoricalM1LoadMetrics,
+            Task<IReadOnlyList<CandleRow>>> fetch = (from, to, _, metrics) =>
+        {
+            requested.Add((from, to));
+            metrics.AddRequest(TimeSpan.FromMilliseconds(1));
+            return Task.FromResult<IReadOnlyList<CandleRow>>([CreateCandle(from.UtcDateTime)]);
+        };
+
+        HistoricalFxCacheLoadResult firstRun = await HistoricalFxHistoryCache.LoadAsync(database, 7, 42,
+            "EURUSD", simulationFrom, simulationTo, fetch, null, CancellationToken.None);
+        HistoricalFxCacheLoadResult secondRun = await HistoricalFxHistoryCache.LoadAsync(database, 7, 42,
+            "EURUSD", simulationFrom, simulationTo,
+            (_, _, _, _) => throw new InvalidOperationException("Covered FX history must not be fetched again."),
+            null, CancellationToken.None);
+
+        Assert.Equal(new DateTime(2026, 11, 24, 0, 0, 0, DateTimeKind.Utc), firstRun.RequestedFromUtc);
+        Assert.Equal(new DateTime(2026, 12, 16, 0, 0, 0, DateTimeKind.Utc), firstRun.RequestedToUtcExclusive);
+        Assert.Equal(14, firstRun.NetworkRequestCount);
+        Assert.Equal(new DateTimeOffset(2026, 11, 24, 0, 0, 0, TimeSpan.Zero), requested[0].From);
+        Assert.Equal(new DateTimeOffset(2026, 12, 8, 0, 0, 0, TimeSpan.Zero), requested[^1].To);
+        Assert.Equal(22, firstRun.Candles.Count);
+        Assert.Equal(14, firstRun.DownloadedCandleCount);
+        Assert.Equal(0, secondRun.NetworkRequestCount);
+        Assert.Equal(0, secondRun.DownloadedCandleCount);
+        Assert.Equal(firstRun.Candles.Select(candle => candle.TimeUtc),
+            secondRun.Candles.Select(candle => candle.TimeUtc));
+    }
+
+    [Fact]
+    public void HistoricalFxReadiness_UsesOnlyCompletedPriorRatesAndSupportsInversePairs()
+    {
+        DateTime candleTime = new(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var rates = new HistoricalCurrencyRateSeries("EUR", "USD",
+            [new HistoricalFxRate(candleTime, 1.25m)], 1, "EURUSD", sourceIsInverse: true);
+
+        HistoricalFxRateAvailabilityFailure? atOpen = HistoricalFxRateAvailabilityValidator.FindFirstUnavailable(
+            rates, "USD", "EUR", [candleTime], TimeSpan.FromDays(7));
+        HistoricalFxRateAvailabilityFailure? atAvailableTime = HistoricalFxRateAvailabilityValidator.FindFirstUnavailable(
+            rates, "USD", "EUR", [candleTime.AddMinutes(1)], TimeSpan.FromDays(7));
+        HistoricalFxRateAvailabilityFailure? atOneHour = HistoricalFxRateAvailabilityValidator.FindFirstUnavailable(
+            rates, "USD", "EUR", [candleTime.AddHours(1)], TimeSpan.FromDays(7));
+        HistoricalFxRateAvailabilityFailure? afterNextCandleOnly = HistoricalFxRateAvailabilityValidator.FindFirstUnavailable(
+            new HistoricalCurrencyRateSeries("EUR", "USD",
+                [new HistoricalFxRate(candleTime.AddMinutes(1), 1.25m)]),
+            "USD", "EUR", [candleTime.AddMinutes(1)], TimeSpan.FromDays(7));
+        decimal inverseRate = TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            rates, "USD", "EUR", candleTime.AddMinutes(1), TimeSpan.FromDays(7));
+        var directRates = new HistoricalCurrencyRateSeries("USD", "EUR",
+            [new HistoricalFxRate(candleTime, 0.8m)]);
+        decimal directRate = TradeEconomicsCalculator.GetHistoricalCurrencyConversionRate(
+            directRates, "USD", "EUR", candleTime.AddHours(1), TimeSpan.FromDays(7));
+
+        Assert.Equal("MissingHistory", Assert.IsType<HistoricalFxRateAvailabilityFailure>(atOpen).FailureKind);
+        Assert.Null(atOpen.LastPriorCompletedRate);
+        Assert.Equal(candleTime, atOpen.FirstFutureRate?.TimeUtc);
+        Assert.Null(atAvailableTime);
+        Assert.Null(atOneHour);
+        Assert.Equal("MissingHistory", Assert.IsType<HistoricalFxRateAvailabilityFailure>(afterNextCandleOnly).FailureKind);
+        Assert.Equal(candleTime.AddMinutes(1), afterNextCandleOnly.FirstFutureRate?.TimeUtc);
+        Assert.Equal(0.8m, inverseRate);
+        Assert.Equal(0.8m, directRate);
+        Assert.Null(HistoricalFxRateAvailabilityValidator.FindFirstUnavailable(
+            null, "EUR", "EUR", [candleTime], TimeSpan.FromDays(7)));
+    }
+
+    [Fact]
+    public void HistoricalFxReadiness_RejectsStaleRateAndFormatsCompleteFailureDetails()
+    {
+        DateTime rateTime = new(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        DateTime eventTime = rateTime.AddDays(7).AddMinutes(2);
+        var rates = new HistoricalCurrencyRateSeries("EUR", "USD",
+            [new HistoricalFxRate(rateTime, 1.25m)], 1, "EURUSD", sourceIsInverse: true);
+        HistoricalFxRateAvailabilityFailure failure = Assert.IsType<HistoricalFxRateAvailabilityFailure>(
+            HistoricalFxRateAvailabilityValidator.FindFirstUnavailable(
+                rates, "USD", "EUR", [eventTime], TimeSpan.FromDays(7)));
+        var instrument = new InstrumentCatalogItem
+        {
+            Id = 1,
+            Code = "EURUSD",
+            BaseAssetCode = "EUR",
+            QuoteAssetCode = "USD"
+        };
+        var cache = new HistoricalFxCacheLoadResult([CreateCandle(rateTime)],
+            rateTime.AddDays(-7), eventTime.AddMinutes(1), 1, 0, 0,
+            TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero, [], []);
+
+        string diagnostic = HistoricalFxRateAvailabilityValidator.FormatDiagnostic(
+            "XBRUSD", "USD", "EUR", new CurrencyConversionSymbol(instrument, Inverse: true), cache, failure);
+
+        Assert.Equal("RateTooOld", failure.FailureKind);
+        Assert.Equal(TimeSpan.FromDays(7).Add(TimeSpan.FromMinutes(1)), failure.LastPriorRateAge);
+        Assert.Contains("Instrument XBRUSD", diagnostic);
+        Assert.Contains("EURUSD (SymbolId 1, obrácená konverze)", diagnostic);
+        Assert.Contains(eventTime.ToString("O"), diagnostic);
+        Assert.Contains(rateTime.AddMinutes(1).ToString("O"), diagnostic);
+        Assert.Contains("stáří", diagnostic);
+        Assert.Contains("hodin", diagnostic);
+        Assert.Contains("API požadavky 0", diagnostic);
+        Assert.Contains("maximální stáří 7 dní", diagnostic);
+    }
+
+    [Fact]
+    public async Task LoadAsync_CoveredButEmptyFxHistoryProducesMissingRateDiagnostic()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        var simulationFrom = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var simulationTo = simulationFrom.AddHours(1);
+        (DateTime requiredFrom, DateTime requiredTo) = HistoricalFxHistoryCache.GetRequiredRange(
+            simulationFrom, simulationTo);
+        await database.SaveCandlesAndCoverageAsync(7, 42, "EURUSD", [], requiredFrom, requiredTo);
+
+        HistoricalFxCacheLoadResult result = await HistoricalFxHistoryCache.LoadAsync(database, 7, 42,
+            "EURUSD", simulationFrom, simulationTo,
+            (_, _, _, _) => throw new InvalidOperationException("Covered history should not request again."),
+            null, CancellationToken.None);
+        HistoricalFxRateAvailabilityFailure failure = Assert.IsType<HistoricalFxRateAvailabilityFailure>(
+            HistoricalFxRateAvailabilityValidator.FindFirstUnavailable(null, "USD", "EUR",
+                [simulationFrom.UtcDateTime], TimeSpan.FromDays(7)));
+
+        Assert.Empty(result.Candles);
+        Assert.Equal(0, result.NetworkRequestCount);
+        Assert.Equal("MissingHistory", failure.FailureKind);
+        Assert.Contains("chybí historická řada", failure.CalculatorMessage);
+    }
+
+    [Fact]
+    public async Task LoadAsync_EmptyApiResponseIsCoveredButCannotSupplyHistoricalRate()
+    {
+        await using var directory = new TestDataDirectory();
+        var database = directory.CreateDatabase();
+        await database.InitializeAsync();
+        var simulationFrom = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        var simulationTo = simulationFrom.AddHours(1);
+        int requests = 0;
+
+        HistoricalFxCacheLoadResult result = await HistoricalFxHistoryCache.LoadAsync(database, 7, 42,
+            "EURUSD", simulationFrom, simulationTo,
+            (_, _, _, metrics) =>
+            {
+                requests++;
+                metrics.AddRequest(TimeSpan.Zero);
+                return Task.FromResult<IReadOnlyList<CandleRow>>([]);
+            }, null, CancellationToken.None);
+        HistoricalFxRateAvailabilityFailure failure = Assert.IsType<HistoricalFxRateAvailabilityFailure>(
+            HistoricalFxRateAvailabilityValidator.FindFirstUnavailable(null, "USD", "EUR",
+                [simulationFrom.UtcDateTime], TimeSpan.FromDays(7)));
+        IReadOnlyList<CandleCoverageRange> coverage = await database.LoadCandleCoverageAsync(7, 42,
+            "M1", result.RequestedFromUtc, result.RequestedToUtcExclusive);
+
+        Assert.Equal(8, requests);
+        Assert.Empty(result.Candles);
+        Assert.Equal(requests, result.NetworkRequestCount);
+        Assert.Equal(requests, coverage.Count);
+        Assert.Equal("MissingHistory", failure.FailureKind);
+    }
+
+    [Fact]
     public async Task LoadFromCacheAsync_ReturnsStoredBarsAndUncoveredRangesWithoutFetchingOrWritingCoverage()
     {
         await using var directory = new TestDataDirectory();

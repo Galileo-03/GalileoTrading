@@ -531,12 +531,14 @@ public partial class BacktestForm : Form
                 _instrument.MaxVolume < _instrument.MinVolume || _instrument.StepVolume <= 0)
                 throw new InvalidOperationException($"Instrument {_instrument.Code}: chybí platná objemová metadata LotSize/MinVolume/MaxVolume/StepVolume.");
 
+            TimeSpan historicalFxMaximumAge = TimeSpan.FromDays(7);
             var historicalFx = await LoadHistoricalCurrencyRatesAsync(
-                _instrument.QuoteAssetCode, accountCurrency, from, to, cancellationToken);
-            phaseTimings["vytvoření FX řady"] = historicalFx.SeriesElapsed;
+                _instrument.QuoteAssetCode, accountCurrency, from, to, candles,
+                historicalFxMaximumAge, cancellationToken);
+            phaseTimings["zajištění FX historie + kontrola kurzu"] = historicalFx.PreparationElapsed;
             HistoricalCurrencyRateSeries? historicalCurrencyRates = historicalFx.Rates;
             fxCacheDiagnostics = historicalFx.CacheDiagnostics;
-            historicalM1ApiRequestCount = fxCacheDiagnostics?.NetworkRequestCount ?? 0;
+            historicalM1ApiRequestCount += fxCacheDiagnostics?.NetworkRequestCount ?? 0;
             cancellationToken.ThrowIfCancellationRequested();
             decimal requestedMarginEur = _freeMarginEur * nudMarginPercent.Value / 100m;
             var sizingTimer = Stopwatch.StartNew();
@@ -588,7 +590,7 @@ public partial class BacktestForm : Form
                 QuoteCurrency = _instrument.QuoteAssetCode,
                 AccountCurrency = accountCurrency,
                 HistoricalCurrencyRates = historicalCurrencyRates,
-                HistoricalCurrencyRateMaximumAge = TimeSpan.FromDays(7),
+                HistoricalCurrencyRateMaximumAge = historicalFxMaximumAge,
                 InstrumentMetadataFromCTrader = _instrument.FinancialMetadata is
                     { RawLotSizeProtocol: > 0, MeasurementUnits: { Length: > 0 } },
                 CommissionStatus = GetCommissionStatus(_instrument.FinancialMetadata),
@@ -905,8 +907,10 @@ public partial class BacktestForm : Form
         _persistConfiguration();
     }
 
-    private async Task<(HistoricalCurrencyRateSeries? Rates, HistoricalFxCacheLoadResult? CacheDiagnostics, TimeSpan SeriesElapsed)> LoadHistoricalCurrencyRatesAsync(
+    private async Task<(HistoricalCurrencyRateSeries? Rates, HistoricalFxCacheLoadResult? CacheDiagnostics,
+        TimeSpan PreparationElapsed)> LoadHistoricalCurrencyRatesAsync(
         string quoteCurrency, string accountCurrency, DateTime fromUtc, DateTime toUtc,
+        IReadOnlyList<CandleRow> simulationCandles, TimeSpan maximumRateAge,
         CancellationToken cancellationToken)
     {
         if (quoteCurrency.Equals(accountCurrency, StringComparison.OrdinalIgnoreCase))
@@ -918,36 +922,61 @@ public partial class BacktestForm : Form
             throw new InvalidOperationException(
                 $"Instrument {_instrument.Code}: v cTrader katalogu chybí přímý nebo obrácený měnový pár {quoteCurrency}/{accountCurrency} podle asset ID.");
 
-        var cacheResult = await HistoricalFxHistoryCache.LoadFromCacheAsync(_database, _accountId,
+        var preparationTimer = Stopwatch.StartNew();
+        (DateTime requiredFromUtc, DateTime requiredToUtcExclusive) = HistoricalFxHistoryCache.GetRequiredRange(
+            new DateTimeOffset(fromUtc), new DateTimeOffset(toUtc));
+        string conversionDirection = conversionSymbol.Inverse ? "obrácená" : "přímá";
+        lblStatus.Text = $"FX {conversionSymbol.Instrument.Code} (SymbolId {conversionSymbol.Instrument.Id}, {conversionDirection}), " +
+            $"požadovaný rozsah [{requiredFromUtc:O}, {requiredToUtcExclusive:O}) UTC; načítám cache a chybějící historii...";
+        var cacheResult = await HistoricalFxHistoryCache.LoadAsync(_database, _accountId,
             conversionSymbol.Instrument.Id, conversionSymbol.Instrument.Code,
             new DateTimeOffset(fromUtc), new DateTimeOffset(toUtc),
+            (requestFrom, requestToExclusive, token, metrics) => _api.LoadM1Async(
+                conversionSymbol.Instrument.Id,
+                requestFrom,
+                requestToExclusive,
+                message =>
+                {
+                    if (!token.IsCancellationRequested && !IsDisposed && !Disposing)
+                        lblStatus.Text = $"FX {conversionSymbol.Instrument.Code} (SymbolId {conversionSymbol.Instrument.Id}): " +
+                            $"{message} Dokončené API požadavky {metrics.RequestCount:N0}.";
+                },
+                token,
+                metrics),
             message =>
             {
                 if (!cancellationToken.IsCancellationRequested && !IsDisposed && !Disposing)
                     lblStatus.Text = message;
             }, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        if (cacheResult.Candles.Count == 0)
-        {
-            var requiredRange = HistoricalFxHistoryCache.GetRequiredRange(
-                new DateTimeOffset(fromUtc), new DateTimeOffset(toUtc));
-            throw new InvalidOperationException(
-                $"Instrument {_instrument.Code}: pro převod {quoteCurrency}/{accountCurrency} nejsou v SQLite dostupná historická M1 data symbolu {conversionSymbol.Instrument.Code} " +
-                $"pro požadovaný rozsah [{requiredRange.FromUtc:O}, {requiredRange.ToUtcExclusive:O}) UTC. Simulace neprovádí historické API požadavky.");
-        }
+        HistoricalCurrencyRateSeries? rates = cacheResult.Candles.Count == 0
+            ? null
+            : new HistoricalCurrencyRateSeries(
+                conversionSymbol.Instrument.BaseAssetCode,
+                conversionSymbol.Instrument.QuoteAssetCode,
+                cacheResult.Candles.Select(candle => new HistoricalFxRate(candle.TimeUtc, candle.Close)),
+                conversionSymbol.Instrument.Id,
+                conversionSymbol.Instrument.Code,
+                conversionSymbol.Inverse);
+        HistoricalFxRateAvailabilityFailure? failure = HistoricalFxRateAvailabilityValidator.FindFirstUnavailable(
+            rates, quoteCurrency, accountCurrency, simulationCandles.Select(candle => candle.TimeUtc), maximumRateAge);
+        if (failure is not null)
+            throw new InvalidOperationException(HistoricalFxRateAvailabilityValidator.FormatDiagnostic(
+                _instrument.Code, quoteCurrency, accountCurrency, conversionSymbol, cacheResult, failure));
 
-        lblStatus.Text = $"FX {conversionSymbol.Instrument.Code}: {cacheResult.Candles.Count:N0} svíček ze SQLite; " +
-            $"nepokryté coverage intervaly {cacheResult.UncoveredIntervals.Count:N0} (nejde o důkaz chybějících obchodních svíček); bez stahování.";
-        var seriesTimer = Stopwatch.StartNew();
-        var rates = new HistoricalCurrencyRateSeries(
-            conversionSymbol.Instrument.BaseAssetCode,
-            conversionSymbol.Instrument.QuoteAssetCode,
-            cacheResult.Candles.Select(candle => new HistoricalFxRate(candle.TimeUtc, candle.Close)),
-            conversionSymbol.Instrument.Id,
-            conversionSymbol.Instrument.Code,
-            conversionSymbol.Inverse);
-        seriesTimer.Stop();
-        return (rates, cacheResult, seriesTimer.Elapsed);
+        preparationTimer.Stop();
+        HistoricalFxRate? firstRate = rates?.Rates.FirstOrDefault();
+        HistoricalFxRate? lastRate = rates?.Rates.LastOrDefault();
+        string summary = $"FX {conversionSymbol.Instrument.Code} (SymbolId {conversionSymbol.Instrument.Id}, {conversionDirection}); " +
+            $"rozsah [{cacheResult.RequestedFromUtc:O}, {cacheResult.RequestedToUtcExclusive:O}) UTC; " +
+            $"cache {cacheResult.CachedCandleCount:N0}, nově staženo {cacheResult.DownloadedCandleCount:N0}, " +
+            $"API požadavky {cacheResult.NetworkRequestCount:N0}, po doplnění {cacheResult.Candles.Count:N0}; " +
+            $"první svíčka {firstRate?.TimeUtc.ToString("O") ?? "n/d"} / dostupná {firstRate?.AvailableAtUtc.ToString("O") ?? "n/d"}; " +
+            $"poslední svíčka {lastRate?.TimeUtc.ToString("O") ?? "n/d"} / dostupná {lastRate?.AvailableAtUtc.ToString("O") ?? "n/d"}; " +
+            $"příprava {preparationTimer.Elapsed.TotalSeconds:N1} s.";
+        lblStatus.Text = summary;
+        _diagnosticLog?.Invoke(summary);
+        return (rates, cacheResult, preparationTimer.Elapsed);
     }
 
     private async Task<IReadOnlyList<LotMarginOption>> LoadLotMarginOptionsAsync(CancellationToken cancellationToken)

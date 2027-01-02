@@ -116,6 +116,9 @@ public static class HistoricalFxHistoryCache
         var missingIntervals = SubtractCoverage(fromUtc, toUtcExclusive, coveredIntervals)
             .SelectMany(SplitAtUtcDayBoundaries)
             .ToArray();
+        progress?.Invoke($"FX {symbolName}: požadovaný rozsah [{fromUtc:O}, {toUtcExclusive:O}) UTC; " +
+            $"cache {cachedCandles.Count:N0} svíček; chybí {missingIntervals.Length:N0} coverage intervalů; " +
+            "dokončené API požadavky 0.");
         var combinedCandles = new List<CandleRow>(cachedCandles);
         var downloadedIntervals = new List<CandleCoverageRange>(missingIntervals.Length);
         var networkMetrics = new HistoricalM1LoadMetrics();
@@ -126,7 +129,9 @@ public static class HistoricalFxHistoryCache
         {
             cancellationToken.ThrowIfCancellationRequested();
             CandleCoverageRange interval = missingIntervals[index];
-            progress?.Invoke($"FX {symbolName}: cache {cachedCandles.Count:N0} svíček; chybí interval {index + 1:N0}/{missingIntervals.Length:N0} ({interval.StartUtc:yyyy-MM-dd HH:mm} až {interval.EndUtcExclusive:yyyy-MM-dd HH:mm} UTC). Stahuji...");
+            progress?.Invoke($"FX {symbolName}: cache {cachedCandles.Count:N0} svíček; chybí interval {index + 1:N0}/{missingIntervals.Length:N0} " +
+                $"({interval.StartUtc:yyyy-MM-dd HH:mm} až {interval.EndUtcExclusive:yyyy-MM-dd HH:mm} UTC); " +
+                $"dokončené API požadavky {networkMetrics.RequestCount:N0}. Stahuji...");
             DateTimeOffset requestFrom = new(interval.StartUtc);
             DateTimeOffset requestToExclusive = new(interval.EndUtcExclusive);
             var fetchTimer = Stopwatch.StartNew();
@@ -147,11 +152,14 @@ public static class HistoricalFxHistoryCache
             downloadedIntervals.Add(interval);
         }
         var deduplicated = DeduplicateAndCheck(combinedCandles);
-        return new HistoricalFxCacheLoadResult(Array.AsReadOnly(deduplicated), fromUtc, toUtcExclusive,
+        var result = new HistoricalFxCacheLoadResult(Array.AsReadOnly(deduplicated), fromUtc, toUtcExclusive,
             cachedCandles.Count, downloadedCandleCount, networkMetrics.RequestCount, cacheTimer.Elapsed,
             downloadElapsed, cacheWriteElapsed, networkMetrics.RequestElapsed, networkMetrics.ThrottleElapsed,
             Array.AsReadOnly(downloadedIntervals.ToArray()),
             Array.AsReadOnly((fetchMissingAsync is null ? missingIntervals : []).ToArray()));
+        progress?.Invoke($"FX {symbolName}: příprava dokončena; {result.Candles.Count:N0} svíček, " +
+            $"nově staženo {result.DownloadedCandleCount:N0}, API požadavky {result.NetworkRequestCount:N0}.");
+        return result;
     }
 
     private static IEnumerable<CandleCoverageRange> SubtractCoverage(
